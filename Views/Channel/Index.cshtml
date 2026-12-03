@@ -1,0 +1,244 @@
+@model IEnumerable<CareConnect.Models.HL7Channel>
+@using CareConnect.Models
+@{ ViewData["Title"] = "Channels"; }
+
+<div class="pg-hdr">
+    <div>
+        <div class="pg-title">HL7 Integration Channels</div>
+        <div class="pg-sub">Real-time transformation engine · ADT · SIU · MFN · DFT · ORU · Multi-tenant ProPM</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+        <input type="search" id="ch-search" class="ch-search-in" placeholder="Search channels…"/>
+        <a href="/Channel/Create" class="btn btn-primary">+ New Channel</a>
+    </div>
+</div>
+
+@if (!Model.Any())
+{
+    <div class="ch-empty">
+        <div style="font-size:3rem;margin-bottom:12px">🔌</div>
+        <div style="font-size:1.15rem;font-weight:700;color:var(--blue);margin-bottom:6px">No channels configured</div>
+        <div style="font-size:.87rem;color:var(--muted);margin-bottom:20px;max-width:520px;margin-left:auto;margin-right:auto;line-height:1.6">
+            Create your first integration channel. The real-time transformation engine processes ProPM XML templates for ADT (A04/A08), SIU (S12/S14/S15), MFN (M02), DFT (P03) message types — outputting HL7 v2, FHIR R4, or SQL.
+        </div>
+        <a href="/Channel/Create" class="btn btn-primary" style="text-decoration:none">+ Create first channel</a>
+    </div>
+}
+else
+{
+    var statusGroups = new[] {
+        ("Total",      Model.Count(),                                                    ""),
+        ("Active",     Model.Count(c=>c.Status==ChannelStatus.Active),                  "s-green"),
+        ("Running",    Model.Count(c=>c.Status==ChannelStatus.Running),                 "s-blue"),
+        ("Processing", Model.Count(c=>c.Status==ChannelStatus.Processing),              "s-cyan"),
+        ("Draft",      Model.Count(c=>c.Status==ChannelStatus.Draft),                   "s-muted"),
+        ("Inactive",   Model.Count(c=>c.Status==ChannelStatus.Inactive),                "s-amber"),
+        ("Error",      Model.Count(c=>c.Status==ChannelStatus.Error),                   "s-red"),
+        ("Retry",      Model.Count(c=>c.Status==ChannelStatus.Retry),                   "s-orange"),
+        ("Disabled",   Model.Count(c=>c.Status==ChannelStatus.Disabled),                "s-muted"),
+    };
+
+    <div class="ch-stats-bar">
+        @foreach (var (label,val,cls) in statusGroups)
+        {<div class="ch-stat @cls"><span class="ch-stat-n">@val</span><span class="ch-stat-l">@label</span></div>}
+    </div>
+
+    <div class="ch-grid" id="ch-grid">
+    @foreach (var c in Model)
+    {
+        var accent = c.Status switch {
+            ChannelStatus.Active      => "var(--green)",
+            ChannelStatus.Running     => "var(--blue)",
+            ChannelStatus.Processing  => "#06b6d4",
+            ChannelStatus.Error       => "var(--red)",
+            ChannelStatus.Retry       => "var(--orange)",
+            ChannelStatus.Inactive    => "var(--amber)",
+            ChannelStatus.Disabled    => "#6b7280",
+            _                         => "var(--border2)"
+        };
+        var bCls = c.Status switch {
+            ChannelStatus.Active      => "sb-green",
+            ChannelStatus.Running     => "sb-blue",
+            ChannelStatus.Processing  => "sb-cyan",
+            ChannelStatus.Error       => "sb-red",
+            ChannelStatus.Retry       => "sb-orange",
+            ChannelStatus.Inactive    => "sb-amber",
+            ChannelStatus.Disabled    => "sb-muted",
+            _                         => "sb-muted"
+        };
+        var q = (c.Name+" "+c.Client?.Name+" "+c.SourceProtocol+" "+c.Status+" "+c.InputFormat+" "+c.OutputFormat).ToLower();
+
+        // TC-035: Display friendly version labels
+        var hl7Label = c.HL7Version switch {
+            CareConnect.Models.HL7Version.v23  => "v2.3",
+            CareConnect.Models.HL7Version.v24  => "v2.4",
+            CareConnect.Models.HL7Version.v251 => "v2.5.1",
+            CareConnect.Models.HL7Version.v26  => "v2.6",
+            CareConnect.Models.HL7Version.v3   => "v3",
+            _ => c.HL7Version.ToString()
+        };
+        var fhirLabel = c.FHIRVersion switch {
+            CareConnect.Models.FHIRVersion.DSTU2 => "DSTU2",
+            CareConnect.Models.FHIRVersion.STU3  => "STU3",
+            CareConnect.Models.FHIRVersion.R4    => "R4",
+            CareConnect.Models.FHIRVersion.R5    => "R5",
+            _ => c.FHIRVersion.ToString()
+        };
+
+        // DEF-13: Mask sensitive destination credentials
+        string maskedDest = "";
+        if (!string.IsNullOrEmpty(c.DestinationUrl))
+        {
+            var rawDest = c.DestinationUrl;
+            if (System.Text.RegularExpressions.Regex.IsMatch(rawDest, @"(?:Password|pwd|Trusted_Connection)\s*=", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(rawDest, @"(?:Server|Data Source|Host)\s*=\s*([^;,]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                maskedDest = m.Success ? m.Groups[1].Value.Trim() + " ••• (credentials masked)" : "••• (credentials masked)";
+            }
+            else if (Uri.TryCreate(rawDest, UriKind.Absolute, out var dUri) && !string.IsNullOrEmpty(dUri.UserInfo))
+                maskedDest = dUri.Scheme + "://" + dUri.Host + (dUri.IsDefaultPort ? "" : ":" + dUri.Port) + dUri.AbsolutePath;
+            else
+                maskedDest = rawDest;
+        }
+
+        <div class="ch-card" data-q="@q" style="--accent:@accent">
+            <div class="ch-card-top">
+                <div class="ch-card-name">@c.Name</div>
+                <span class="status-pill @bCls">@c.Status</span>
+            </div>
+            @if (!string.IsNullOrEmpty(c.Description))
+            {<p class="ch-card-desc">@c.Description</p>}
+
+            <div class="ch-pipe">
+                <div class="ch-pn"><span class="ch-pi">📥</span><span class="ch-pv mono">@c.SourceProtocol</span><span class="ch-ps">:@c.SourcePort</span></div>
+                <span class="ch-pa">→</span>
+                <div class="ch-pn"><span class="ch-pi">⚙</span><span class="ch-pv">@c.InputFormat</span><span class="ch-ps">→ @c.OutputFormat</span></div>
+                <span class="ch-pa">→</span>
+                <div class="ch-pn"><span class="ch-pi">📤</span><span class="ch-pv mono">@c.DestProtocol</span><span class="ch-ps">Dest</span></div>
+            </div>
+
+            <div class="ch-chips">
+                @if (c.Client != null){<span class="chip">🏥 @c.Client.Name</span>}
+                <span class="chip">🔁 @c.MaxRetries× @c.BackoffStrategy</span>
+                <span class="chip">📋 @hl7Label/@fhirLabel</span>
+                @if (c.EncryptAtRest)    {<span class="chip chip-g">🔒 AES-256</span>}
+                @if (c.AuditAllMessages) {<span class="chip chip-b">📁 Audit</span>}
+            </div>
+
+            @if (!string.IsNullOrEmpty(maskedDest))
+            {
+                <div class="ch-url">@maskedDest</div>
+            }
+
+            <div class="ch-actions">
+                <a href="/Channel/Edit/@c.Id"             class="btn btn-ghost btn-xs" style="text-decoration:none">✏ Edit</a>
+                <a href="/Channel/Monitor/@c.Id"          class="btn btn-ghost btn-xs" style="text-decoration:none">📡 Monitor</a>
+                <a href="/Transformation?channelId=@c.Id" class="btn btn-ghost btn-xs" style="text-decoration:none">⚙ Transform</a>
+                <a href="/Compliance?channelId=@c.Id"     class="btn btn-ghost btn-xs" style="text-decoration:none">🛡 Compliance</a>
+
+                @if (c.Status == ChannelStatus.Active || c.Status == ChannelStatus.Running || c.Status == ChannelStatus.Processing)
+                {
+                    <form asp-action="SetStatus" asp-controller="Channel" method="post" style="display:inline">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="id" value="@c.Id"/>
+                        <input type="hidden" name="status" value="Inactive"/>
+                        <button type="submit" class="btn btn-warn btn-xs" onclick="return confirm('Deactivate channel \'@c.Name\'?\nThis will stop all inbound listeners on port @c.SourcePort.')">⏸ Deactivate</button>
+                    </form>
+                }
+                else if (c.Status == ChannelStatus.Inactive || c.Status == ChannelStatus.Draft || c.Status == ChannelStatus.Disabled)
+                {
+                    <form asp-action="SetStatus" asp-controller="Channel" method="post" style="display:inline">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="id" value="@c.Id"/>
+                        <input type="hidden" name="status" value="Active"/>
+                        <button type="submit" class="btn btn-success btn-xs">▶ Activate</button>
+                    </form>
+                }
+                else if (c.Status == ChannelStatus.Paused)
+                {
+                    <form asp-action="SetStatus" asp-controller="Channel" method="post" style="display:inline">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="id" value="@c.Id"/>
+                        <input type="hidden" name="status" value="Active"/>
+                        <button type="submit" class="btn btn-success btn-xs">▶ Resume</button>
+                    </form>
+                }
+                else if (c.Status == ChannelStatus.Error || c.Status == ChannelStatus.Retry)
+                {
+                    <form asp-action="SetStatus" asp-controller="Channel" method="post" style="display:inline">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="id" value="@c.Id"/>
+                        <input type="hidden" name="status" value="Draft"/>
+                        <button type="submit" class="btn btn-ghost btn-xs">↺ Reset</button>
+                    </form>
+                }
+
+                <form asp-action="Delete" asp-controller="Channel" method="post" style="display:inline"
+                      onsubmit="return confirm('Delete channel \'@c.Name\'?\nThis will also remove all field mappings and routing rules. This action cannot be undone.');">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="id" value="@c.Id"/>
+                    <button type="submit" class="btn btn-danger btn-xs">🗑 Delete</button>
+                </form>
+            </div>
+        </div>
+    }
+    </div>
+}
+
+<style>
+.pg-hdr{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:1.4rem}
+.pg-title{font-size:1.15rem;font-weight:700;color:var(--blue)}
+.pg-sub{font-size:.8rem;color:var(--muted);margin-top:2px}
+.ch-search-in{background:var(--white);border:1.5px solid var(--border2);border-radius:var(--r-md);padding:7px 14px;font-size:.85rem;color:var(--text);outline:none;width:200px;font-family:var(--font)}
+.ch-search-in:focus{border-color:var(--orange)}
+.ch-empty{text-align:center;padding:70px 20px}
+.ch-stats-bar{display:flex;gap:8px;margin-bottom:1.4rem;flex-wrap:wrap}
+.ch-stat{background:var(--white);border:1px solid var(--border);border-radius:var(--r-lg);padding:9px 14px;text-align:center;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:2px;min-width:62px}
+.ch-stat-n{font-size:1.5rem;font-weight:700;font-family:var(--mono);line-height:1;color:var(--text)}
+.ch-stat-l{font-size:.64rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.s-green  .ch-stat-n{color:var(--green)}
+.s-blue   .ch-stat-n{color:var(--blue)}
+.s-cyan   .ch-stat-n{color:#06b6d4}
+.s-amber  .ch-stat-n{color:var(--amber)}
+.s-red    .ch-stat-n{color:var(--red)}
+.s-orange .ch-stat-n{color:var(--orange)}
+.s-muted  .ch-stat-n{color:var(--muted)}
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:1rem}
+.ch-card{background:var(--white);border:1px solid var(--border);border-top:3px solid var(--accent,var(--border2));border-radius:var(--r-lg);padding:18px;box-shadow:var(--shadow-sm);transition:box-shadow .18s;display:flex;flex-direction:column;gap:10px}
+.ch-card:hover{box-shadow:0 6px 24px rgba(0,0,0,.09)}
+.ch-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.ch-card-name{font-size:.95rem;font-weight:700;color:var(--blue);flex:1;line-height:1.3}
+.ch-card-desc{font-size:.78rem;color:var(--muted);line-height:1.5;margin:0}
+.status-pill{font-size:.67rem;font-weight:700;padding:3px 9px;border-radius:5px;white-space:nowrap;flex-shrink:0}
+.sb-green{background:var(--green-light);color:var(--green)}
+.sb-blue{background:var(--blue-light);color:var(--blue)}
+.sb-cyan{background:rgba(6,182,212,.12);color:#0891b2}
+.sb-red{background:var(--red-light);color:var(--red)}
+.sb-amber{background:var(--amber-light);color:var(--amber)}
+.sb-orange{background:rgba(246,128,38,.12);color:var(--orange)}
+.sb-muted{background:var(--bg2);color:var(--muted)}
+.ch-pipe{display:flex;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-md);padding:10px 12px}
+.ch-pn{display:flex;flex-direction:column;align-items:center;flex:1;gap:2px}
+.ch-pi{font-size:.95rem}
+.ch-pv{font-size:.67rem;font-weight:600;color:var(--blue);text-align:center}
+.ch-ps{font-size:.62rem;color:var(--muted)}
+.ch-pa{color:var(--orange);font-weight:700;font-size:.95rem;padding:0 6px;flex-shrink:0}
+.ch-chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{font-size:.69rem;background:var(--bg2);color:var(--muted);padding:2px 8px;border-radius:4px}
+.chip-g{background:var(--green-light);color:var(--green)}
+.chip-b{background:var(--blue-light);color:var(--blue)}
+.ch-url{font-size:.69rem;color:var(--muted);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--bg);border-radius:4px;padding:4px 8px}
+.ch-actions{display:flex;flex-wrap:wrap;gap:5px;padding-top:10px;border-top:1px solid var(--border);margin-top:auto}
+@@media(max-width:600px){.ch-grid{grid-template-columns:1fr}.ch-stats-bar{gap:5px}}
+</style>
+
+@section Scripts{
+<script>
+document.getElementById('ch-search').addEventListener('input',function(){
+    var q=this.value.toLowerCase();
+    document.querySelectorAll('#ch-grid .ch-card').forEach(function(c){
+        c.style.display=(c.dataset.q||'').includes(q)?'':'none';
+    });
+});
+</script>
+}

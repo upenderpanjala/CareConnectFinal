@@ -1,0 +1,57 @@
+@model ChannelVm
+@using CareConnect.Models
+@using Microsoft.AspNetCore.Mvc.Rendering
+@{ ViewData["Title"] = "Edit — " + Model.Name; }
+
+<div class="fph">
+    <div>
+        <a href="/Channel" class="back-link">&#x2190; Channels</a>
+        <div class="fph-title">@Model.Name</div>
+        <div class="fph-sub">@Model.SourceProtocol :@Model.SourcePort &rarr; @Model.DestProtocol &middot; @Model.InputFormat &rarr; @Model.OutputFormat</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="badge @(Model.Status==ChannelStatus.Active?"badge-green":Model.Status==ChannelStatus.Error?"badge-red":Model.Status==ChannelStatus.Running?"badge-blue":Model.Status==ChannelStatus.Processing?"badge-cyan":Model.Status==ChannelStatus.Inactive||Model.Status==ChannelStatus.Retry?"badge-orange":"badge-muted")">@Model.Status</span>
+        <a href="/Channel/Monitor/@Model.Id" class="btn btn-ghost btn-sm" style="text-decoration:none">&#x1F4E1; Monitor</a>
+    </div>
+</div>
+
+<form asp-action="Edit" asp-controller="Channel" method="post">
+    @Html.AntiForgeryToken()
+    <input type="hidden" asp-for="Id"/>
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger mx-3 mt-3" role="alert"></div>
+    @await Html.PartialAsync("_ChannelForm", Model)
+    <div class="ch-footer">
+        <a href="/Channel" class="btn btn-ghost">Cancel</a>
+        <div style="display:flex;gap:8px">
+            <button type="button" class="btn btn-ghost" id="btn-prev" onclick="prevTab()" style="display:none">&#x2190; Previous</button>
+            <button type="button" class="btn btn-ghost" id="btn-next" onclick="nextTab()">Next &#x2192;</button>
+            <button type="submit" class="btn btn-primary" id="btn-submit" style="display:none">&#x1F4BE; Save Changes</button>
+        </div>
+    </div>
+</form>
+
+<style>
+.fph{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:1.2rem}
+.back-link{font-size:.8rem;color:var(--muted);text-decoration:none;display:block;margin-bottom:3px}
+.back-link:hover{color:var(--orange)}
+.fph-title{font-size:1.15rem;font-weight:700;color:var(--blue)}
+.fph-sub{font-size:.8rem;color:var(--muted);margin-top:2px}
+.ch-footer{display:flex;align-items:center;justify-content:space-between;background:var(--white);border:1px solid var(--border);border-radius:var(--r-lg);padding:14px 20px;margin-top:1rem;box-shadow:var(--shadow-sm);position:sticky;bottom:16px}
+.badge-cyan{background:rgba(6,182,212,.15);color:#0891b2;border-radius:5px;padding:3px 10px;font-size:.75rem;font-weight:700}
+.badge-muted{background:var(--bg2);color:var(--muted);border-radius:5px;padding:3px 10px;font-size:.75rem;font-weight:700}
+</style>
+
+@section Scripts {
+<script src="~/js/channel-form.js" asp-append-version="true"></script>
+<script>
+// Bug 21 fix: scroll to validation errors on page load if any are present
+document.addEventListener('DOMContentLoaded', function() {
+    var errSummary = document.querySelector('.alert-danger');
+    if (errSummary && errSummary.textContent.trim()) {
+        errSummary.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        errSummary.setAttribute('tabindex', '-1');
+        errSummary.focus();
+    }
+});
+</script>
+}

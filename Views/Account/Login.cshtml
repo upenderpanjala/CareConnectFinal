@@ -1,0 +1,101 @@
+@model LoginViewModel
+@{ Layout = null; ViewData["Title"] = "Sign In"; }
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>CareConnect — Sign In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous"/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="~/css/site.css"/>
+</head>
+<body class="auth-body">
+<div class="auth-wrap">
+  <!-- ═══ LEFT BRAND PANEL ═══ -->
+  <div class="auth-left">
+    <div class="auth-brand">
+      <div class="auth-logo">C</div>
+      <div>
+        <div class="auth-brand-name">CareConnect</div>
+      </div>
+    </div>
+    <div class="auth-tagline">HL7 Integration Engine · v41</div>
+    <p class="auth-desc">
+      Enterprise-grade healthcare interoperability platform. Connect, transform, and route clinical messages with real-time monitoring, HIPAA compliance, and multi-tenant isolation.
+    </p>
+    <div class="auth-pills">
+      <span class="auth-pill">HL7 v2.x · v3</span>
+      <span class="auth-pill">FHIR R4</span>
+      <span class="auth-pill">HIPAA Compliant</span>
+      <span class="auth-pill">Multi-tenant</span>
+      <span class="auth-pill">MLLP Transport</span>
+    </div>
+    <div class="auth-features">
+      <div class="auth-feat">
+        <div class="auth-feat-icon">⚡</div>
+        Real-time HL7 transformation engine — ADT, SIU, ORU, DFT, ORM, MFN
+      </div>
+      <div class="auth-feat">
+        <div class="auth-feat-icon">🔒</div>
+        AES-256 encryption at rest · RBAC role enforcement · Audit logging
+      </div>
+      <div class="auth-feat">
+        <div class="auth-feat-icon">🔁</div>
+        Intelligent retry with exponential back-off and dead-letter queue
+      </div>
+      <div class="auth-feat">
+        <div class="auth-feat-icon">📊</div>
+        Live monitoring dashboard with per-channel throughput analytics
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ RIGHT LOGIN CARD ═══ -->
+  <div class="auth-card">
+    <h2 class="auth-title">Welcome back</h2>
+    <p class="auth-subtitle">Sign in to your CareConnect account</p>
+
+    @if (!ViewData.ModelState.IsValid)
+    {
+      <div class="form-error-box">
+        @foreach (var e in ViewData.ModelState.Values.SelectMany(v => v.Errors))
+        { <div>@e.ErrorMessage</div> }
+      </div>
+    }
+
+    <form asp-action="Login" asp-controller="Account" method="post">
+      @Html.AntiForgeryToken()
+      <input type="hidden" name="returnUrl" value="@ViewBag.ReturnUrl"/>
+
+      <div class="auth-form-field">
+        <label asp-for="Email">Email address</label>
+        <input asp-for="Email" type="email" placeholder="admin@hospital.org" autocomplete="email"/>
+        <span asp-validation-for="Email" class="field-error"></span>
+      </div>
+
+      <div class="auth-form-field">
+        <label asp-for="Password">Password</label>
+        <input asp-for="Password" type="password" placeholder="••••••••••••" autocomplete="current-password"/>
+        <span asp-validation-for="Password" class="field-error"></span>
+      </div>
+
+      <div class="form-check" style="margin-bottom:22px">
+        <label><input asp-for="RememberMe" type="checkbox"/> Remember me for 8 hours</label>
+      </div>
+
+      <button type="submit" class="btn-auth">Sign in →</button>
+    </form>
+
+    <div class="auth-divider"></div>
+    <p style="font-size:.74rem;color:var(--muted);text-align:center;line-height:1.65">
+      Secured by Abhi Ram Software Solutions Private Limited<br/>
+      <span style="color:var(--border2)">HIPAA · AES-256 · RBAC · Audit Trail</span>
+    </p>
+  </div>
+</div>
+<div class="version-stamp">CareConnect v41 · Abhi Ram Software Solutions</div>
+<script src="~/js/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,3550 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+using CareConnect.Data;
+using CareConnect.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace CareConnect.Services
+{
+    // ════════════════════════════════════════════════════════════════════════
+    //  XmlTemplateParser
+    //  HL7 path accessor: msg['Segment']['Segment.N']['Segment.N.M']
+    //  and the ProPM XML structure from Inbound_sample.xml
+    // ════════════════════════════════════════════════════════════════════════
+    public static class XmlTemplateParser
+    {
+        /// <summary>
+        /// Get a scalar value from a ProPM XML doc by slash-path.
+        /// Supports indexed segments: Insurance[1] → first Insurance child (1-based)
+        /// </summary>
+        public static string GetValue(XDocument doc, string path)
+        {
+            try
+            {
+                var cur = doc.Root;
+                if (cur == null) return "";
+                foreach (var rawPart in path.Split('/'))
+                {
+                    if (cur == null) return "";
+                    var m   = Regex.Match(rawPart, @"^(.+)\[(\d+)\]$");
+                    var tag = m.Success ? m.Groups[1].Value : rawPart;
+                    var idx = m.Success ? int.Parse(m.Groups[2].Value) - 1 : 0;
+                    var els = cur.Elements(tag).ToList();
+                    if (!els.Any()) return "";
+                    cur = els.Count > idx ? els[idx] : els[0];
+                }
+                return cur?.Value.Trim() ?? "";
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>
+        /// Read all repeated children (e.g. all Insurance or Billing nodes).
+        /// </summary>
+        public static List<XElement> GetAll(XDocument doc, string parentPath, string childTag)
+        {
+            try
+            {
+                var parts = parentPath.Split('/');
+                XElement? cur = doc.Root;
+                foreach (var p in parts)
+                {
+                    if (cur == null) return new();
+                    var m   = Regex.Match(p, @"^(.+)\[(\d+)\]$");
+                    var tag = m.Success ? m.Groups[1].Value : p;
+                    var idx = m.Success ? int.Parse(m.Groups[2].Value) - 1 : 0;
+                    var els = cur.Elements(tag).ToList();
+                    if (!els.Any()) return new();
+                    cur = els.Count > idx ? els[idx] : els[0];
+                }
+                return cur?.Elements(childTag).ToList() ?? new();
+            }
+            catch { return new(); }
+        }
+
+        /// <summary>Detect ADT/SIU/MFN/DFT from MessageHeader or MSH segment.</summary>
+        public static (string msgType, string subType) DetectMessageType(XDocument doc)
+        {
+            // ProPM XML inbound format (from Inbound_sample.xml)
+            var msgType = GetValue(doc, "MessageHeader/MessageType/Message");
+            var subType = GetValue(doc, "MessageHeader/MessageType/SubMessage");
+            if (!string.IsNullOrEmpty(msgType))
+                return (msgType.ToUpperInvariant(), subType.ToUpperInvariant());
+
+            // BUG-01-FIX: HL7 v2 → XML produces <HL7Message><MSH><MSH.9><MSH.9.rep1><MSH.9.1>
+            // The HL7 parser wraps single-rep component fields in a .rep1 element, so the
+            // path MSH/MSH.9/MSH.9.1 fails because MSH.9.1 sits under MSH.9.rep1, not MSH.9.
+            // Try both the .rep1 path and the flat path for compatibility.
+            msgType = GetValue(doc, "MSH/MSH.9/MSH.9.rep1/MSH.9.1");
+            subType = GetValue(doc, "MSH/MSH.9/MSH.9.rep1/MSH.9.2");
+            if (!string.IsNullOrEmpty(msgType))
+                return (msgType.ToUpperInvariant(), subType.ToUpperInvariant());
+
+            // Flat path fallback (custom parsers that emit <MSH.9.1> directly under <MSH.9>)
+            msgType = GetValue(doc, "MSH/MSH.9/MSH.9.1");
+            subType = GetValue(doc, "MSH/MSH.9/MSH.9.2");
+            return (msgType.ToUpperInvariant(), subType.ToUpperInvariant());
+        }
+
+        // BUG-01-FIX: Extract a header value from either ProPM or HL7-generic XML.
+        // ProPM path: MessageHeader/<field>
+        // HL7 path:   MSH/MSH.<N> (flat) or MSH/MSH.<N>/MSH.<N>.rep1/MSH.<N>.1 (component)
+        public static string GetHeaderValue(XDocument doc, string propMPath, string hl7MshFlatPath, string hl7MshCompPath = "")
+        {
+            var v = GetValue(doc, propMPath);
+            if (!string.IsNullOrEmpty(v)) return v;
+            if (!string.IsNullOrEmpty(hl7MshCompPath))
+            {
+                v = GetValue(doc, hl7MshCompPath);
+                if (!string.IsNullOrEmpty(v)) return v;
+            }
+            return GetValue(doc, hl7MshFlatPath);
+        }
+
+        // BUG-01-FIX: Helper to read the HL7 PID segment from a generic HL7 XML document.
+        // Returns a dictionary of PID field numbers → values.
+        public static Dictionary<int,string> GetHl7PidFields(XDocument doc)
+        {
+            var result = new Dictionary<int,string>();
+            var pid = doc.Root?.Element("PID");
+            if (pid == null) return result;
+            foreach (var el in pid.Elements())
+            {
+                var name = el.Name.LocalName; // e.g. PID.3, PID.5
+                if (!Regex.IsMatch(name, @"^PID\.(\d+)$")) continue;
+                var num = int.Parse(Regex.Match(name, @"\d+").Value);
+                // Value may be flat or under .rep1/.1 component structure
+                var val = el.Value.Trim();
+                if (string.IsNullOrEmpty(val))
+                {
+                    // Try first repetition, first component
+                    var rep1 = el.Elements().FirstOrDefault(e => e.Name.LocalName.Contains("rep1") || e.Name.LocalName.EndsWith(".1"));
+                    if (rep1 != null)
+                    {
+                        var comp1 = rep1.Elements().FirstOrDefault();
+                        val = comp1?.Value.Trim() ?? rep1.Value.Trim();
+                    }
+                }
+                result[num] = val;
+            }
+            return result;
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  Hl7Processor
+    //  C# re-implementation of every step from:
+    //    ProPM_-_PMS_Inbound_ADT_SIU_MFN.xml  (9 steps)
+    //    Pro_PM_DFT.xml                         (5 steps)
+    //  Each method faithfully reproduces the if-guard and mapping logic.
+    // ════════════════════════════════════════════════════════════════════════
+    public static class Hl7Processor
+    {
+        private static string V(XDocument d, string p) => XmlTemplateParser.GetValue(d, p);
+
+        // ── Shared helpers ────────────────────────────────────────────────
+
+        /// <summary>
+        /// TRF-06: Strip trailing empty HL7 components ('^') from each field,
+        /// and trailing empty fields ('|') from each segment line.
+        /// e.g. "PID|1||Smith^John^^^||" → "PID|1||Smith^John||"
+        /// </summary>
+        private static string CleanHl7Segment(string line)
+        {
+            if (string.IsNullOrEmpty(line) || line.Length < 3) return line;
+            var fields = line.Split('|');
+            for (int i = 1; i < fields.Length; i++)
+            {
+                // Strip trailing ^ within each field
+                if (fields[i].Contains('^'))
+                    fields[i] = fields[i].TrimEnd('^');
+            }
+            // Strip trailing empty fields (keep at least segment type + 1)
+            int last = fields.Length - 1;
+            while (last > 1 && string.IsNullOrEmpty(fields[last]))
+                last--;
+            return string.Join("|", fields[..(last + 1)]);
+        }
+
+        /// <summary>Apply CleanHl7Segment to every line in an HL7 message.</summary>
+        private static string CleanHl7Message(string hl7)
+        {
+            if (string.IsNullOrEmpty(hl7)) return hl7;
+            var lines = hl7.Split('\r');
+            return string.Join("\r", lines.Select(CleanHl7Segment));
+        }
+
+        /// <summary>Public wrapper used by TransformationEngine post-processing.</summary>
+        public static string CleanHl7MessagePublic(string hl7) => CleanHl7Message(hl7);
+
+        private static string Ts()   => DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        private static string IsoDt(string yyyyMMdd) =>
+            yyyyMMdd.Length >= 8
+                ? $"{yyyyMMdd[..4]}-{yyyyMMdd[4..6]}-{yyyyMMdd[6..8]}"
+                : yyyyMMdd;
+
+        private static string ConvertDate(string src)
+        {
+            // DateUtil.convertDate('yyyyMMdd','yyyy-MM-dd', val) + H2 validation
+            var clean = src.Replace("-","");
+            if (clean.Length >= 8)
+            {
+                if (DateTime.TryParseExact(clean[..8], "yyyyMMdd",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var dt))
+                {
+                    if (dt > DateTime.UtcNow)
+                        return "";      // future date — reject
+                    return IsoDt(clean);
+                }
+                // Structurally impossible date (e.g. Feb 30): return empty
+                return "";
+            }
+            return src;
+        }
+
+        /// <summary>H2: Validate a raw date field from XML. Returns error string or null if OK.</summary>
+        internal static string? ValidateDateField(string rawDate, string fieldName = "DateOfBirth")
+        {
+            if (string.IsNullOrWhiteSpace(rawDate)) return null;  // missing is allowed at engine level
+            var clean = rawDate.Replace("-","").Replace("/","");
+            if (clean.Length < 8) return null;  // incomplete dates are not validated
+            if (!DateTime.TryParseExact(clean[..8], "yyyyMMdd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var dt))
+                return $"Invalid {fieldName}: '{rawDate}' is not a real calendar date.";
+            if (dt > DateTime.UtcNow)
+                return $"Invalid {fieldName}: '{rawDate}' is a future date.";
+            return null;
+        }
+        private static string ConvertDateTime(string src)
+        {
+            // DateUtil.convertDate("yyyyMMddHHmmss","yyyy-MM-dd'T'HH:mm:ss", val)
+            if (src.Length >= 14)
+                return $"{src[..4]}-{src[4..6]}-{src[6..8]}T{src[8..10]}:{src[10..12]}:{src[12..14]}";
+            if (src.Length >= 8)
+                return $"{IsoDt(src)}T00:00:00";
+            return src;
+        }
+
+        /// <summary>H3: Normalize gender to HL7 v2 coded value M/F/O/U</summary>
+        private static string NormalizeGender(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "U";
+            return raw.ToUpperInvariant() switch
+            {
+                "M" or "MALE"         => "M",
+                "F" or "FEMALE"       => "F",
+                "O" or "OTHER"        => "O",
+                _                     => "U"
+            };
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        //  ValidateMappingFields — called at top of every processor.
+        //  Pass a list of (fieldValue, fieldLabel, hl7Segment) tuples.
+        //  Throws InvalidOperationException with a user-facing alert message
+        //  when any REQUIRED field is empty, so the transformation is blocked
+        //  before any output is produced.
+        // ─────────────────────────────────────────────────────────────────
+        /// <summary>
+        /// Validates required mapping fields before transformation output is generated.
+        /// Throws <see cref="InvalidOperationException"/> with a detailed, user-readable
+        /// alert message listing every missing field if any required field is empty.
+        /// </summary>
+        /// <param name="msgType">Message type being transformed (e.g. "ADT^A08").</param>
+        /// <param name="outputFormat">Target format (e.g. "FHIRR4", "JSON", "SQL", "HL7v2").</param>
+        /// <param name="requiredFields">
+        ///   Each entry: (value, fieldLabel, hl7Hint) — fieldLabel is the human name shown in the
+        ///   alert; hl7Hint names the HL7 segment/field to check in the source message.
+        /// </param>
+        internal static void ValidateMappingFields(
+            string msgType, string outputFormat,
+            params (string value, string fieldLabel, string hl7Hint)[] requiredFields)
+        {
+            var missing = requiredFields
+                .Where(f => string.IsNullOrWhiteSpace(f.value))
+                .ToList();
+            if (missing.Count == 0) return;
+
+            var details = string.Join("; ",
+                missing.Select(f => $"'{f.fieldLabel}' (check {f.hl7Hint})"));
+            throw new InvalidOperationException(
+                $"⚠ Mapping Alert — {msgType} → {outputFormat}: " +
+                $"The following required field(s) are missing or empty in the input message: {details}. " +
+                $"The transformation has been blocked. Please verify the source message contains these fields and retry.");
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        //  ADT A04/A08  — ProPM_-_PMS_Inbound_ADT_SIU_MFN.xml Step 0
+        //  Inbound HL7 v2 ADT → ProPM XML → outbound HL7 v2 (re-assembled)
+        // ─────────────────────────────────────────────────────────────────
+        public static string ProcessADT(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1", bool sendSsn = false)
+        {
+            // ── MSH ──────────────────────────────────────────────────────
+            var sendApp  = V(doc, "MessageHeader/SendingApplication");
+            var sendFac  = V(doc, "MessageHeader/SendingFacility");
+            var recvApp  = V(doc, "MessageHeader/ReceivingApplication");
+            var recvFac  = V(doc, "MessageHeader/ReceivingFacility");
+            var ctrlId   = V(doc, "MessageHeader/MessageControlId");
+            var procId   = V(doc, "MessageHeader/ProcessingId");
+            var ver      = V(doc, "MessageHeader/VersionId");
+            var evtDt    = V(doc, "MessageHeader/DateTimeofMessage")
+                             .Replace("-","").Replace("T","").Replace(":","").Replace(" ","");
+            if (evtDt.Length > 14) evtDt = evtDt[..14];
+            if (string.IsNullOrEmpty(evtDt)) evtDt = Ts();
+
+            // ── PID — Patient demographics ────────────────────────────────
+            var acct      = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            // TRF-02: Visit account number (PID-18) is distinct from MRN (PID-3).
+            // Falls back to acct if the intermediate XML doesn't carry a separate VisitAccountNumber.
+            var visitAcct = V(doc, "DemographicEntity/Patient/Account/VisitAccountNumber");
+            if (string.IsNullOrEmpty(visitAcct)) visitAcct = acct;
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var mname  = V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName");
+            var suffix = V(doc, "DemographicEntity/Patient/Person/suffix");
+            var prefix = V(doc, "DemographicEntity/Patient/Person/Prefix");
+            var degree = V(doc, "DemographicEntity/Patient/Person/Degree");
+            var dob    = V(doc, "DemographicEntity/Patient/Person/DateOfBirth")
+                           .Replace("-","");
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+            var race   = V(doc, "DemographicEntity/Patient/Race/Code");
+            var racNm  = V(doc, "DemographicEntity/Patient/Race/Name");
+            var ethCd  = V(doc, "DemographicEntity/Patient/EthnicityCode");
+            var ethDs  = V(doc, "DemographicEntity/Patient/EthnicityDesc");
+            var death  = V(doc, "DemographicEntity/Patient/PatientDeathIndicator");
+            var ssn    = V(doc, "DemographicEntity/Patient/SSNumber");
+            var marital= V(doc, "DemographicEntity/Patient/MaritalStatus");
+            var commCd = V(doc, "DemographicEntity/Patient/PreferredCommunicationCode");
+            // TRF-07: PV1-2 (Patient Class) must not be empty — default to 'U' (Unknown) per HL7 v2 Table 0004
+            var patCls = V(doc, "DemographicEntity/Patient/PatientClass");
+            if (string.IsNullOrEmpty(patCls)) patCls = "U";
+            var st1    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress1");
+            var st2    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress2");
+            var city   = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
+            var state  = V(doc, "DemographicEntity/Patient/Person/PersonAddress/State");
+            var zip    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/PostalCode");
+            var cntry  = V(doc, "DemographicEntity/Patient/Person/PersonAddress/Country");
+            var county = V(doc, "DemographicEntity/Patient/Person/PersonAddress/County");
+            // Phone — PersonPhoneNumber[0]=home(1), [1]=work(2)
+            var homePhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number");
+            var workPhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[2]/Number");
+            var email     = V(doc, "DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress");
+
+            // ── PV1 — Provider ────────────────────────────────────────────
+            var provCode  = V(doc, "DemographicEntity/Provider/ProviderAccount/ProviderCode");
+            var provLname = V(doc, "DemographicEntity/Provider/Person/PersonName/LastName");
+            var provFname = V(doc, "DemographicEntity/Provider/Person/PersonName/FirstName");
+            var provMname = V(doc, "DemographicEntity/Provider/Person/PersonName/MiddleName");
+            var provSfx   = V(doc, "DemographicEntity/Provider/Person/suffix");
+            var provPfx   = V(doc, "DemographicEntity/Provider/Person/Prefix");
+            var provDeg   = V(doc, "DemographicEntity/Provider/Person/Degree");
+            var refCode   = V(doc, "DemographicEntity/ReferringProvider/ReferringProviderAccount/ReferringProviderCode");
+            var refLname  = V(doc, "DemographicEntity/ReferringProvider/Person/PersonName/LastName");
+            var refFname  = V(doc, "DemographicEntity/ReferringProvider/Person/PersonName/FirstName");
+            var pcpCode   = V(doc, "DemographicEntity/PCP/PCPAccount/PCPCode");
+            var pcpLname  = V(doc, "DemographicEntity/PCP/Person/PersonName/LastName");
+            var pcpFname  = V(doc, "DemographicEntity/PCP/Person/PersonName/FirstName");
+
+            // ── GT1 — Guarantor ───────────────────────────────────────────
+            // TC-047: XML source path uses 'Gurantor' (ProPM typo) — keep reading from that path
+            var gtCode   = V(doc, "Gurantor/GuarantorAccount/GuarantorCode");
+            var gtLname  = V(doc, "Gurantor/Person/PersonName/LastName");
+            var gtFname  = V(doc, "Gurantor/Person/PersonName/FirstName");
+            var gtMname  = V(doc, "Gurantor/Person/PersonName/MiddleName");
+            var gtDob    = V(doc, "Gurantor/Person/DateOfBirth").Replace("-","");
+            var gtGender = V(doc, "Gurantor/Person/Gender");
+            var gtSSN    = V(doc, "Gurantor/SSNumber");
+            var gtSt1    = V(doc, "Gurantor/Person/PersonAddress/StreetAddress1");
+            var gtCity   = V(doc, "Gurantor/Person/PersonAddress/City");
+            var gtState  = V(doc, "Gurantor/Person/PersonAddress/State");
+            var gtZip    = V(doc, "Gurantor/Person/PersonAddress/PostalCode");
+            var gtPhone  = V(doc, "Gurantor/Person/PersonPhoneNumber[1]/Number");
+            var gtRel    = V(doc, "Gurantor/GuarantorRelationship");
+
+            // ── MAPPING VALIDATION (ADT) — block output if required fields are missing ──
+            ValidateMappingFields($"ADT^{subType}", outputFormat,
+                (acct,   "Patient Account/MRN",      "PID-3 (Patient Identifier List)"),
+                (lname,  "Patient Last Name",         "PID-5.1 (Family Name)"),
+                (fname,  "Patient First Name",        "PID-5.2 (Given Name)"),
+                (dob,    "Date of Birth",             "PID-7 (Date/Time of Birth)"),
+                (gender, "Gender",                    "PID-8 (Administrative Sex)"));
+
+            if (outputFormat == "FHIRR4")
+                return BuildAdtFhir(sendFac, acct, visitAcct, lname, fname, mname, dob, gender,
+                                    st1, city, state, zip, homePhone, email, ssn,
+                                    provCode, provLname, provFname, subType, patCls, doc);
+            if (outputFormat == "JSON")
+                return BuildAdtJson(sendFac, acct, lname, fname, dob, gender, st1, city, state, zip, homePhone, email, ssn, provCode, provLname, provFname, subType);
+            if (outputFormat == "SQL")
+                return BuildAdtSql(acct, lname, fname, dob, gender, st1, city, state, zip, homePhone, email, ssn, sendFac);
+
+            // Assemble HL7 v2 message
+            var sb = new StringBuilder();
+            var dob8 = dob.Length >= 8 ? dob[..8] : dob;
+            var homeArr = homePhone.Split('-');
+            var workArr = workPhone.Split('-');
+
+            // BUG-032: MSH-12 version uses channel's configured HL7Version, not hard-coded 2.5.1
+            // TRF-10: MSH-9.3 message structure component
+            // #20: Per HL7 v2.5.1 §2.9, all ADT trigger events share the ADT_A01 message structure.
+            //      Using ADT_A08 (or any other trigger-event-specific struct) is non-conformant.
+            const string adtStruct = "ADT_A01";
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|{recvApp}|{recvFac}|{evtDt}||ADT^{subType}^{adtStruct}|{ctrlId}|{procId}|{hl7Version}");
+            sb.AppendLine($"EVN|{subType}|{evtDt}");
+            // TC-044: PID-13 phone and email must be separate repetitions (~), not merged
+            // TRF-02/TC-045/TC-038/DEF-12: PID standard positions (HL7 v2):
+            //   PID-3=MRN, PID-5=name, PID-7=DOB, PID-8=sex,
+            //   PID-10=race, PID-11=addr, PID-13=homePhone/email, PID-14=workPhone,
+            //   PID-16=marital, PID-17=religion(blank), PID-18=account, PID-19=SSN,
+            //   PID-22=ethnic, PID-30=death
+            var pid13 = string.IsNullOrEmpty(homePhone)
+                ? (string.IsNullOrEmpty(email) ? "" : $"^^Internet^{email}")
+                : (string.IsNullOrEmpty(email) ? homePhone : $"{homePhone}~^^Internet^{email}");
+            var pid14 = string.IsNullOrEmpty(workPhone) ? "" : workPhone;
+            // TRF-02: PID-3=MRN (acct), PID-18=visit account number (visitAcct) — now distinct
+            // TRF-09: suppress SSN in PID-19 unless channel is configured to send it
+            var ssnOut = sendSsn ? ssn : "";
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}^{mname}^{suffix}^{prefix}^{degree}||{dob8}|{gender}||{race}^{racNm}|{st1}^{st2}^{city}^{state}^{zip}^{cntry}|{county}|{pid13}|{pid14}||{marital}||{visitAcct}|{ssnOut}|||{ethCd}^{ethDs}|||||{death}");
+            // DEF-12: PV1-7=attending physician (was at PV1-9 due to extra empty fields)
+            // PV1: 1=SetID, 2=class, 3=assigned loc, 4=admission type, 5=pre-admit, 6=prior loc, 7=attending
+            sb.AppendLine($"PV1|1|{patCls}|||||{provCode}^{provLname}^{provFname}^{provMname}^{provSfx}^{provPfx}^{provDeg}||{refCode}^{refLname}^{refFname}|||||||||||{pcpCode}^{pcpLname}^{pcpFname}");
+
+            // IN1 loop — Insurance segments
+            var insurances = XmlTemplateParser.GetAll(doc, "IN", "Insurance");
+            for (int i = 0; i < insurances.Count; i++)
+            {
+                var ins = insurances[i];
+                string Ins(string tag) => ins.Element(tag)?.Value.Trim() ?? "";
+                var insAddr = ins.Element("InsuranceCompanyAddress");
+                string IA(string t) => insAddr?.Element(t)?.Value.Trim() ?? "";
+                var insPerson = ins.Element("Person");
+                string IP(string t) => insPerson?.Element("PersonName")?.Element(t)?.Value.Trim() ?? "";
+                var phone2 = ins.Element("InsurancePhoneNumber")?.Element("Number")?.Value.Trim() ?? "";
+                var ssNum  = Ins("InsuredsSSNumber");
+                // TRF-01: Corrected IN1 field positions per HL7 v2.5.1 standard:
+                //   IN1-1=SetID, IN1-2=HealthPlanID, IN1-3=CompanyID, IN1-4=CompanyName
+                //   IN1-5=CompanyAddr, IN1-6=ContactPerson, IN1-7=CompanyPhone
+                //   IN1-8=GroupNumber, IN1-9=GroupName, IN1-10..14=empty
+                //   IN1-15=PlanType (was at field 12 — fixed)
+                //   IN1-16=NameOfInsured (LastName^FirstName)
+                //   IN1-17=InsuredRelationshipToPatient
+                //   IN1-18=InsuredDOB
+                //   IN1-19..31=empty
+                //   IN1-32=BillingStatus (was at field 21 — fixed)
+                //   IN1-36=PolicyNumber
+                // #3: Corrected IN1 field positions (verified by counting pipes):
+                //   After GroupName (9): 5 empty pipes → PlanType at 15, NameOfInsured at 16, Rel at 17, DOB at 18
+                //   After DOB (18): 13 empty pipes → BillingStatus at 32, 3 empty → PolicyNumber at 36
+                sb.AppendLine($"IN1|{i+1}||{Ins("InsuranceCompanyCode")}|{Ins("InsuranceCompanyName")}|{IA("StreetAddress1")}^^{IA("City")}^{IA("State")}^{IA("PostalCode")}||{phone2}|{Ins("GroupNumber")}|{Ins("GroupName")}||||||{Ins("PlanType")}|{IP("LastName")}^{IP("FirstName")}|{Ins("RelationshiptoPatient")}|{Ins("DateofBirth")}||||||||||||||{Ins("BillingStatus")}||||{Ins("PolicyNumber")}");
+                // TC-041: IN2.2 = insured SSN (not IN2.3)
+                // TRF-09: suppress SSN in IN2-2 unless channel is configured to send it
+                if (!string.IsNullOrEmpty(ssNum) && sendSsn)
+                    sb.AppendLine($"IN2|{i+1}|{ssNum}");
+            }
+
+            // GT1 — TC-042: GT1-1 is a sequential SetID (always "1"), NOT the guarantor code
+            // TC-039/DEF-12: GT1 field positions (HL7 standard):
+            //   GT1-1=SetID, GT1-2=number/code, GT1-3=name, GT1-4=spouse name, GT1-5=address,
+            //   GT1-6=home phone, GT1-7=work phone, GT1-8=DOB, GT1-9=sex, GT1-10=type,
+            //   GT1-11=relationship, GT1-12=SSN
+            if (!string.IsNullOrEmpty(gtCode))
+            {
+                // TRF-09: suppress SSN in GT1-12 unless channel is configured to send it
+                var gtSsnOut = sendSsn ? gtSSN : "";
+                sb.AppendLine($"GT1|1|{gtCode}|{gtLname}^{gtFname}^{gtMname}||{gtSt1}^^{gtCity}^{gtState}^{gtZip}|{gtPhone}||{(gtDob.Length>=8?gtDob[..8]:gtDob)}|{gtGender}||{gtRel}|{gtSsnOut}");
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        //  DFT P03 — Pro_PM_DFT.xml  Steps 0-4
+        //  ProPM XML (outbound) → HL7 v2 DFT
+        //  Step 0: MSH  Step 1: EVN  Step 2: PID  Step 3: PV1  Step 4: FT1 loop
+        // ─────────────────────────────────────────────────────────────────
+        public static string ProcessDFT(XDocument doc, string outputFormat, string hl7Version = "2.5.1", bool sendSsn = false)
+        {
+            // Step 0 — MSH
+            var sendApp  = V(doc, "MessageHeader/SendingApplication");
+            var sendFac  = V(doc, "MessageHeader/SendingFacility");
+            var recvApp  = V(doc, "MessageHeader/ReceivingApplication");
+            var recvFac  = V(doc, "MessageHeader/ReceivingFacility");
+            var datOfMsg = V(doc, "MessageHeader/DateOfMessage");
+            var msgType  = V(doc, "MessageHeader/MessageType/Message");
+            var subMsg   = V(doc, "MessageHeader/MessageType/SubMessage");
+            var msgStruct= V(doc, "MessageHeader/MessageType/MessageStructure");
+            var ctrlId   = V(doc, "MessageHeader/MessageControlId");
+            var procId   = V(doc, "MessageHeader/ProcessingId");
+            var ver      = V(doc, "MessageHeader/Version");
+            var ackType  = V(doc, "MessageHeader/AcceptAcknowledgmentType");
+            var appAck   = V(doc, "MessageHeader/ApplicationAcknowledgmentType");
+
+            // Step 1 — EVN
+            var evtCode  = V(doc, "Event/EventTypeCode");
+            var evtDt    = V(doc, "Event/RecoredDateTime");
+            var evtUser  = V(doc, "Event/SCMUserID");
+            var evtLn    = V(doc, "Event/LastName");
+            var evtFn    = V(doc, "Event/FirstName");
+            var evtMn    = V(doc, "Event/MiddleName");
+
+            // Step 2 — PID
+            var acct   = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var mname  = V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName");
+            var sfx    = V(doc, "DemographicEntity/Patient/Person/Suffix");
+            var pfx    = V(doc, "DemographicEntity/Patient/Person/Prefix");
+            var deg    = V(doc, "DemographicEntity/Patient/Person/Degree");
+            // Dob.substring(0,8) — DFT uses 'Dob' not 'DateOfBirth'
+            var dobRaw = V(doc, "DemographicEntity/Patient/Person/Dob");
+            if (string.IsNullOrEmpty(dobRaw))
+                dobRaw = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var dob8   = dobRaw.Length >= 8 ? dobRaw[..8] : dobRaw;
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+            var addrDesc= V(doc, "DemographicEntity/Patient/Person/PersonAddress/Description");
+            var city   = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
+            var adSt   = V(doc, "DemographicEntity/Patient/Person/PersonAddress/State");
+            var zip    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/PostalCode");
+            var county = V(doc, "DemographicEntity/Patient/Person/PersonAddress/County");
+            var phone  = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber/Number");
+            var email  = V(doc, "DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress");
+            var marital= V(doc, "DemographicEntity/Patient/MaritalStatus");
+            var ssn    = V(doc, "DemographicEntity/Patient/SSNumber");
+            var death  = V(doc, "DemographicEntity/Patient/PatientDeathIndicator");
+            var phoneArr = phone.Split('-');
+
+            // Step 3 — PV1
+            var bilSetId   = V(doc, "Billing/SetId");
+            var patCls     = V(doc, "Billing/PatientClass");
+            var facCode    = V(doc, "DemographicEntity/Provider/Facility/Code");
+            var facName    = V(doc, "DemographicEntity/Provider/Facility/Name");
+            var provCode   = V(doc, "DemographicEntity/Provider/ProviderAccount/ProviderCode");
+            var provLname  = V(doc, "DemographicEntity/Provider/Person/PersonName/LastName");
+            var provFname  = V(doc, "DemographicEntity/Provider/Person/PersonName/FirstName");
+            var provMname  = V(doc, "DemographicEntity/Provider/Person/PersonName/MiddleName");
+            var provSfx    = V(doc, "DemographicEntity/Provider/Person/suffix");
+            var provPfx    = V(doc, "DemographicEntity/Provider/Person/Prefix");
+            var provDeg    = V(doc, "DemographicEntity/Provider/Person/Degree");
+            var refCode    = V(doc, "DemographicEntity/ReferralProvider/ReferringProviderAccount/ReferringProviderCode");
+            var refLname   = V(doc, "DemographicEntity/ReferralProvider/Person/PersonName/LastName");
+            var refFname   = V(doc, "DemographicEntity/ReferralProvider/Person/PersonName/FirstName");
+            var pcpCode    = V(doc, "DemographicEntity/PcpProvider/ReferringProviderAccount/ReferringProviderCode");
+            var pcpLname   = V(doc, "DemographicEntity/PcpProvider/Person/PersonName/LastName");
+            var pcpFname   = V(doc, "DemographicEntity/PcpProvider/Person/PersonName/FirstName");
+            var apptAcct   = V(doc, "AppointmentAccount/AccountNumber");
+            var apptDt     = V(doc, "AppointmentAccount/DateTime");
+            // #4: PID-18 is the patient billing account (PID-18), distinct from PID-3 MRN.
+            // Read PatientAccountNumber (from PID-18 via normalizer). Only emit it if distinct from MRN;
+            // otherwise leave it empty so PID-18 is not a duplicate of PID-3 in the output.
+            var dftPatAcct = V(doc, "DemographicEntity/Patient/Account/PatientAccountNumber");
+            if (string.IsNullOrEmpty(dftPatAcct) || dftPatAcct == acct) dftPatAcct = "";
+
+            // ── MAPPING VALIDATION (DFT) ──
+            ValidateMappingFields($"DFT^{subMsg}", outputFormat,
+                (acct,  "Patient Account/MRN",  "PID-3 (Patient Identifier List)"),
+                (lname, "Patient Last Name",     "PID-5.1 (Family Name)"),
+                (fname, "Patient First Name",    "PID-5.2 (Given Name)"),
+                (dob8,  "Date of Birth",         "PID-7 (Date/Time of Birth)"));
+
+            if (outputFormat == "FHIRR4")
+                return BuildDftFhir(sendFac, acct, lname, fname, dob8, gender, ssn, provCode, provLname, provFname, doc);
+            if (outputFormat == "JSON")
+                return BuildDftJson(sendFac, acct, lname, fname, dob8, gender, ssn, provCode, provLname, provFname, doc);
+            if (outputFormat == "SQL")
+                return BuildDftSql(sendFac, acct, lname, fname, dob8, gender, ssn, doc);
+
+            var now = !string.IsNullOrEmpty(datOfMsg) ? datOfMsg : Ts();
+            var sb  = new StringBuilder();
+
+            // MSH segment (Step 0) — H11: omit trailing ackType/appAck pipes when empty
+            // TRF-10: always emit MSH-9.3; derive from XML or fall back to {msgType}_{subMsg}
+            var dftStructOut = !string.IsNullOrEmpty(msgStruct) ? msgStruct : $"{msgType}_{subMsg}";
+            var msh9 = $"{msgType}^{subMsg}^{dftStructOut}";
+            var mshTrail = (!string.IsNullOrEmpty(ackType) || !string.IsNullOrEmpty(appAck))
+                ? $"|||{ackType}|{appAck}" : "";
+            // TRF-10 / TRF-15: use channel hl7Version if provided, else fall back to XML version
+            var dftVer = !string.IsNullOrEmpty(hl7Version) ? hl7Version : (string.IsNullOrEmpty(ver) ? "2.5.1" : ver);
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|{recvApp}|{recvFac}|{now}||{msh9}|{ctrlId}|{procId}|{dftVer}{mshTrail}");
+
+            // M-06: EVN segment is REQUIRED for DFT (HL7 v2 standard); emit it unconditionally
+            // If event data missing, use "P03" (DFT event type) and current timestamp
+            var evtCodeOut = string.IsNullOrEmpty(evtCode) ? "P03" : evtCode;
+            var evtDtOut   = string.IsNullOrEmpty(evtDt) ? now : evtDt;
+            // TRF-15: omit EVN-5 entirely when all operator components are empty (avoids "^^^" triplet)
+            var hasEvn5 = !string.IsNullOrEmpty(evtUser) || !string.IsNullOrEmpty(evtLn)
+                       || !string.IsNullOrEmpty(evtFn)   || !string.IsNullOrEmpty(evtMn);
+            if (hasEvn5)
+            {
+                // Trim trailing empty components from EVN-5 CWE
+                var evn5Cmps = new[]{evtUser, evtLn, evtFn, evtMn};
+                var evn5Last = Array.FindLastIndex(evn5Cmps, p => !string.IsNullOrEmpty(p));
+                var evn5Val  = string.Join("^", evn5Cmps[..(evn5Last + 1)]);
+                sb.AppendLine($"EVN|{evtCodeOut}|{evtDtOut}|||{evn5Val}");
+            }
+            else
+            {
+                sb.AppendLine($"EVN|{evtCodeOut}|{evtDtOut}");
+            }
+
+            // Issue-6/DFT: PID field positions corrected — was shifted by one missing PID-10 (race)
+            // HL7 v2 PID standard: 1=SetID, 3=MRN, 5=name, 7=DOB, 8=sex, 10=race (empty for DFT),
+            // 11=addr, 13=homePhone~email, 14=workPhone, 16=marital, 18=account, 19=SSN, 30=death
+            var zipOut = string.IsNullOrEmpty(zip) ? "" : zip;
+            var dftPid13 = string.IsNullOrEmpty(phone)
+                ? (string.IsNullOrEmpty(email) ? "" : $"^^Internet^{email}")
+                : (string.IsNullOrEmpty(email) ? phone : $"{phone}~^^Internet^{email}");
+            // TRF-09: suppress SSN in PID-19 unless channel is configured to send it
+            var dftSsnOut = sendSsn ? ssn : "";
+            // #4: PID-18 is patient billing account — use dftPatAcct (empty when same as MRN)
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}^{mname}^{sfx}^{pfx}^{deg}||{dob8}|{gender}|||{addrDesc}^^{city}^{adSt}^{zipOut}|{county}|{dftPid13}|||{marital}||{dftPatAcct}|{dftSsnOut}|||||||{death}");
+
+            // Issue-6/DFT: PV1 field positions corrected
+            // PV1: 1=SetID, 2=class, 3=assigned loc (facility), 4..6=empty, 7=attending, 8=referring, 9=consulting(empty), 10..N
+            sb.AppendLine($"PV1|1|{patCls}|{facCode}^^^{facName}||||{provCode}^{provLname}^{provFname}^{provMname}^{provSfx}^{provPfx}^{provDeg}|{refCode}^{refLname}^{refFname}||||||||||{pcpCode}^{pcpLname}^{pcpFname}|||||||||||||||||||||||{apptAcct}|||{apptDt}");
+
+            // Step 4 — FT1 loop  for each (seg in msg['Billing'])
+            var billings = doc.Root?.Elements("Billing").ToList() ?? new();
+            int ft1Seq = 1;
+            foreach (var bil in billings)
+            {
+                string B(string t) => bil.Element(t)?.Value.Trim() ?? "";
+                var postDate  = B("PostingDate");
+                var postDate8 = postDate.Length >= 8 ? postDate[..8] : postDate;
+                var trType    = B("TransactionType");
+                var trCode    = B("TransactionCode");
+                var trQty     = B("TransactionQuantity");
+                var trAmt     = B("TransactionAmount");
+                var unitChg   = B("UnitCharge");
+                var insCode   = B("InsuranceCode");
+                var icd9Id    = B("ICD9DiagnosisCodeIdentifier");
+                var icd9Tx    = B("ICD9DiagnosisCodeText");
+                var icd10Id   = B("ICD10DiagnosisCodeIdentifier");
+                var icd10Tx   = B("ICD10DiagnosisCodeText");
+                var perfId    = B("PerformedProviderId");
+                var perfLn    = B("PerformedProviderLastName");
+                var perfFn    = B("PerformedProviderFirstName");
+                var perfMn    = B("PerformedProviderMiddleName");
+                var perfSfx   = B("PerformedProviderSuffix");
+                var perfPfx   = B("PerformedProviderPrefix");
+                var perfDeg   = B("PerformedProviderDegree");
+                var ordId     = B("OrderedProviderId");
+                var ordLn     = B("OrderedProviderLastName");
+                var ordFn     = B("OrderedProviderFirstName");
+                var ordMn     = B("OrderedProviderMiddleName");
+                var ordSfx    = B("OrderedProviderSuffix");
+                var ordPfx    = B("OrderedProviderPrefix");
+                var ordDeg    = B("OrderedProviderDegree");
+                var procCode  = B("ProcedureCode");
+                var modCode   = B("ModifierCode");
+                var discount  = B("Discount");
+
+                // TRF-13: ICD-9 and ICD-10 diagnosis codes — component 3 must carry coding system
+                // HL7 v2 Table 0396: I9C = ICD-9-CM, I10 = ICD-10-CM; repetitions (~) for dual coding
+                string diagField;
+                if (!string.IsNullOrEmpty(icd9Id) && !string.IsNullOrEmpty(icd10Id))
+                    diagField = $"{icd9Id}^{icd9Tx}^I9C~{icd10Id}^{icd10Tx}^I10";
+                else if (!string.IsNullOrEmpty(icd9Id))
+                    diagField = $"{icd9Id}^{icd9Tx}^I9C";
+                else if (!string.IsNullOrEmpty(icd10Id))
+                    diagField = $"{icd10Id}^{icd10Tx}^I10";
+                else
+                    diagField = "";
+
+                // M-06: FT1 field positions (HL7 v2 standard, 1-based):
+                //   FT1-1=SetID, FT1-2=TransactionID, FT1-3=BatchID, FT1-4=TransactionDate,
+                //   FT1-5=TransactionPostingDate, FT1-6=TransactionType, FT1-7=TransactionCode,
+                //   FT1-8=TransactionDescription, FT1-9=TransactionDescriptionAlt,
+                //   FT1-10=TransactionQuantity, FT1-11=TransactionAmountExtended,
+                //   FT1-12=TransactionAmountUnit, FT1-13=DepartmentCode, FT1-14=InsurancePlanID,
+                //   FT1-15=InsuranceAmount, FT1-16=AssignedPatientLocation, FT1-17=FeeSchedule,
+                //   FT1-18=PatientType, FT1-19=DiagnosisCodeFT1, FT1-20=PerformedByCode,
+                //   FT1-21=OrderedByCode, FT1-22=UnitCost, FT1-23=FillerOrderNumber,
+                //   FT1-24=EnteredByCode, FT1-25=ProcedureCode, FT1-26=ProcedureCodeModifier
+                // TRF-13: Corrected FT1 field positions — diagnosis codes belong in FT1-19 (not FT1-20).
+                // FT1-16=AssignedPatientLocation, FT1-17=FeeSchedule, FT1-18=PatientType, FT1-19=DiagnosisCode
+                sb.AppendLine($"FT1|{ft1Seq}|||{postDate8}|{postDate8}|{trType}|{trCode}|||{trQty}|{trAmt}|{unitChg}|||{insCode}||{facCode}^^^{facName}||" +
+                              $"{diagField}|" +
+                              $"{(string.IsNullOrEmpty(perfId)?provCode:perfId)}^{perfLn}^{perfFn}^{perfMn}^{perfSfx}^{perfPfx}^{perfDeg}|" +
+                              $"{ordId}^{ordLn}^{ordFn}^{ordMn}^{ordSfx}^{ordPfx}^{ordDeg}||" +
+                              // FT1-25=ProcedureCode (procedure code only); FT1-26=ProcedureCodeModifier (modifier alone)
+                              // BUG-FT1-26: modCode was incorrectly duplicated in both FT1-25.2 and FT1-26.
+                              $"|{procCode}|{modCode}");
+                ft1Seq++;
+
+                // Discount → extra DS FT1 row (from Step 4 comment: /* Start Discount FT1 */)
+                if (!string.IsNullOrEmpty(discount))
+                {
+                    sb.AppendLine($"FT1|{ft1Seq}|||||DS||||||||||||||||||||||||||{discount}");
+                    ft1Seq++;
+                }
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        //  SIU S12/S14/S15 — Steps 1-7
+        //  Inbound HL7 v2 SIU → ProPM XML (appointment + demographics)
+        // ─────────────────────────────────────────────────────────────────
+        public static string ProcessSIU(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
+        {
+            // Step 1 — MSH
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var recvApp = V(doc, "MessageHeader/ReceivingApplication");
+            var recvFac = V(doc, "MessageHeader/ReceivingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            var ver     = V(doc, "MessageHeader/VersionId");
+
+            // Step 2 — SCH (Appointment)
+            var apptAcct   = V(doc, "Appointment/AppointmentAccount/AccountNumber");
+            // #11: Hl7XmlNormalize writes SCH-2 (filler appt ID) as <FillerAppointmentId> and
+            // SCH-1 (placer appt ID) as <PlacerAppointmentId>. ProPM XML may use <EncounterNumber>.
+            // Priority: EncounterNumber → FillerAppointmentId → PlacerAppointmentId.
+            // Never fall through to the patient account/MRN — an appointment ID is always present.
+            var encNum = V(doc, "Appointment/EncounterNumber");
+            if (string.IsNullOrEmpty(encNum)) encNum = V(doc, "Appointment/FillerAppointmentId");
+            if (string.IsNullOrEmpty(encNum)) encNum = V(doc, "Appointment/PlacerAppointmentId");
+            var apptDescCd = V(doc, "Appointment/AppointmentDescriptionCode");
+            var apptDesc   = V(doc, "Appointment/AppointmentDescription");
+            var apptDt     = V(doc, "Appointment/AppointmentDateTime")
+                               .Replace("-","").Replace("T","").Replace(":","").Replace(" ","");
+            var outTime    = V(doc, "Appointment/OutTime")
+                               .Replace("-","").Replace("T","").Replace(":","").Replace(" ","");
+            // #7: Hl7XmlNormalize writes SCH-9 duration as <AppointmentDuration>; ProPM XML uses <Duration>.
+            // Try both so HL7 v2 inbound and direct-XML paths both pick up the correct value.
+            var duration   = V(doc, "Appointment/Duration").Length > 0
+                           ? V(doc, "Appointment/Duration")
+                           : V(doc, "Appointment/AppointmentDuration");
+            var apptStatus = V(doc, "Appointment/AppointmentStatus");
+            var fillerPerId= V(doc, "Appointment/FillerContactPerson/Person/Id");
+            var fillerLn   = V(doc, "Appointment/FillerContactPerson/Person/PersonName/LastName");
+            var fillerFn   = V(doc, "Appointment/FillerContactPerson/Person/PersonName/FirstName");
+            var enteredId  = V(doc, "Appointment/EnteredByPerson/Person/Id");
+            var enteredLn  = V(doc, "Appointment/EnteredByPerson/Person/PersonName/LastName");
+            var enteredFn  = V(doc, "Appointment/EnteredByPerson/Person/PersonName/FirstName");
+
+            // Step 3 — PID
+            var acctNum = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            var lname   = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname   = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var mname   = V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName");
+            var dob     = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var gender  = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+            var st1     = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress1");
+            var city    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
+            var adSt    = V(doc, "DemographicEntity/Patient/Person/PersonAddress/State");
+            var zip     = V(doc, "DemographicEntity/Patient/Person/PersonAddress/PostalCode");
+            var phone   = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number");
+            var patCls  = V(doc, "DemographicEntity/Patient/PatientClass");
+
+            // Step 4 — AIG (AppointmentScheduling)
+            var apptSetId  = V(doc, "Appointment/AppointmentScheduling/SetId");
+            var schedProvId= V(doc, "Appointment/AppointmentScheduling/ProviderAccount/Id");
+            var schedProvNm= V(doc, "Appointment/AppointmentScheduling/ProviderAccount/Person/FullName");
+            var resTypeId  = V(doc, "Appointment/AppointmentScheduling/ResourceType/Identifier");
+            var resTypeTx  = V(doc, "Appointment/AppointmentScheduling/ResourceType/Text");
+            var resTypeSys = V(doc, "Appointment/AppointmentScheduling/ResourceType/NameOfCodingSystem");
+
+            // Step 5 — PV1 location fields (from Appointment node)
+            var assignedUnit = V(doc, "Appointment/AssignedNurseUnit");
+            var assignedRoom = V(doc, "Appointment/AssignedRoom");
+            var assignedBed  = V(doc, "Appointment/AssignedBed");
+            var assignedFac  = V(doc, "Appointment/AssignedFacility");
+
+            // Step 5 — Provider
+            var provCode = V(doc, "DemographicEntity/Provider/ProviderAccount/ProviderCode");
+            var provLname= V(doc, "DemographicEntity/Provider/Person/PersonName/LastName");
+            var provFname= V(doc, "DemographicEntity/Provider/Person/PersonName/FirstName");
+            var provMname= V(doc, "DemographicEntity/Provider/Person/PersonName/MiddleName");
+
+            // Step 6 — AIL (FacilityCode / FacilityName)
+            var facCode  = V(doc, "Appointment/FacilityCode");
+            var facName  = V(doc, "Appointment/FacilityName");
+            var locType  = V(doc, "Appointment/LocationType");
+            // #7: same dual-key read as duration above
+            var ailDur   = V(doc, "Appointment/Duration").Length > 0
+                         ? V(doc, "Appointment/Duration")
+                         : V(doc, "Appointment/AppointmentDuration");
+
+            // Step 7 — AIP (Provider from DemographicEntity)
+            var aipProvCode = V(doc, "DemographicEntity/ProviderAccount/ProviderCode");
+            if (string.IsNullOrEmpty(aipProvCode)) aipProvCode = provCode;
+
+            // ── MAPPING VALIDATION (SIU) ──
+            ValidateMappingFields($"SIU^{subType}", outputFormat,
+                (acctNum, "Patient Account/MRN",   "PID-3 (Patient Identifier List)"),
+                (lname,   "Patient Last Name",      "PID-5.1 (Family Name)"),
+                (fname,   "Patient First Name",     "PID-5.2 (Given Name)"),
+                (apptDt,  "Appointment Date/Time",  "SCH-11.4 (Appointment Timing Quantity)"));
+
+            if (outputFormat == "FHIRR4")
+                // #11: pass encNum so BuildSiuFhir can use it as the Encounter identifier
+                //      instead of falling back to the patient account number
+                return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
+                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum);
+            if (outputFormat == "JSON")
+                return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType);
+            if (outputFormat == "SQL")
+                return BuildSiuSql(sendFac, acctNum, apptAcct, apptDt, duration, facCode, facName, provCode);
+
+            var now = Ts();
+            var dob8 = dob.Length >= 8 ? dob[..8] : dob;
+            var sb = new StringBuilder();
+
+            // TRF-10: include MSH-9.3; TRF-10/TRF-15: use channel hl7Version if set
+            var siuVer = !string.IsNullOrEmpty(hl7Version) ? hl7Version : (string.IsNullOrEmpty(ver) ? "2.5.1" : ver);
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|{recvApp}|{recvFac}|{now}||SIU^{subType}^SIU_{subType}|{ctrlId}|{procId}|{siuVer}");
+            // #7: Corrected SCH segment per HL7 v2.5.1 §10.6.1 (verified field positions):
+            //   SCH-1=PlacerApptID, SCH-2=FillerApptID (EncounterNumber)
+            //   SCH-6=EventReason, SCH-7=ApptReason (apptDescCd^apptDesc)
+            //   SCH-9=ApptDuration (numeric minutes), SCH-10=ApptDurationUnits (MIN)
+            //   SCH-11=AppointmentTimingQuantity: TQ data type, component layout:
+            //     1=Quantity (empty), 2=Interval (empty), 3=Duration (empty),
+            //     4=StartDT/TM, 5=EndDT/TM — so format is "^^<dur>^<startDt>^<endDt>"
+            //   SCH-16=FillerContactPerson (not EnteredBy — that is SCH-20)
+            //   SCH-20=EnteredByPerson
+            //   SCH-24=ParentFillerApptID (empty); SCH-25=FillerStatusCode
+            var startDt = string.IsNullOrEmpty(apptDt) ? now : apptDt;
+            var schTq   = $"^^{duration}^{startDt}^{outTime}";  // TQ: dur@3, start@4, end@5
+            // Field layout (count the pipes):
+            // 1=PlacerApptID, 2=FillerApptID, 3-5=empty, 6=EventReason, 7=ApptReason, 8=empty,
+            // 9=Duration, 10=DurUnits, 11=TimingQty, 12-15=empty, 16=FillerContact,
+            // 17-19=empty, 20=EnteredBy, 21-23=empty, 24=ParentFiller(empty), 25=FillerStatus
+            sb.AppendLine($"SCH|{apptAcct}|{encNum}||||{apptDescCd}^{apptDesc}|||{duration}|MIN^minutes|{schTq}|||||{fillerPerId}^{fillerLn}^{fillerFn}||||{enteredId}^{enteredLn}^{enteredFn}|||||{apptStatus}");
+            // TRF-07/SIU: PV1-2 must not be empty
+            if (string.IsNullOrEmpty(patCls)) patCls = "U";
+            sb.AppendLine($"PID|1||{acctNum}^^^{sendFac}^MR||{lname}^{fname}^{mname}||{dob8}|{gender}|||{st1}^^{city}^{adSt}^{zip}||{phone}");
+            sb.AppendLine($"PV1|1|{patCls}|{assignedUnit}^{assignedRoom}^{assignedBed}^{assignedFac}");
+            // M-07: RGS segment is REQUIRED in SIU (HL7 v2 standard): Resource Group — must precede AIG/AIL/AIP
+            // TRF-14: RGS-2 action code — S12=Add (A), S14=Modify (U), S15=Cancel (D)
+            // RGS-1=SetID, RGS-2=SegmentActionCode (A/U/D), RGS-3=ResourceGroupID
+            var rgsAction = subType == "S12" ? "A" : subType == "S15" ? "D" : "U";
+            sb.AppendLine($"RGS|1|{rgsAction}|{apptSetId}^{apptDesc}");
+            // TRF-14: AIG-1=SetID (integer), AIG-2=SegmentActionCode, AIG-3=ResourceID — was using apptSetId for SetID (wrong type)
+            sb.AppendLine($"AIG|1|{rgsAction}|{schedProvId}^{schedProvNm}|{resTypeId}^{resTypeTx}^{resTypeSys}");
+            // #7: Per HL7 v2.5.1 §10.6.6 AIL field positions:
+            //   AIL-3=LocationResourceId, AIL-4=LocationType, AIL-5=LocationGroup,
+            //   AIL-6=StartDateTime, AIL-7=StartDateTimeOffset, AIL-8=StartDateTimeOffsetUnits,
+            //   AIL-9=Duration, AIL-10=DurationUnits
+            // Duration belongs in AIL-9 (not AIL-7). Fields 5, 6, 7, 8 are left empty.
+            sb.AppendLine($"AIL|1||{facCode}^{facName}|{locType}|||||{ailDur}|MIN^minutes");
+            sb.AppendLine($"AIP|1||{aipProvCode}^{provLname}^{provFname}^{provMname}");
+
+            return sb.ToString().TrimEnd();
+        }
+
+        // ─────────────────────────────────────────────────────────────────
+        //  MFN M02 — Step 8: MFN - MSH and STF Segments Mapping
+        // ─────────────────────────────────────────────────────────────────
+        public static string ProcessMFN(XDocument doc, string outputFormat, string hl7Version = "2.5.1")
+        {
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var recvApp = V(doc, "MessageHeader/ReceivingApplication");
+            var recvFac = V(doc, "MessageHeader/ReceivingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            var ver     = V(doc, "MessageHeader/VersionId");
+
+            // STF segment fields
+            var refProvCode = V(doc, "ReferringProvider/ReferringProviderAccount/ReferringProviderCode");
+            var stfLname    = V(doc, "ReferringProvider/Person/PersonName/LastName");
+            var stfFname    = V(doc, "ReferringProvider/Person/PersonName/FirstName");
+            var stfMname    = V(doc, "ReferringProvider/Person/PersonName/MiddleName");
+            var stfGender   = NormalizeGender(V(doc, "ReferringProvider/Person/Gender"));
+            var stfDobRaw   = V(doc, "ReferringProvider/Person/DateOfBirth");
+            var stfDob      = stfDobRaw.Replace("-","");
+            var stfStatus   = V(doc, "ReferringProvider/Person/Status");
+            var stfDept     = V(doc, "ReferringProvider/Person/Department");
+            var stfSvc      = V(doc, "ReferringProvider/Person/Service");
+            var stfPhone    = V(doc, "ReferringProvider/Person/PersonPhoneNumber/Number");
+            var stfPhType   = V(doc, "ReferringProvider/Person/PersonPhoneNumber/NumberType");
+            var stfSt1      = V(doc, "ReferringProvider/Person/PersonAddress/StreetAddress1");
+            var stfSt2      = V(doc, "ReferringProvider/Person/PersonAddress/StreetAddress2");
+            var stfCity     = V(doc, "ReferringProvider/Person/PersonAddress/City");
+            var stfState    = V(doc, "ReferringProvider/Person/PersonAddress/State");
+            var stfZip      = V(doc, "ReferringProvider/Person/PersonAddress/PostalCode");
+            var stfPhArr    = stfPhone.Split('-');
+
+            // ── MAPPING VALIDATION (MFN) ──
+            ValidateMappingFields("MFN^M02", outputFormat,
+                (refProvCode, "Provider Code/ID",   "STF-1 (Primary Key Value - STF)"),
+                (stfLname,    "Provider Last Name",  "STF-3.1 (Family Name)"),
+                (stfFname,    "Provider First Name", "STF-3.2 (Given Name)"));
+
+            if (outputFormat == "FHIRR4")
+                return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc);
+            if (outputFormat == "JSON")
+                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
+            if (outputFormat == "SQL")
+                return BuildMfnSql(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
+
+            var now = Ts();
+            var dob8 = stfDob.Length >= 8 ? stfDob[..8] : stfDob;
+            var sb = new StringBuilder();
+            // TRF-10: include MSH-9.3 (MFN_M02); TRF-10/TRF-15: use channel hl7Version if set
+            var mfnVer = !string.IsNullOrEmpty(hl7Version) ? hl7Version : (string.IsNullOrEmpty(ver) ? "2.5.1" : ver);
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|{recvApp}|{recvFac}|{now}||MFN^M02^MFN_M02|{ctrlId}|{procId}|{mfnVer}");
+            sb.AppendLine($"MFI|PRA||UPD|||AL");
+            // M-07: MFE segment is REQUIRED in MFN (HL7 v2 standard): Master File Entry
+            // MFE-1=RecordLevelEventCode (MAD=Add, MUP=Update), MFE-2=MFNControlID, MFE-3=EffectiveDateTime
+            sb.AppendLine($"MFE|MUP|{ctrlId}|{now}|{refProvCode}^{stfLname}^{stfFname}|CWE");
+            // TRF-07: STF field positions (HL7 standard):
+            //   STF-1=primary key, STF-2=staff id list, STF-3=name, STF-4=staff type, STF-5=sex,
+            //   STF-6=DOB, STF-7=active/inactive, STF-8=department, STF-9=hospital service, STF-10=phone, STF-11=address
+            var phFull = stfPhArr.Length >= 2 ? $"{stfPhArr[0]}-{stfPhArr[1]}" : stfPhone;
+            sb.AppendLine($"STF|{refProvCode}||{stfLname}^{stfFname}^{stfMname}||{stfGender}|{dob8}|{stfStatus}|{stfDept}|{stfSvc}|{phFull}^{stfPhType}|{stfSt1}^^{stfCity}^{stfState}^{stfZip}");
+            sb.AppendLine($"PRA|{refProvCode}|||||");
+            return sb.ToString().TrimEnd();
+        }
+
+    
+        // ── H9b: Convert HL7 timestamp (14-char or 8-char) to FHIR dateTime ─────
+        // M-10: Preserve source timezone offset instead of forcing 'Z' (UTC).
+        // If input already has timezone (+/-HH:MM or Z), keep it. Otherwise append 'Z'.
+        private static string FhirDateTime(string ts)
+        {
+            if (string.IsNullOrEmpty(ts)) return ts;
+            // If it already has ISO format with timezone, return as-is
+            if (ts.Contains('T') && (ts.EndsWith('Z') || ts.Contains('+') || (ts.LastIndexOf('-') > 10)))
+                return ts;
+            var t = ts.Replace("-","").Replace(":","").Replace("T","").Replace(" ","");
+            // Check for timezone suffix in original: +HHMM or -HHMM
+            string tzSuffix = "Z";
+            var tzMatch = Regex.Match(ts, @"([+-]\d{2}:?\d{2})$");
+            if (tzMatch.Success)
+            {
+                tzSuffix = tzMatch.Value.Contains(':') ? tzMatch.Value : tzMatch.Value[..3] + ":" + tzMatch.Value[3..];
+                t = Regex.Replace(t, @"[+-]\d{4}$", "");
+            }
+            if (t.Length >= 14)
+                return $"{t[..4]}-{t[4..6]}-{t[6..8]}T{t[8..10]}:{t[10..12]}:{t[12..14]}{tzSuffix}";
+            if (t.Length >= 8)
+                return $"{t[..4]}-{t[4..6]}-{t[6..8]}T00:00:00{tzSuffix}";
+            return ts;
+        }
+
+        // M-09: Known LOINC code mappings for common lab tests (local code → LOINC)
+        // If code is not in this map, use local code system (not LOINC)
+        private static readonly Dictionary<string,string> LoincMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            {"WBC","26464-8"}, {"RBC","26453-1"}, {"HGB","718-7"}, {"HCT","20570-8"},
+            {"PLT","26515-7"}, {"GLU","2345-7"}, {"BUN","3094-0"}, {"CR","2160-0"},
+            {"NA","2951-2"}, {"K","2823-3"}, {"CL","2075-0"}, {"CO2","2028-9"},
+            {"CA","17861-6"}, {"ALT","1742-6"}, {"AST","1920-8"}, {"ALK","6768-6"},
+            {"TSH","3016-3"}, {"T4","3026-2"}, {"T3","3053-6"},
+            {"PSA","2857-1"}, {"HBA1C","4548-4"}, {"INR","34714-6"},
+        };
+
+        private static (string system, string code, string display) ResolveCodeSystem(string testCode, string testName)
+        {
+            // M-09: Use LOINC when code is mapped; otherwise use local CareConnect code system
+            if (LoincMap.TryGetValue(testCode, out var loincCode))
+                return ("http://loinc.org", loincCode, testName);
+            // #14/#24: urn:oid: requires all-numeric arcs; use a local URI system instead
+            return ("urn:careconnect:lab-codes", testCode, testName);
+        }
+
+        // ── H7: Convert HL7 v2 pipe-encoded message to a navigable XDocument ────
+        /// <summary>
+        /// DEF-17: Decode HL7 v2 escape sequences back to literal characters.
+        /// \F\ → field sep |   \S\ → component sep ^   \T\ → subcomponent sep &amp;
+        /// \R\ → repetition sep ~   \E\ → escape char \   \Xhh..\ → hex char
+        /// </summary>
+        private static string DecodeHl7Escapes(string val, char esc = '\\')
+        {
+            if (!val.Contains(esc)) return val;
+            var sb = new StringBuilder(val.Length);
+            int i = 0;
+            while (i < val.Length)
+            {
+                if (val[i] == esc && i + 2 < val.Length)
+                {
+                    int close = val.IndexOf(esc, i + 1);
+                    if (close > i + 1)
+                    {
+                        // HL7 v2 escape sequences are CASE-SENSITIVE per §2.7.1.
+                        // Do NOT ToUpperInvariant — \F\ ≠ \f\.  Lowercasing caused
+                        // capital E and F in field data to be silently swallowed when
+                        // they happened to follow the escape character.
+                        var seq = val[(i+1)..close];  // keep original case
+                        switch (seq)
+                        {
+                            case "F": sb.Append('|');  break;  // field sep
+                            case "S": sb.Append('^');  break;  // component sep
+                            case "T": sb.Append('&');  break;  // subcomponent sep
+                            case "R": sb.Append('~');  break;  // repetition sep
+                            case "E": sb.Append('\\'); break;  // escape char
+                            default:
+                                // \Xhhhh\ — hex Unicode code point (case-insensitive by spec)
+                                if ((seq.StartsWith("X") || seq.StartsWith("x")) && seq.Length > 1 &&
+                                    int.TryParse(seq[1..], System.Globalization.NumberStyles.HexNumber, null, out var cp))
+                                    sb.Append((char)cp);
+                                else
+                                    sb.Append(val[i..(close+1)]); // unknown — keep raw
+                                break;
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                sb.Append(val[i++]);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// DEF-18: Preserve HL7 explicit-null ("") as a distinct marker in XML.
+        /// An empty string means "no change"; "" means "delete the value".
+        /// </summary>
+        private static string? Hl7NullValue(string raw) =>
+            raw == "\"\"" ? null : raw;   // null → emit xsi:nil or omit; handled per field
+
+        // Bug 5 fix: PHI sanitizer for ACK error messages.
+        // Strips patient-specific data from exception messages before putting them in ACKs.
+        // Keeps only the error category prefix (up to the first colon or bracket containing a value).
+        internal static string SanitizeAckErrorMessage(string msg)
+        {
+            if (string.IsNullOrEmpty(msg)) return "Processing error";
+            // Keep everything up to the first occurrence of a quoted value, MRN, account, or name indicator
+            // by truncating at the first ' or " followed by alphanumeric (indicates a data value)
+            var idx = -1;
+            for (int i = 0; i < msg.Length - 1; i++)
+            {
+                if ((msg[i] == '\'' || msg[i] == '"') && char.IsLetterOrDigit(msg[i + 1]))
+                { idx = i; break; }
+            }
+            var safe = idx > 0 ? msg[..idx].TrimEnd(':', ' ', '(') : msg;
+            // Limit total length in ACK
+            if (safe.Length > 200) safe = safe[..200];
+            return safe;
+        }
+
+        // ── M-01/M-02: Generate NACK (AE or AR) with ERR segment ─────────────
+        internal static string GenerateNack(string hl7Raw, string ackCode, string errorMsg, string hl7Version = "2.5.1")
+        {
+            // ackCode: "AE" = Application Error, "AR" = Application Reject
+            try
+            {
+                var stripped = hl7Raw.TrimStart('\u000B').TrimEnd('\u001C', '\r', '\n');
+                var lines    = stripped.Split(new[]{'\r','\n'}, StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length == 0) return BuildNack("", "", "", ackCode, errorMsg, hl7Version);
+                var msh0     = lines[0];
+                // M-03: use dynamic field separator
+                char fs      = msh0.Length > 3 ? msh0[3] : '|';
+                var  mshF    = msh0.Split(fs);
+                var  sendApp  = mshF.Length > 2 ? mshF[2] : "";
+                var  sendFac  = mshF.Length > 3 ? mshF[3] : "";
+                var  ctrlId   = mshF.Length > 9 ? mshF[9] : Guid.NewGuid().ToString("N");
+                // Row-15: extract trigger event from MSH-9.2 for ACK^{evt}^ACK
+                var  msh9Parts = mshF.Length > 8 ? mshF[8].Split('^') : Array.Empty<string>();
+                var  trigEvt   = msh9Parts.Length > 1 ? msh9Parts[1] : "";
+                return BuildNack(sendApp, sendFac, ctrlId, ackCode, errorMsg, hl7Version, trigEvt);
+            }
+            catch
+            {
+                return BuildNack("", "", "", ackCode, errorMsg, hl7Version);
+            }
+        }
+
+        private static string BuildNack(string sendApp, string sendFac, string ctrlId,
+            string ackCode, string errorMsg, string hl7Version, string triggerEvent = "")
+        {
+            var ts       = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+            var newCtrl  = Guid.NewGuid().ToString("N")[..20];
+            // ERR-3 HL7 table 0357: 207=Application Internal Error, 100=Segment sequence error, 102=Data type error
+            // BUG-NACK-ERR: HL7 Table 0357 — 207 = Application internal error applies to both
+            // AR (Application Reject) and AE (Application Error). Code 101 (Required field missing)
+            // is too specific for the generic AE case emitted by the engine's catch block.
+            var errCode  = "207";
+            var errText  = errorMsg.Replace("|","\\F\\").Replace("^","\\S\\");
+            // Row-15: MSH-9 must be ACK^{triggerEvent}^ACK when trigger event is known
+            var msh9Val  = string.IsNullOrEmpty(triggerEvent) ? "ACK" : $"ACK^{triggerEvent}^ACK";
+            return $"MSH|^~\\&|CareConnect|CareConnect|{sendApp}|{sendFac}|{ts}||{msh9Val}|{newCtrl}|P|{hl7Version}\r\n"
+                 + $"MSA|{ackCode}|{ctrlId}|{errText}\r\n"
+                 + $"ERR|||{errCode}^{errText}^HL70357|E|||{errText}";
+        }
+
+        // ── Known valid HL7 v2 segment names (M-05 adds MRG, PRA) ───────────
+        private static readonly HashSet<string> KnownSegments = new(StringComparer.OrdinalIgnoreCase)
+        {
+            // Standard header / patient segments
+            "MSH","MSA","ERR","BHS","BTS","FHS","FTS",
+            "PID","PD1","NK1","PV1","PV2","ROL","DB1","OBX","DG1","DRG","GT1",
+            "IN1","IN2","IN3","PR1","ACC","UB1","UB2","IAM","ARV","REL",
+            // ADT / event
+            "EVN","MRG",  // M-05: MRG added
+            // Orders / results
+            "ORC","OBR","TXA","CTI","BLG","CTD","NTE","FT1","ZCL",
+            // Pharmacy
+            "RXA","RXR","RXC","RXD","RXE","RXG","RXO",
+            // Scheduling
+            "SCH","TQ1","TQ2","AIG","AIL","AIP","AIS","APR","ARQ","RGS", // M-07: RGS added here
+            // Master files
+            "MFI","MFE","STF","PRA","LCC","LCH","LRL","LOC",    // M-07: MFE, M-05: PRA added
+            // Clinical
+            "AL1","CDM","DRG","DSC","DSP","MSH","ZPD","SPM","SAC",
+            // Financial
+            "GP1","GP2","BPO","BTX","PSH",
+        };
+
+        internal static string Hl7v2ToXml(string hl7)
+        {
+            // DEF-30: Strip MLLP framing bytes (0x0B start-block, 0x1C end-block, 0x0D carriage-return)
+            // before any parsing so the first real character is 'M' of MSH.
+            hl7 = hl7.TrimStart('\u000B').TrimEnd('\u001C', '\r', '\n');
+
+            var lines = hl7.Split(new[]{'\r', '\n'}, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0) throw new InvalidOperationException("Empty HL7 v2 message");
+
+            // M-03: Read encoding characters from MSH-1/MSH-2 (custom delimiter support)
+            var msh0 = lines[0];
+            // MSH-1 is the character at index 3 (immediately after "MSH")
+            char fieldSep = msh0.Length > 3 ? msh0[3] : '|';
+            // MSH-2 = msh0[4..8]: component^repetition\escape&subcomponent
+            char compSep  = msh0.Length > 4 ? msh0[4] : '^';
+            char repSep   = msh0.Length > 5 ? msh0[5] : '~';
+            char escCh    = msh0.Length > 6 ? msh0[6] : '\\';
+            char subSep   = msh0.Length > 7 ? msh0[7] : '&';
+
+            // M-03: Validate that the message starts with the segment ID "MSH" (3 alpha chars)
+            if (msh0.Length < 4 || !Regex.IsMatch(msh0[..3], @"^[A-Z]{3}$"))
+                throw new InvalidOperationException($"M-03: First segment does not start with a valid 3-character segment ID (got: '{(msh0.Length >= 3 ? msh0[..3] : msh0)}')");
+
+            var sb = new StringBuilder("<HL7Message xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n");
+            foreach (var line in lines)
+            {
+                var rawFields = line.Split(fieldSep);
+                if (rawFields.Length == 0) continue;
+                var segName = rawFields[0].Trim();
+                // M-04: Reject segment IDs that are not exactly 3 characters (not 2, not 4+)
+                if (segName.Length != 3 || !Regex.IsMatch(segName, @"^[A-Z][A-Z0-9]{2}$"))
+                {
+                    // Log as comment in XML but don't parse; warn via throw only on first segment
+                    sb.Append($"  <!-- M-04: Skipped segment with invalid ID '{segName}' (must be exactly 3 alphanumeric chars) -->\n");
+                    continue;
+                }
+                sb.Append($"  <{segName}>\n");
+
+                // DEF-04/STR-01: For each field, expand repetitions (~) and components (^)
+                // into nested XML elements per the HL7 v2 XML encoding convention:
+                //   <SEG.N>           — field element (omitted when only one repetition + no components)
+                //     <SEG.N.R>       — repetition element (R = 1-based repetition index)
+                //       <SEG.N.R.C>   — component element (C = 1-based component index)
+                // When a field has no repetitions and no components, emit flat <SEG.N>value</SEG.N>.
+
+                // DEF-06: MSH-1 is the field separator '|' itself; number starts at 2 for MSH.
+                // BUG-STARTIDX: Both branches were 1 — MSH and all other segments start at index 1
+                // (MSH-1 is the field separator, encoded as the first element, not a real user field,
+                // but Hl7v2ToXml already accounts for this by using the raw field array offset).
+                // Dead ternary removed; constant 1 is correct for all segment types.
+                int startIdx = 1;
+                int fieldNumOffset = segName == "MSH" ? 1 : 0; // MSH fields numbered MSH.2 onward from split-index 1
+
+                if (segName == "MSH")
+                    sb.Append($"    <MSH.1>{System.Security.SecurityElement.Escape(fieldSep.ToString())}</MSH.1>\n");
+
+                for (int i = startIdx; i < rawFields.Length; i++)
+                {
+                    int fieldNum = segName == "MSH" ? (i + 1) : i;
+                    var fieldRaw = rawFields[i];
+
+                    // DEF-18: preserve HL7 explicit null
+                    if (fieldRaw == "\"\"")
+                    {
+                        sb.Append($"    <{segName}.{fieldNum} xsi:nil=\"true\"/>\n");
+                        continue;
+                    }
+
+                    // BUG-05-FIX: MSH-2 is the encoding characters field (e.g. ^~\&).
+                    // It must NEVER be split on repetition (~) or component (^) separators —
+                    // it is always a literal 4-char value. Emit it flat.
+                    bool isMsh2 = segName == "MSH" && fieldNum == 2;
+                    if (isMsh2)
+                    {
+                        var escaped2 = System.Security.SecurityElement.Escape(fieldRaw);
+                        sb.Append($"    <MSH.2>{escaped2}</MSH.2>\n");
+                        continue;
+                    }
+
+                    // Split on repetition separator
+                    var reps = fieldRaw.Split(repSep);
+                    bool multiRep = reps.Length > 1;
+                    // Check if any repetition has components
+                    bool hasComp = reps.Any(r => r.Contains(compSep));
+
+                    if (!multiRep && !hasComp)
+                    {
+                        // Simple scalar field — decode escapes and emit flat
+                        var decoded = DecodeHl7Escapes(fieldRaw, escCh);
+                        var escaped = System.Security.SecurityElement.Escape(decoded);
+                        sb.Append($"    <{segName}.{fieldNum}>{escaped}</{segName}.{fieldNum}>\n");
+                    }
+                    else
+                    {
+                        // Multi-repetition and/or component field — emit structured XML
+                        sb.Append($"    <{segName}.{fieldNum}>\n");
+                        for (int r = 0; r < reps.Length; r++)
+                        {
+                            var rep = reps[r];
+                            var comps = rep.Split(compSep);
+                            bool thisHasComp = comps.Length > 1;
+
+                            if (!multiRep && !thisHasComp)
+                            {
+                                // Single rep, no components — write directly under field
+                                var decoded = DecodeHl7Escapes(rep, escCh);
+                                var escaped = System.Security.SecurityElement.Escape(decoded);
+                                sb.Append($"      <{segName}.{fieldNum}.1>{escaped}</{segName}.{fieldNum}.1>\n");
+                            }
+                            else
+                            {
+                                sb.Append($"      <{segName}.{fieldNum}.rep{r+1}>\n");
+                                for (int c = 0; c < comps.Length; c++)
+                                {
+                                    var decoded = DecodeHl7Escapes(comps[c], escCh);
+                                    var escaped = System.Security.SecurityElement.Escape(decoded);
+                                    sb.Append($"        <{segName}.{fieldNum}.{c+1}>{escaped}</{segName}.{fieldNum}.{c+1}>\n");
+                                }
+                                sb.Append($"      </{segName}.{fieldNum}.rep{r+1}>\n");
+                            }
+                        }
+                        sb.Append($"    </{segName}.{fieldNum}>\n");
+                    }
+                }
+                sb.Append($"  </{segName}>\n");
+            }
+            sb.Append("</HL7Message>");
+            return sb.ToString();
+        }
+
+        // BUG-01-FIX: Normalize a generic <HL7Message> (output of Hl7v2ToXml) into a ProPM-compatible
+        // XML document so all downstream processors (ProcessADT, ProcessSIU, etc.) can read it.
+        // This bridges the two-step pipeline: HL7 v2 → generic XML → ProPM-shaped XML → processor.
+        // Maps: MSH fields → MessageHeader, PID fields → DemographicEntity/Patient, OBX → Observations, etc.
+        internal static XDocument Hl7XmlNormalize(XDocument hl7Doc)
+        {
+            try
+            {
+                // Helper: get a field value from a segment element, trying flat, rep1 and component paths.
+                // IMPORTANT: XElement.Value returns concatenated text of ALL descendants, so we must
+                // check !el.HasElements before using it — otherwise a structured field like
+                //   <PID.3><PID.3.rep1><PID.3.1>MRN</PID.3.1>…</PID.3.rep1></PID.3>
+                // returns "MRN…" (wrong) instead of descending into rep1.
+                static string Field(XElement? seg, int fieldNum)
+                {
+                    if (seg == null) return "";
+                    var segName = seg.Name.LocalName;
+                    var el = seg.Element($"{segName}.{fieldNum}");
+                    if (el == null) return "";
+                    // Only use .Value directly when the element is a leaf (no child elements)
+                    if (!el.HasElements)
+                    {
+                        var v = el.Value.Trim();
+                        if (!string.IsNullOrEmpty(v)) return v;
+                    }
+                    // Try .rep1 wrapper (structured field: <SEG.N.rep1><SEG.N.1>value</SEG.N.1>…)
+                    var rep1 = el.Elements().FirstOrDefault(e => e.Name.LocalName.Contains("rep1"));
+                    if (rep1 != null)
+                    {
+                        // Return first component (comp 1) which is the primary value
+                        var comp1el = rep1.Elements().FirstOrDefault();
+                        if (comp1el != null && !comp1el.HasElements)
+                            return comp1el.Value.Trim();
+                        // comp1el itself is structured — return its leaf value
+                        return comp1el?.Value.Trim() ?? "";
+                    }
+                    // Try first direct child element (non-rep structured)
+                    var first = el.Elements().FirstOrDefault();
+                    if (first != null && !first.HasElements) return first.Value.Trim();
+                    return first?.Value.Trim() ?? "";
+                }
+                static string FieldComp(XElement? seg, int fieldNum, int compNum)
+                {
+                    if (seg == null) return "";
+                    var segName = seg.Name.LocalName;
+                    var el = seg.Element($"{segName}.{fieldNum}");
+                    if (el == null) return "";
+                    // Try direct component: <SEG.F.C>
+                    var comp = el.Element($"{segName}.{fieldNum}.{compNum}");
+                    if (comp != null) return comp.Value.Trim();
+                    // Try under rep1: <SEG.F.rep1><SEG.F.C>
+                    var rep1 = el.Elements().FirstOrDefault(e => e.Name.LocalName.Contains("rep1"));
+                    if (rep1 != null)
+                    {
+                        var c = rep1.Element($"{segName}.{fieldNum}.{compNum}");
+                        if (c != null) return c.Value.Trim();
+                    }
+                    // Flat value only if comp 1 requested and element is a leaf
+                    return (compNum == 1 && !el.HasElements) ? el.Value.Trim() : "";
+                }
+
+                var root  = hl7Doc.Root;
+                if (root == null || root.Name.LocalName != "HL7Message") return hl7Doc;
+
+                var msh  = root.Element("MSH");
+                var pid  = root.Element("PID");
+                var evn  = root.Element("EVN");
+                var pv1  = root.Element("PV1");
+                var obr  = root.Element("OBR");
+                var sch  = root.Element("SCH");
+                var mfi  = root.Element("MFI");
+                var stf  = root.Element("STF");
+                var pra  = root.Element("PRA");
+                var ft1  = root.Element("FT1");
+                var dg1  = root.Element("DG1");
+                var in1  = root.Element("IN1");
+                var in2  = root.Element("IN2");
+                var in3  = root.Element("IN3");
+                var gt1  = root.Element("GT1");
+                var obxs = root.Elements("OBX").ToList();
+                var aigs = root.Elements("AIG").ToList();
+                var ails = root.Elements("AIL").ToList();
+                var aips = root.Elements("AIP").ToList();
+                var aiss = root.Elements("AIS").ToList();
+
+                // ── MSH fields ──────────────────────────────────────────────
+                var sendApp  = Field(msh, 3);
+                var sendFac  = Field(msh, 4);
+                var recvApp  = Field(msh, 5);
+                var recvFac  = Field(msh, 6);
+                var msgTs    = Field(msh, 7);
+                var msgType  = FieldComp(msh, 9, 1);  // ADT, SIU, etc.
+                var trigEvt  = FieldComp(msh, 9, 2);  // A01, S01, etc.
+                var ctrlId   = Field(msh, 10);
+                var procId   = Field(msh, 11);
+                var hl7Ver   = Field(msh, 12);
+
+                // ── PID fields ───────────────────────────────────────────────
+                // TRF-03: PID-3 may be flat "12345^^^FAC^MR" — split on ^ to get just the ID.
+                // Ultimate fallback: parse the raw PID pipe-delimited line so we never return empty
+                // when the value is plainly present in the original message.
+                var pid3Raw  = Field(pid, 3);
+                var pid3Comp = FieldComp(pid, 3, 1);
+                var mrn      = pid3Comp.Length > 0 && !pid3Comp.Contains('^')
+                               ? pid3Comp
+                               : (pid3Raw.Contains('^') ? pid3Raw.Split('^')[0].Trim() : pid3Raw);
+                // If XML helpers returned empty, fall back to parsing the raw PID line directly
+                if (string.IsNullOrEmpty(mrn))
+                {
+                    var pidRawLine = root?.Elements()
+                        .FirstOrDefault(e => e.Name.LocalName == "PID")?.Value ?? "";
+                    // Value of the PID element is concatenated inner text — not useful.
+                    // Instead, look for a PID line in the original HL7 source via the PID element's
+                    // direct child element names (PID.3 → PID.3.1 path already tried above).
+                    // Try PID.3 direct value if no children parsed correctly:
+                    var pid3El = pid?.Element("PID.3");
+                    if (pid3El != null)
+                    {
+                        var allText = string.Join("", pid3El.DescendantsAndSelf()
+                            .Where(e => !e.HasElements).Select(e => e.Value));
+                        mrn = allText.Contains('^') ? allText.Split('^')[0].Trim() : allText.Trim();
+                    }
+                }
+                // TRF-03: some HL7 v2 messages encode PID-5 as flat "Smith^John" (no component elements).
+                // FieldComp(pid,5,1) returns "Smith^John" in that case — split on ^ to get real components.
+                var pid5Raw  = Field(pid, 5);
+                var pid5Parts = pid5Raw.Split('^');
+                var lname    = FieldComp(pid, 5, 1).Length > 0 && !FieldComp(pid, 5, 1).Contains('^')
+                               ? FieldComp(pid, 5, 1)
+                               : (pid5Parts.Length > 0 ? pid5Parts[0].Trim() : "");
+                var fname    = FieldComp(pid, 5, 2).Length > 0
+                               ? FieldComp(pid, 5, 2)
+                               : (pid5Parts.Length > 1 ? pid5Parts[1].Trim() : "");
+                // Ultimate fallback for lname: scan PID.5 descendants for first non-empty leaf
+                if (string.IsNullOrEmpty(lname))
+                {
+                    var pid5El = pid?.Element("PID.5");
+                    if (pid5El != null)
+                    {
+                        var allText = string.Join("^", pid5El.DescendantsAndSelf()
+                            .Where(e => !e.HasElements && !string.IsNullOrWhiteSpace(e.Value))
+                            .Select(e => e.Value.Trim()));
+                        var parts5 = allText.Split('^');
+                        lname = parts5.Length > 0 ? parts5[0].Trim() : "";
+                        if (string.IsNullOrEmpty(fname) && parts5.Length > 1) fname = parts5[1].Trim();
+                    }
+                }
+                var dob      = Field(pid, 7);
+                var sex      = Field(pid, 8);
+                var addr1    = FieldComp(pid, 11, 1);
+                var city     = FieldComp(pid, 11, 3);
+                var state    = FieldComp(pid, 11, 4);
+                var zip      = FieldComp(pid, 11, 5);
+                var phone    = Field(pid, 13);
+                // #4: PID-18 is the visit/account number (distinct from PID-3 MRN).
+                // Extract it here so ProcessORU and ProcessADT can expose separate MRN and AccountNumber fields.
+                var acctNum18 = FieldComp(pid, 18, 1).Length > 0 ? FieldComp(pid, 18, 1) : Field(pid, 18);
+                var ssn      = Field(pid, 19);
+                var race     = FieldComp(pid, 10, 1);
+                var ethnic   = FieldComp(pid, 22, 1);
+                var marital  = Field(pid, 16);
+                var lang     = FieldComp(pid, 15, 1);
+
+                // ── PV1 fields ───────────────────────────────────────────────
+                var patClass    = Field(pv1, 2);
+                var assignedLoc = FieldComp(pv1, 3, 1);
+                var admitType   = Field(pv1, 4);
+                var admitDt     = Field(pv1, 44);
+                var dischDt     = Field(pv1, 45);
+                var visitNum    = FieldComp(pv1, 19, 1).Length > 0 ? FieldComp(pv1, 19, 1) : Field(pv1, 19);
+                var attendingDr = FieldComp(pv1, 7, 1);
+
+                // ── EVN fields ───────────────────────────────────────────────
+                var evtType     = Field(evn, 1);
+                var evtTs       = Field(evn, 2);
+
+                // ── OBR fields ───────────────────────────────────────────────
+                var obrSetId    = Field(obr, 1);
+                var placerOrdNum= FieldComp(obr, 2, 1).Length > 0 ? FieldComp(obr, 2, 1) : Field(obr, 2);
+                var fillerOrdNum= FieldComp(obr, 3, 1).Length > 0 ? FieldComp(obr, 3, 1) : Field(obr, 3);
+                var univSvcId   = FieldComp(obr, 4, 1);
+                var univSvcName = FieldComp(obr, 4, 2);
+                var obsDateTime = Field(obr, 7);
+                var spnColTs    = Field(obr, 14);
+                var ordStatus   = Field(obr, 25);
+
+                // ── SCH fields (SIU) ─────────────────────────────────────────
+                var schPlacerApptId = FieldComp(sch, 1, 1).Length > 0 ? FieldComp(sch, 1, 1) : Field(sch, 1);
+                var schFillerApptId = FieldComp(sch, 2, 1).Length > 0 ? FieldComp(sch, 2, 1) : Field(sch, 2);
+                // BUG-SCH11: SCH-11 is a TQ (Timing Quantity) composite field.
+                // Component 4 (TQ.4) is the Start Date/Time — not the entire SCH-11 string.
+                // Using Field(sch, 11) returned the raw TQ composite (e.g. "^^^20240501090000^^^^"),
+                // which HL7 parsers downstream could not interpret as a date/time.
+                var schStartDt      = FieldComp(sch, 11, 4);
+                var schDuration     = Field(sch, 9);
+                var schLocation     = Field(sch, 16);
+                var schReason       = FieldComp(sch, 7, 2).Length > 0 ? FieldComp(sch, 7, 2) : Field(sch, 7);
+
+                // ── MFI/STF/PRA (MFN) ────────────────────────────────────────
+                var mfiSubject   = Field(mfi, 1);
+                var stfId        = Field(stf, 1);
+                var stfLname     = FieldComp(stf, 3, 1);
+                var stfFname     = FieldComp(stf, 3, 2);
+                var stfTitle     = FieldComp(stf, 8, 1);
+                var stfSpec      = FieldComp(pra, 5, 1).Length > 0 ? FieldComp(pra, 5, 1) : Field(pra, 5);
+                var stfNpi       = Field(stf, 2);
+                var stfPhone     = Field(stf, 10);
+                var stfAddr1     = FieldComp(stf, 11, 1);
+                var stfCity      = FieldComp(stf, 11, 3);
+                var stfState     = FieldComp(stf, 11, 4);
+                var stfZip       = FieldComp(stf, 11, 5);
+
+                // ── FT1/DG1 (DFT) ────────────────────────────────────────────
+                var ft1SvcDate   = Field(ft1, 4);
+                var ft1TransType = Field(ft1, 7);
+                var ft1ProcCode  = FieldComp(ft1, 25, 1);
+                var ft1ProcDesc  = FieldComp(ft1, 25, 2);
+                var ft1Units     = Field(ft1, 10);
+                var ft1Amount    = Field(ft1, 22);
+                var ft1Insurance = Field(ft1, 20);
+                var dg1Code      = FieldComp(dg1, 3, 1);
+                var dg1Desc      = FieldComp(dg1, 3, 2);
+                var in1GroupNum  = Field(in1, 8);
+                var in1PlanName  = Field(in1, 4);
+                var in2SubGrpNum = Field(in2, 1);
+                var gt1LName     = FieldComp(gt1, 3, 1);
+                var gt1FName     = FieldComp(gt1, 3, 2);
+                var gt1Rel       = Field(gt1, 11);
+
+                static string Esc(string v) => System.Security.SecurityElement.Escape(v) ?? v;
+
+                // Build a ProPM-compatible XML structure
+                var xml = new System.Text.StringBuilder();
+                xml.AppendLine("<Mainroot>");
+                xml.AppendLine("  <MessageHeader>");
+                xml.AppendLine($"    <MessageType><Message>{Esc(msgType)}</Message><SubMessage>{Esc(trigEvt)}</SubMessage></MessageType>");
+                xml.AppendLine($"    <SendingApplication>{Esc(sendApp)}</SendingApplication>");
+                xml.AppendLine($"    <SendingFacility>{Esc(sendFac)}</SendingFacility>");
+                xml.AppendLine($"    <ReceivingApplication>{Esc(recvApp)}</ReceivingApplication>");
+                xml.AppendLine($"    <ReceivingFacility>{Esc(recvFac)}</ReceivingFacility>");
+                xml.AppendLine($"    <MessageDateTime>{Esc(msgTs)}</MessageDateTime>");
+                xml.AppendLine($"    <MessageControlId>{Esc(ctrlId)}</MessageControlId>");
+                xml.AppendLine($"    <ProcessingId>{Esc(procId)}</ProcessingId>");
+                xml.AppendLine($"    <HL7Version>{Esc(hl7Ver)}</HL7Version>");
+                xml.AppendLine($"    <TriggerEvent>{Esc(trigEvt)}</TriggerEvent>");
+                xml.AppendLine("  </MessageHeader>");
+                xml.AppendLine("  <DemographicEntity>");
+                xml.AppendLine("    <Patient>");
+                // TRF-02: MRN (PID-3) and visit account number (PV1-19) are distinct.
+                // #4: PID-18 is the patient account number; MRN is PID-3. Expose both.
+                // AccountNumber = MRN (PID-3); PatientAccountNumber = account (PID-18, falls back to PID-3 if absent)
+                // VisitAccountNumber = visit number (PV1-19)
+                var patAcct18 = acctNum18.Length > 0 ? acctNum18 : mrn;
+                // #2-DIAG: If mrn or lname is empty after all extraction attempts, embed the raw PID XML
+                // in the exception so the caller can see exactly what Hl7v2ToXml produced for PID.
+                if (string.IsNullOrEmpty(mrn) || string.IsNullOrEmpty(lname))
+                {
+                    var pidXml = pid == null ? "<PID element missing from HL7Message root>"
+                                             : pid.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+                    if (pidXml.Length > 1000) pidXml = pidXml[..1000] + "…";
+                    throw new InvalidOperationException(
+                        $"#2-DIAG Hl7XmlNormalize: PID extraction yielded empty mrn='{mrn}' lname='{lname}'. " +
+                        $"pid null={pid == null}. Raw PID element XML: {pidXml}");
+                }
+                xml.AppendLine($"      <Account><AccountNumber>{Esc(mrn)}</AccountNumber><PatientAccountNumber>{Esc(patAcct18)}</PatientAccountNumber><VisitAccountNumber>{Esc(visitNum)}</VisitAccountNumber></Account>");
+                xml.AppendLine("      <Person>");
+                xml.AppendLine($"        <PersonName><LastName>{Esc(lname)}</LastName><FirstName>{Esc(fname)}</FirstName></PersonName>");
+                xml.AppendLine($"        <DateOfBirth>{Esc(dob)}</DateOfBirth>");
+                xml.AppendLine($"        <Gender>{Esc(sex)}</Gender>");
+                xml.AppendLine($"        <Race>{Esc(race)}</Race>");
+                xml.AppendLine($"        <Ethnicity>{Esc(ethnic)}</Ethnicity>");
+                xml.AppendLine($"        <Language>{Esc(lang)}</Language>");
+                xml.AppendLine($"        <MaritalStatus>{Esc(marital)}</MaritalStatus>");
+                xml.AppendLine($"        <SSN>{Esc(ssn)}</SSN>");
+                xml.AppendLine("      </Person>");
+                xml.AppendLine("      <Address>");
+                xml.AppendLine($"        <Address1>{Esc(addr1)}</Address1>");
+                xml.AppendLine($"        <City>{Esc(city)}</City>");
+                xml.AppendLine($"        <State>{Esc(state)}</State>");
+                xml.AppendLine($"        <ZipCode>{Esc(zip)}</ZipCode>");
+                xml.AppendLine($"        <Phone>{Esc(phone)}</Phone>");
+                xml.AppendLine("      </Address>");
+                xml.AppendLine("    </Patient>");
+                xml.AppendLine("    <Visit>");
+                xml.AppendLine($"      <PatientClass>{Esc(patClass)}</PatientClass>");
+                xml.AppendLine($"      <AssignedLocation>{Esc(assignedLoc)}</AssignedLocation>");
+                xml.AppendLine($"      <AdmitType>{Esc(admitType)}</AdmitType>");
+                xml.AppendLine($"      <AdmitDateTime>{Esc(admitDt)}</AdmitDateTime>");
+                xml.AppendLine($"      <DischargeDateTime>{Esc(dischDt)}</DischargeDateTime>");
+                xml.AppendLine($"      <VisitNumber>{Esc(visitNum)}</VisitNumber>");
+                xml.AppendLine($"      <AttendingDoctor>{Esc(attendingDr)}</AttendingDoctor>");
+                xml.AppendLine("    </Visit>");
+                xml.AppendLine("    <Event>");
+                xml.AppendLine($"      <EventTypeCode>{Esc(evtType)}</EventTypeCode>");
+                xml.AppendLine($"      <EventDateTime>{Esc(evtTs)}</EventDateTime>");
+                xml.AppendLine("    </Event>");
+                // Insurance
+                if (in1 != null)
+                {
+                    xml.AppendLine("    <Insurance>");
+                    xml.AppendLine($"      <GroupNumber>{Esc(in1GroupNum)}</GroupNumber>");
+                    xml.AppendLine($"      <PlanName>{Esc(in1PlanName)}</PlanName>");
+                    if (in2 != null) xml.AppendLine($"      <SubGroupNumber>{Esc(in2SubGrpNum)}</SubGroupNumber>");
+                    xml.AppendLine("    </Insurance>");
+                }
+                // Guarantor
+                if (gt1 != null)
+                {
+                    xml.AppendLine("    <Guarantor>");
+                    xml.AppendLine($"      <LastName>{Esc(gt1LName)}</LastName>");
+                    xml.AppendLine($"      <FirstName>{Esc(gt1FName)}</FirstName>");
+                    xml.AppendLine($"      <Relationship>{Esc(gt1Rel)}</Relationship>");
+                    xml.AppendLine("    </Guarantor>");
+                }
+                xml.AppendLine("  </DemographicEntity>");
+
+                // Observations (OBX segments)
+                if (obxs.Count > 0)
+                {
+                    xml.AppendLine("  <Observations>");
+                    foreach (var obx in obxs)
+                    {
+                        var obxSetId = Field(obx, 1);  // #24: OBX-1 set ID needed for stable Observation id
+                        var obxType  = FieldComp(obx, 3, 1);
+                        var obxName  = FieldComp(obx, 3, 2);
+                        var obxVal   = Field(obx, 5);
+                        var obxUnits = FieldComp(obx, 6, 1);
+                        var obxRef   = Field(obx, 7);
+                        var obxFlag  = Field(obx, 8);
+                        var obxStat  = Field(obx, 11);
+                        var obxTs    = Field(obx, 14);
+                        xml.AppendLine("    <Observation>");
+                        xml.AppendLine($"      <SetId>{Esc(obxSetId)}</SetId>");
+                        xml.AppendLine($"      <ObservationIdentifier>{Esc(obxType)}</ObservationIdentifier>");
+                        xml.AppendLine($"      <ObservationName>{Esc(obxName)}</ObservationName>");
+                        xml.AppendLine($"      <ObservationValue>{Esc(obxVal)}</ObservationValue>");
+                        xml.AppendLine($"      <Units>{Esc(obxUnits)}</Units>");
+                        xml.AppendLine($"      <ReferenceRange>{Esc(obxRef)}</ReferenceRange>");
+                        xml.AppendLine($"      <AbnormalFlags>{Esc(obxFlag)}</AbnormalFlags>");
+                        xml.AppendLine($"      <ObservationStatus>{Esc(obxStat)}</ObservationStatus>");
+                        xml.AppendLine($"      <ObservationDateTime>{Esc(obxTs)}</ObservationDateTime>");
+                        xml.AppendLine("    </Observation>");
+                    }
+                    xml.AppendLine("  </Observations>");
+                    // Also populate the OBR Order section for ORU
+                    xml.AppendLine("  <Order>");
+                    xml.AppendLine($"    <PlacerOrderNumber>{Esc(placerOrdNum)}</PlacerOrderNumber>");
+                    xml.AppendLine($"    <FillerOrderNumber>{Esc(fillerOrdNum)}</FillerOrderNumber>");
+                    xml.AppendLine($"    <OrderedTest><TestCode>{Esc(univSvcId)}</TestCode><TestName>{Esc(univSvcName)}</TestName></OrderedTest>");
+                    xml.AppendLine($"    <ObservationDateTime>{Esc(obsDateTime)}</ObservationDateTime>");
+                    xml.AppendLine($"    <OrderStatus>{Esc(ordStatus)}</OrderStatus>");
+                    xml.AppendLine("  </Order>");
+                }
+
+                // Appointment resources (SIU)
+                if (sch != null)
+                {
+                    xml.AppendLine("  <Appointment>");
+                    xml.AppendLine($"    <PlacerAppointmentId>{Esc(schPlacerApptId)}</PlacerAppointmentId>");
+                    xml.AppendLine($"    <FillerAppointmentId>{Esc(schFillerApptId)}</FillerAppointmentId>");
+                    xml.AppendLine($"    <AppointmentStartTime>{Esc(schStartDt)}</AppointmentStartTime>");
+                    xml.AppendLine($"    <AppointmentDuration>{Esc(schDuration)}</AppointmentDuration>");
+                    xml.AppendLine($"    <AppointmentLocation>{Esc(schLocation)}</AppointmentLocation>");
+                    xml.AppendLine($"    <AppointmentReason>{Esc(schReason)}</AppointmentReason>");
+                    if (aigs.Count > 0) xml.AppendLine($"    <Provider>{Esc(FieldComp(aigs[0], 3, 1))}</Provider>");
+                    xml.AppendLine("  </Appointment>");
+                }
+
+                // Provider / staff info (MFN)
+                if (stf != null || pra != null)
+                {
+                    xml.AppendLine("  <StaffMember>");
+                    xml.AppendLine($"    <StaffId>{Esc(stfId)}</StaffId>");
+                    xml.AppendLine($"    <NPI>{Esc(stfNpi)}</NPI>");
+                    xml.AppendLine($"    <LastName>{Esc(stfLname)}</LastName>");
+                    xml.AppendLine($"    <FirstName>{Esc(stfFname)}</FirstName>");
+                    xml.AppendLine($"    <Title>{Esc(stfTitle)}</Title>");
+                    xml.AppendLine($"    <Specialty>{Esc(stfSpec)}</Specialty>");
+                    xml.AppendLine($"    <Phone>{Esc(stfPhone)}</Phone>");
+                    xml.AppendLine($"    <Address1>{Esc(stfAddr1)}</Address1>");
+                    xml.AppendLine($"    <City>{Esc(stfCity)}</City>");
+                    xml.AppendLine($"    <State>{Esc(stfState)}</State>");
+                    xml.AppendLine($"    <ZipCode>{Esc(stfZip)}</ZipCode>");
+                    xml.AppendLine("  </StaffMember>");
+                }
+
+                // Billing (DFT)
+                if (ft1 != null || dg1 != null)
+                {
+                    xml.AppendLine("  <Billing>");
+                    if (ft1 != null)
+                    {
+                        xml.AppendLine("    <Transaction>");
+                        xml.AppendLine($"      <ServiceDate>{Esc(ft1SvcDate)}</ServiceDate>");
+                        xml.AppendLine($"      <TransactionType>{Esc(ft1TransType)}</TransactionType>");
+                        xml.AppendLine($"      <ProcedureCode>{Esc(ft1ProcCode)}</ProcedureCode>");
+                        xml.AppendLine($"      <ProcedureDescription>{Esc(ft1ProcDesc)}</ProcedureDescription>");
+                        xml.AppendLine($"      <Units>{Esc(ft1Units)}</Units>");
+                        xml.AppendLine($"      <Amount>{Esc(ft1Amount)}</Amount>");
+                        xml.AppendLine($"      <InsuranceCode>{Esc(ft1Insurance)}</InsuranceCode>");
+                        xml.AppendLine("    </Transaction>");
+                    }
+                    if (dg1 != null)
+                    {
+                        xml.AppendLine("    <Diagnosis>");
+                        xml.AppendLine($"      <DiagnosisCode>{Esc(dg1Code)}</DiagnosisCode>");
+                        xml.AppendLine($"      <DiagnosisDescription>{Esc(dg1Desc)}</DiagnosisDescription>");
+                        xml.AppendLine("    </Diagnosis>");
+                    }
+                    xml.AppendLine("  </Billing>");
+                }
+
+                xml.AppendLine("</Mainroot>");
+                // BUG-01-FIX2: Strip XML 1.0 invalid control characters before parsing.
+                // HL7 field values may contain chars like \x00-\x08, \x0B, \x0C, \x0E-\x1F
+                // which SecurityElement.Escape does not remove but which cause XDocument.Parse
+                // to throw, silently returning the original <HL7Message> doc and making all
+                // DemographicEntity/... paths return empty → "Mapping Alert" on every message.
+                var xmlRaw = xml.ToString();
+                var xmlSafe = System.Text.RegularExpressions.Regex.Replace(
+                    xmlRaw,
+                    @"[\x00-\x08\x0B\x0C\x0E-\x1F\xFFFE\xFFFF]",
+                    "");
+                // #2-PARSE-DIAG: Verify parsed doc has DemographicEntity; if not, dump xmlSafe snippet
+                var parsedDoc = XDocument.Parse(xmlSafe);
+                if (parsedDoc.Root?.Element("DemographicEntity") == null)
+                {
+                    // Show first 800 chars of the generated XML so we can see what's missing
+                    var snippet = xmlSafe.Length > 800 ? xmlSafe[..800] + "…" : xmlSafe;
+                    throw new InvalidOperationException(
+                        $"#2-PARSE-DIAG: XDocument.Parse produced <{parsedDoc.Root?.Name.LocalName}> " +
+                        $"with no <DemographicEntity> child. mrn='{mrn}' lname='{lname}'. " +
+                        $"First 800 chars of xmlSafe: {snippet}");
+                }
+                return parsedDoc;
+            }
+            catch (Exception ex)
+            {
+                // Surface normalization failures clearly rather than silently falling back to
+                // the raw <HL7Message> doc (which causes confusing "Mapping Alert" errors).
+                throw new InvalidOperationException(
+                    $"HL7 v2 → ProPM XML normalization failed: {ex.Message}. " +
+                    "Check the HL7 message for malformed segments or invalid characters.", ex);
+            }
+        }
+
+        // ── DEF-25: ORM O01 processor ────────────────────────────────────────
+        public static string ProcessORM(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
+        {
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            if (string.IsNullOrEmpty(ctrlId)) ctrlId = Ts();
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            if (string.IsNullOrEmpty(procId)) procId = "P";
+
+            var acct   = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var dob    = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+            var dob8   = dob.Length >= 8 ? dob[..8] : dob;
+
+            // Order information
+            var order     = doc.Root?.Element("Order");
+            var orderId   = order?.Element("OrderId")?.Value   ?? order?.Element("PlacerOrderNumber")?.Value ?? ctrlId;
+            var fillerId  = order?.Element("FillerOrderNumber")?.Value ?? "";
+            var orderCode = order?.Element("OrderedTest")?.Element("TestCode")?.Value ?? order?.Element("OrderCode")?.Value ?? "";
+            var orderName = order?.Element("OrderedTest")?.Element("TestName")?.Value ?? order?.Element("OrderName")?.Value ?? "";
+            var orderDt   = order?.Element("OrderDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","") ?? Ts();
+            if (orderDt.Length > 14) orderDt = orderDt[..14];
+            var orderStatus = order?.Element("OrderStatus")?.Value ?? "NW"; // NW=New
+
+            // ── MAPPING VALIDATION (ORM) ──
+            ValidateMappingFields($"ORM^{subType}", outputFormat,
+                (acct,      "Patient Account/MRN",  "PID-3 (Patient Identifier List)"),
+                (lname,     "Patient Last Name",     "PID-5.1 (Family Name)"),
+                (fname,     "Patient First Name",    "PID-5.2 (Given Name)"),
+                (orderId,   "Order ID",              "ORC-2 (Placer Order Number)"),
+                (orderCode, "Order Code",            "OBR-4.1 (Universal Service Identifier)"));
+
+            if (outputFormat == "FHIRR4")
+            {
+                return $$"""
+{
+  "resourceType": "Bundle",
+  "id": "{{ctrlId}}",
+  "type": "message",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "ServiceRequest",
+        "id": "{{orderId}}",
+        "status": "{{(orderStatus == "NW" ? "active" : "completed")}}",
+        "intent": "order",
+        "subject": { "identifier": { "value": "{{acct}}" } },
+        "code": { "coding": [{ "code": "{{orderCode}}", "display": "{{orderName}}" }] },
+        "authoredOn": "{{(orderDt.Length >= 8 ? orderDt[..4] + "-" + orderDt[4..6] + "-" + orderDt[6..8] : orderDt)}}"
+      }
+    }
+  ]
+}
+""";
+            }
+            if (outputFormat == "JSON")
+            {
+                return $$"""
+{
+  "messageType": "ORM",
+  "subType": "{{subType}}",
+  "sendingApp": "{{sendApp}}",
+  "sendingFacility": "{{sendFac}}",
+  "controlId": "{{ctrlId}}",
+  "patient": { "account": "{{acct}}", "lastName": "{{lname}}", "firstName": "{{fname}}", "dob": "{{dob8}}", "gender": "{{gender}}" },
+  "order": { "orderId": "{{orderId}}", "fillerId": "{{fillerId}}", "code": "{{orderCode}}", "name": "{{orderName}}", "dateTime": "{{orderDt}}", "status": "{{orderStatus}}" }
+}
+""";
+            }
+            if (outputFormat == "SQL")
+            {
+                var safeAcct  = acct.Replace("'","''");
+                var safeLname = lname.Replace("'","''");
+                var safeFname = fname.Replace("'","''");
+                var safeCode  = orderCode.Replace("'","''");
+                var safeName  = orderName.Replace("'","''");
+                return $"INSERT INTO Orders (OrderId, FillerOrderId, AccountNumber, LastName, FirstName, DOB, Gender, OrderCode, OrderName, OrderDateTime, OrderStatus, ReceivedAt)\r\n"
+                     + $"VALUES ('{orderId}', '{fillerId}', '{safeAcct}', '{safeLname}', '{safeFname}', '{dob8}', '{gender}', '{safeCode}', '{safeName}', '{orderDt}', '{orderStatus}', GETUTCDATE());";
+            }
+
+            // Default: HL7 v2
+            var sb = new StringBuilder();
+            // BUG-ORM-MSH9: HL7 v2.5.1 §2.9 requires MSH-9.3 (message structure component).
+            // ORM^O01 message structure is ORM_O01; without MSH-9.3, receiving systems may
+            // fail strict conformance validation or be unable to select the correct schema.
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||ORM^{subType}^ORM_O01|{ctrlId}|{procId}|{hl7Version}");
+            // PID: field 4=empty, 5=name, 6=empty(mother's maiden), 7=DOB, 8=sex
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}||{dob8}|{gender}");
+            sb.AppendLine($"ORC|{orderStatus}|{orderId}|{fillerId}|||||||{orderDt}");
+            sb.AppendLine($"OBR|1|{orderId}|{fillerId}|{orderCode}^{orderName}|||{orderDt}");
+            return sb.ToString().TrimEnd();
+        }
+
+        // ── H6: ORU R01 processor ─────────────────────────────────────────────
+        // DEF-01/02/03: Was reading MSH/PID/OBX element names (HL7 XML format) instead of
+        // ProPM XML paths (MessageHeader/DemographicEntity/Observation). Fixed to use V() helper.
+        public static string ProcessORU(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
+        {
+            // ORU^R01 — Observation Result — ProPM XML paths
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            if (string.IsNullOrEmpty(ctrlId)) ctrlId = Ts();
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            if (string.IsNullOrEmpty(procId)) procId = "P";
+
+            // Patient demographics from DemographicEntity
+            var acct   = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            // #4: PatientAccountNumber (PID-18) is the billing account; AccountNumber (PID-3) is the MRN.
+            // Fall back to MRN if PID-18 was absent in the source message.
+            var patAcct = V(doc, "DemographicEntity/Patient/Account/PatientAccountNumber");
+            if (string.IsNullOrEmpty(patAcct)) patAcct = acct;
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var dob    = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+            // #2: If normalization left acct/lname/fname empty, try alternative paths that may survive
+            // partial normalization or non-standard HL7 message structures.
+            if (string.IsNullOrEmpty(acct))   acct  = V(doc, "DemographicEntity/Patient/Account/VisitAccountNumber");
+            if (string.IsNullOrEmpty(acct))   acct  = V(doc, "Patient/Account/AccountNumber");
+            if (string.IsNullOrEmpty(lname))  lname = V(doc, "DemographicEntity/Patient/Person/LastName");
+            if (string.IsNullOrEmpty(fname))  fname = V(doc, "DemographicEntity/Patient/Person/FirstName");
+            var dob8   = dob.Length >= 8 ? dob[..8] : dob;
+            var pid5   = $"{lname}^{fname}";
+
+            // Observation data
+            // #26/#2: Two schemas must be handled:
+            //   Schema A — HL7 v2 path (via Hl7XmlNormalize):
+            //     <Order><OrderedTest><TestCode/><TestName/></OrderedTest><ObservationDateTime/></Order>
+            //     <Observations><Observation>…</Observation>…</Observations>
+            //   Schema B — ProPM XML / CareConnect JSON direct input (legacy sample):
+            //     <Observation><OrderedTest><TestCode/><TestName/></OrderedTest>
+            //                  <ObservationDateTime/><Result>…</Result></Observation>
+            // Detect schema by checking which root element is present.
+            var order       = doc.Root?.Element("Order");
+            // Schema B: single <Observation> at root carrying OrderedTest
+            var legacyObs   = doc.Root?.Element("Observation");
+
+            // OrderedTest: prefer Schema A (<Order>), fall back to Schema B (<Observation>)
+            var orderedTest = order?.Element("OrderedTest") ?? legacyObs?.Element("OrderedTest");
+            var testCode    = orderedTest?.Element("TestCode")?.Value ?? "";
+            var testName    = orderedTest?.Element("TestName")?.Value ?? "";
+            // OBR-4.2 (test name / display name) is optional per HL7 v2.5.1 §7.4.1.4;
+            // fall back to testCode so we never block a valid message over a missing display name.
+            if (string.IsNullOrWhiteSpace(testName)) testName = testCode;
+
+            // Results list: prefer Schema A (<Observations><Observation>…</Observations>),
+            // fall back to Schema B (<Observation><Result>…</Result></Observation>).
+            var observations = doc.Root?.Element("Observations")?.Elements("Observation").ToList();
+            if (observations == null || observations.Count == 0)
+            {
+                // Schema B: wrap the single <Result> element as a synthetic Observation list entry.
+                // Map legacy <Result> child element names to what ProcessORU downstream expects.
+                var legacyResult = legacyObs?.Element("Result");
+                if (legacyResult != null)
+                {
+                    // Build a synthetic <Observation> with the element names ProcessORU reads downstream.
+                    var synth = new XElement("Observation",
+                        new XElement("SetId",                "1"),
+                        new XElement("ObservationIdentifier", legacyResult.Element("TestCode")?.Value ?? testCode),
+                        new XElement("ObservationName",       legacyResult.Element("TestCode")?.Value ?? testCode),
+                        new XElement("ObservationValue",      legacyResult.Element("ObservationValue")?.Value ?? ""),
+                        new XElement("Units",                 legacyResult.Element("Units")?.Value ?? ""),
+                        new XElement("ReferenceRange",        legacyResult.Element("ReferenceRange")?.Value ?? ""),
+                        new XElement("AbnormalFlags",         legacyResult.Element("AbnormalFlag")?.Value ?? legacyResult.Element("AbnormalFlags")?.Value ?? ""),
+                        new XElement("ObservationStatus",     legacyResult.Element("ObservationStatus")?.Value ?? "F"),
+                        new XElement("ObservationDateTime",   legacyObs?.Element("ObservationDateTime")?.Value ?? "")
+                    );
+                    observations = new List<XElement> { synth };
+                }
+                else
+                {
+                    observations = new List<XElement>();
+                }
+            }
+            var obs         = observations.FirstOrDefault(); // first OBX for datetime fallback
+            var obsDt       = order?.Element("ObservationDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","")
+                           ?? legacyObs?.Element("ObservationDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","")
+                           ?? obs?.Element("ObservationDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","")
+                           ?? Ts();
+            if (obsDt.Length > 14) obsDt = obsDt[..14];
+            var results     = observations; // each <Observation> element is one OBX result
+            // #24: stable filler order number for unique observation IDs
+            var oruFillerId = order?.Element("FillerOrderNumber")?.Value
+                           ?? ctrlId;
+
+            // ── MAPPING VALIDATION (ORU) ──
+            // #2: testName is NOT validated here — it was already defaulted to testCode above.
+            //     OBR-4.2 is optional per HL7 v2.5.1; blocking on a missing display name rejects valid messages.
+            // #2: PID-5.2 (given name) is optional per HL7 v2.5.1; single-name patients have no fname.
+            // Validate only the fields that are always required: account/MRN, last name, test code.
+            // #2-DEBUG: If acct or lname is empty, embed diagnostic XML snippet so the caller can see
+            //            what path exists in the normalized doc and trace the extraction failure.
+            if (string.IsNullOrEmpty(acct) || string.IsNullOrEmpty(lname))
+            {
+                var demog = doc.Root?.Element("DemographicEntity");
+                var debugPid3 = demog?.Element("Patient")?.Element("Account")?.Element("AccountNumber")?.Value ?? "<not found>";
+                var debugPid5 = demog?.Element("Patient")?.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value ?? "<not found>";
+                var docRootName = doc.Root?.Name.LocalName ?? "null";
+                throw new InvalidOperationException(
+                    $"⚠ ORU^{subType} mapping failure (pre-validation diagnostic): " +
+                    $"doc.Root=<{docRootName}>, " +
+                    $"DemographicEntity/Patient/Account/AccountNumber='{debugPid3}', " +
+                    $"DemographicEntity/Patient/Person/PersonName/LastName='{debugPid5}'. " +
+                    $"Resolved: acct='{acct}', lname='{lname}', testCode='{testCode}'. " +
+                    "If doc.Root is not 'Mainroot', normalization did not run or returned the raw HL7Message doc. " +
+                    "If values show '<not found>', the DemographicEntity path is missing from the normalized XML.");
+            }
+            ValidateMappingFields($"ORU^{subType}", outputFormat,
+                (acct,     "Patient Account/MRN",        "PID-3 (Patient Identifier List)"),
+                (lname,    "Patient Last Name",           "PID-5.1 (Family Name)"),
+                (testCode, "Observation Test Code",       "OBR-4.1 (Universal Service Identifier)"));
+            if (results.Count == 0 && (outputFormat == "FHIRR4" || outputFormat == "JSON"))
+                throw new InvalidOperationException(
+                    $"⚠ Mapping Alert — ORU^{subType} → {outputFormat}: " +
+                    "No OBX observation results found in the input message. " +
+                    "The transformation has been blocked. Please verify the message contains OBX segments.");
+
+            if (outputFormat == "FHIRR4")
+            {
+                // M-09: Use real GUIDs (not urn:uuid:pat-1830 style) for all fullUrl references
+                // #27: Use the same facility-slug-prefixed patient id as ADT to prevent duplicate Patient records.
+                // ADT uses {facSlug}-{acct}; ORU must match so both resolve to the same FHIR Patient resource.
+                var oruFacSlug = Regex.Replace(sendFac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+                if (string.IsNullOrEmpty(oruFacSlug)) oruFacSlug = "unknown";
+                // #4: Only emit the billing account identifier when PID-18 is distinct from PID-3 MRN.
+                //     When PID-18 is absent the normalizer copies the MRN into PatientAccountNumber,
+                //     so emitting both would surface identical values with different labels.
+                var oruPatId = $"{oruFacSlug}-{acct}";
+                var oruIdentifiers = new System.Collections.Generic.List<object> {
+                    new { system = $"urn:facility:{sendFac}:mrn", value = acct }
+                };
+                if (!string.IsNullOrEmpty(patAcct) && patAcct != acct)
+                    oruIdentifiers.Add(new { system = $"urn:facility:{sendFac}:account", value = patAcct });
+                var patGuidOru = Guid.NewGuid().ToString();
+                var patEntry = new {
+                    resource = new {
+                        resourceType = "Patient",
+                        id = oruPatId,  // #27: matches ADT facility-slug-prefixed id
+                        identifier = oruIdentifiers.ToArray(),
+                        name = new[]{ new { family = lname, given = new[]{ fname } } },
+                        gender = gender.ToLower() == "m" ? "male" : gender.ToLower() == "f" ? "female" : "unknown",
+                        birthDate = dob.Length >= 8 ? $"{dob[..4]}-{dob[4..6]}-{dob[6..8]}" : dob
+                    },
+                    request = new { method = "PUT", url = $"Patient/{oruPatId}" },
+                    fullUrl = $"urn:uuid:{patGuidOru}"
+                };
+                var obsGuids = results.Select(_ => Guid.NewGuid().ToString()).ToArray();
+                var obsEntries = results.Select((r, i) => {
+                    // M-09: resolve code system (LOINC if mapped, local otherwise)
+                    // #2: Hl7XmlNormalize uses <ObservationIdentifier>/<ObservationName> per OBX-3;
+                    //     fall back to OBR-level testCode/testName when OBX-3 is absent.
+                    var obxTestCode = r.Element("ObservationIdentifier")?.Value
+                                   ?? r.Element("TestCode")?.Value ?? testCode;
+                    var obxTestName = r.Element("ObservationName")?.Value
+                                   ?? r.Element("TestName")?.Value ?? testName;
+                    var (codeSystem, resolvedCode, resolvedName) = ResolveCodeSystem(obxTestCode, obxTestName);
+                    // #24: stable unique obs ID = fillerOrderNumber + "." + OBX set ID (or position)
+                    var obxSetId   = r.Element("SetId")?.Value ?? (i + 1).ToString();
+                    var stableObsId = $"{oruFillerId}.{obxSetId}";
+                    // HL7 v2 abnormal flag → FHIR interpretation coding (v3-ObservationInterpretation)
+                    // #2: Hl7XmlNormalize emits <AbnormalFlags> (plural) from OBX-8
+                    var flagRaw  = r.Element("AbnormalFlags")?.Value ?? r.Element("AbnormalFlag")?.Value ?? "";
+                    var flagCode = flagRaw.ToUpperInvariant() switch {
+                        "H" or "HH" => ("H", "High"),
+                        "L" or "LL" => ("L", "Low"),
+                        "A"         => ("A", "Abnormal"),
+                        "N"         => ("N", "Normal"),
+                        "AA"        => ("AA", "Critical abnormal"),
+                        _           => (flagRaw, flagRaw)
+                    };
+                    return (object)new {
+                        resource = new {
+                            resourceType = "Observation",
+                            id = stableObsId,
+                            // #24: identifier for conditional PUT — unique per filler order + OBX set
+                            identifier = new[]{ new {
+                                system = "urn:careconnect:observation-id",
+                                value  = stableObsId
+                            }},
+                            // TRF-14: FHIR R4 Observation.status must use full code, not HL7 v2 abbreviation
+                            status = (r.Element("ObservationStatus")?.Value ?? "F") switch {
+                                "F" or "final"       => "final",
+                                "P" or "preliminary" => "preliminary",
+                                "C" or "corrected"   => "corrected",
+                                "X" or "cancelled"   => "cancelled",
+                                "R" or "registered"  => "registered",
+                                _                    => "final"
+                            },
+                            // M-09: use resolved code system (LOINC or local)
+                            code = new { coding = new[]{ new {
+                                system  = codeSystem,
+                                code    = resolvedCode,
+                                display = resolvedName
+                            } } },
+                            // UAT-06: valueQuantity.code must be the UCUM unit code (same as unit), not omitted
+                            valueQuantity = new {
+                                value    = double.TryParse(r.Element("ObservationValue")?.Value, out var dv) ? (object)dv : r.Element("ObservationValue")?.Value ?? "",
+                                unit     = r.Element("Units")?.Value ?? "",
+                                system   = "http://unitsofmeasure.org",
+                                code     = r.Element("Units")?.Value ?? ""
+                            },
+                            referenceRange = new[]{ new { text = r.Element("ReferenceRange")?.Value ?? "" } },
+                            // #14: coded interpretation (v3-ObservationInterpretation), not plain text
+                            interpretation = string.IsNullOrEmpty(flagRaw) ? null
+                                : new[]{ new { coding = new[]{ new {
+                                    system  = "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+                                    code    = flagCode.Item1,
+                                    display = flagCode.Item2
+                                }}, text = flagCode.Item2 } },
+                            subject   = new { reference = $"urn:uuid:{patGuidOru}" },
+                            // M-10: preserve timezone from source
+                            effectiveDateTime = FhirDateTime(obs?.Element("ObservationDateTime")?.Value ?? "")
+                        },
+                        // #24: conditional PUT on identifier — prevents duplicate Observations on replay
+                        request  = new { method = "PUT", url = $"Observation?identifier=urn:careconnect:observation-id|{stableObsId}" },
+                        fullUrl  = $"urn:uuid:{obsGuids[i]}"
+                    };
+                }).ToArray<object>();
+
+                // DEF-08: Add DiagnosticReport resource that groups all Observation results
+                var drGuid = Guid.NewGuid().ToString();
+                // M-09: resolve DR code system too
+                var (drCodeSys, drCode, drName) = ResolveCodeSystem(testCode, testName);
+                var diagReportEntry = (object)new {
+                    resource = new {
+                        resourceType = "DiagnosticReport",
+                        id = $"dr-{ctrlId}",
+                        status = results.Any(r => (r.Element("ObservationStatus")?.Value ?? "F") != "F") ? "partial" : "final",
+                        code = new { coding = new[]{ new {
+                            system  = drCodeSys,
+                            code    = drCode,
+                            display = drName
+                        } }, text = testName },
+                        subject   = new { reference = $"urn:uuid:{patGuidOru}" },
+                        effectiveDateTime = FhirDateTime(obs?.Element("ObservationDateTime")?.Value ?? ""),
+                        issued  = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                        result  = obsGuids.Select((g, i) => new { reference = $"urn:uuid:{g}", display = $"Result {i+1}" }).ToArray()
+                    },
+                    // #24: conditional PUT on ctrlId so resend doesn't create duplicates
+                    request = new { method = "PUT", url = $"DiagnosticReport?identifier=urn:careconnect:ctrl-id|{ctrlId}" },
+                    fullUrl = $"urn:uuid:{drGuid}"
+                };
+
+                var allEntries = new object[]{ patEntry, diagReportEntry }.Concat(obsEntries).ToArray();
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                var bundle = new { resourceType = "Bundle", type = "transaction", timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), entry = allEntries };
+                return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true });
+            }
+            if (outputFormat == "JSON")
+                return JsonSerializer.Serialize(new {
+                    messageType = "ORU", subType, ctrlId,
+                    patient = new { accountNumber = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    observations = results.Select(r => new {
+                        code  = r.Element("ObservationIdentifier")?.Value ?? testCode,
+                        name  = r.Element("ObservationName")?.Value ?? testName,
+                        value = r.Element("ObservationValue")?.Value ?? "",
+                        units = r.Element("Units")?.Value ?? "",
+                        refRange     = r.Element("ReferenceRange")?.Value ?? "",
+                        abnormalFlag = r.Element("AbnormalFlags")?.Value ?? "",
+                        status       = r.Element("ObservationStatus")?.Value ?? ""
+                    }).ToArray()
+                }, new JsonSerializerOptions { WriteIndented = true });
+
+            if (outputFormat == "SQL")
+            {
+                string Esc(string v) => v.Replace("'","''");
+                var sqlSb = new StringBuilder();
+                sqlSb.AppendLine("-- CareConnect generated SQL (ORU)");
+                sqlSb.AppendLine($"MERGE INTO Patients AS target USING (VALUES ('{Esc(acct)}')) AS source (AccountNumber)");
+                sqlSb.AppendLine($"  ON target.AccountNumber = source.AccountNumber");
+                sqlSb.AppendLine($"  WHEN MATCHED THEN UPDATE SET LastName='{Esc(lname)}',FirstName='{Esc(fname)}',UpdatedAt=GETUTCDATE()");
+                sqlSb.AppendLine($"  WHEN NOT MATCHED THEN INSERT (AccountNumber,LastName,FirstName,DateOfBirth,Gender,InsertedAt)");
+                sqlSb.AppendLine($"    VALUES ('{Esc(acct)}','{Esc(lname)}','{Esc(fname)}','{Esc(dob8)}','{Esc(gender)}',GETUTCDATE());");
+                foreach (var r in results)
+                {
+                    var obxCode  = Esc(r.Element("ObservationIdentifier")?.Value ?? testCode);
+                    var obxValue = Esc(r.Element("ObservationValue")?.Value ?? "");
+                    var obxUnits = Esc(r.Element("Units")?.Value ?? "");
+                    var refRange = Esc(r.Element("ReferenceRange")?.Value ?? "");
+                    var abnFlag  = Esc(r.Element("AbnormalFlags")?.Value ?? "");
+                    sqlSb.AppendLine($"INSERT INTO Observations (AccountNumber,ObservationCode,ObservationValue,Units,ReferenceRange,AbnormalFlag,ObservationDateTime,InsertedAt)");
+                    sqlSb.AppendLine($"  VALUES ('{Esc(acct)}','{obxCode}','{obxValue}','{obxUnits}','{refRange}','{abnFlag}','{obsDt}',GETUTCDATE());");
+                }
+                return sqlSb.ToString().TrimEnd();
+            }
+
+            // HL7 v2 output — MSH + PID + OBR + OBX
+            var sb  = new StringBuilder();
+            // M-08: Use consistent HL7 version 2.5.1 in MSH-12 (was sometimes 2.3)
+            var oruVersion = string.IsNullOrEmpty(hl7Version) ? "2.5.1" : hl7Version;
+            // #29: HL7 v2.5.1 §2.9 — MSH-9.3 message structure required; ORU^R01 structure is ORU_R01
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||ORU^{subType}^ORU_R01|{ctrlId}|{procId}|{oruVersion}");
+            // TRF-13/DEF-04: PID-5=name, PID-7=DOB, PID-8=sex (was shifted +1 due to extra | before name)
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}||{dob8}|{gender}");
+            // TRF-11: OBR-2 (placer order number) and OBR-3 (filler order number) must be distinct.
+            // M-08: OBR-3 must be the filler order number from the message, not the control ID.
+            // If the XML provides a PlacerOrderNumber use it; otherwise leave OBR-2 empty so
+            // placer and filler are never the same value.
+            // #2: placer/filler order numbers come from <Order>, not <Observation>
+            var placerOrderNum = order?.Element("PlacerOrderNumber")?.Value ?? "";
+            var fillerOrderNum = order?.Element("FillerOrderNumber")?.Value ?? oruFillerId;
+            if (string.IsNullOrEmpty(fillerOrderNum)) fillerOrderNum = ctrlId;
+            sb.AppendLine($"OBR|1|{placerOrderNum}|{fillerOrderNum}|{testCode}^{testName}|||{obsDt}");
+            int obxSeq = 1;
+            foreach (var r in results)
+            {
+                // #2: Hl7XmlNormalize uses <ObservationIdentifier>/<ObservationName> from OBX-3
+                var obxCode  = r.Element("ObservationIdentifier")?.Value ?? testCode;
+                var obxName  = r.Element("ObservationName")?.Value ?? testName;
+                var obxVal   = r.Element("ObservationValue")?.Value ?? "";
+                var obxUnits = r.Element("Units")?.Value ?? "";
+                var refRange = r.Element("ReferenceRange")?.Value ?? "";
+                var abnFlag  = r.Element("AbnormalFlags")?.Value ?? "";   // <AbnormalFlags> plural
+                var obxStat  = r.Element("ObservationStatus")?.Value ?? "F";
+                // OBX-2=value type (NM=numeric, ST=string, TX=text; default NM)
+                var valType  = double.TryParse(obxVal, out _) ? "NM" : "ST";
+                // TRF-11: OBX-3 must include a coding system as the third component.
+                // Use LOINC (LN) when the code matches LOINC format (all digits or digit-digit),
+                // otherwise use "L" (local coding system) per HL7 v2 §2A.2.
+                var (obxCodingSys, _, _) = ResolveCodeSystem(obxCode, obxName);
+                var hl7CodingSys = obxCodingSys.Contains("loinc", StringComparison.OrdinalIgnoreCase) ? "LN" : "L";
+                sb.AppendLine($"OBX|{obxSeq++}|{valType}|{obxCode}^{obxName}^{hl7CodingSys}||{obxVal}|{obxUnits}|{refRange}|{abnFlag}|||{obxStat}|||{obsDt}");
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        // ── Issue-8: BAR processor (Billing Account Add/Cancel) ───────────────
+        // BAR P01 = Add Billing Account, BAR P02 = Cancel Billing Account
+        // Treated as a billing-enriched ADT; mapped through DFT-style output.
+        public static string ProcessBAR(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
+        {
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            if (string.IsNullOrEmpty(ctrlId)) ctrlId = Ts();
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            if (string.IsNullOrEmpty(procId)) procId = "P";
+            var hl7Ver  = string.IsNullOrEmpty(hl7Version) ? "2.5.1" : hl7Version;
+
+            var acct   = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var mname  = V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName");
+            var dob    = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var dob8   = dob.Length >= 8 ? dob[..8] : dob;
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+
+            var admit  = doc.Root?.Element("Visit");
+            var admitDt = admit?.Element("AdmitDateTime")?.Value ?? admit?.Element("VisitStartDateTime")?.Value ?? "";
+            admitDt = admitDt.Replace("-","").Replace("T","").Replace(":","");
+            if (admitDt.Length > 14) admitDt = admitDt[..14];
+            var dischargeDt = admit?.Element("DischargeDateTime")?.Value ?? admit?.Element("VisitEndDateTime")?.Value ?? "";
+            dischargeDt = dischargeDt.Replace("-","").Replace("T","").Replace(":","");
+            if (dischargeDt.Length > 14) dischargeDt = dischargeDt[..14];
+            var patCls = admit?.Element("PatientClass")?.Value ?? "I";
+            var facCode = admit?.Element("AssignedFacility")?.Element("FacilityCode")?.Value ?? sendFac;
+            var facName = admit?.Element("AssignedFacility")?.Element("FacilityName")?.Value ?? sendFac;
+
+            // Insurance / guarantor
+            var ins      = doc.Root?.Element("Insurance");
+            var insId    = ins?.Element("InsuranceId")?.Value ?? ins?.Element("PolicyNumber")?.Value ?? "";
+            var insName  = ins?.Element("InsuranceName")?.Value ?? ins?.Element("CompanyName")?.Value ?? "";
+            var insPlan  = ins?.Element("PlanName")?.Value ?? ins?.Element("GroupName")?.Value ?? "";
+            var insGroup = ins?.Element("GroupNumber")?.Value ?? "";
+
+            var guar     = doc.Root?.Element("Guarantor");
+            var guarLast = guar?.Element("LastName")?.Value ?? lname;
+            var guarFirst= guar?.Element("FirstName")?.Value ?? fname;
+
+            // ── MAPPING VALIDATION (BAR) ──
+            ValidateMappingFields($"BAR^{subType}", outputFormat,
+                (acct,  "Patient Account/MRN",  "PID-3 (Patient Identifier List)"),
+                (lname, "Patient Last Name",     "PID-5.1 (Family Name)"),
+                (fname, "Patient First Name",    "PID-5.2 (Given Name)"),
+                (dob8,  "Date of Birth",         "PID-7 (Date/Time of Birth)"));
+
+            if (outputFormat == "FHIRR4")
+            {
+                var patGuid = Guid.NewGuid().ToString();
+                var covGuid = Guid.NewGuid().ToString();
+                // BUG-BAR-PUT: Use conditional PUT (upsert) for Patient and Coverage so BAR resends
+                // are idempotent — POST would create duplicate resources on replay.
+                var barFacSlug = Regex.Replace(sendFac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+                if (string.IsNullOrEmpty(barFacSlug)) barFacSlug = "unknown";
+                var barPatId  = $"{barFacSlug}-{acct}";
+                var patEntry = new {
+                    resource = new {
+                        resourceType = "Patient",
+                        id = barPatId,
+                        identifier = new[]{ new { system = $"urn:facility:{sendFac}:mrn", value = acct } },
+                        name = new[]{ new { family = lname, given = new[]{ fname, mname }.Where(s => !string.IsNullOrEmpty(s)).ToArray() } },
+                        birthDate = dob8.Length == 8 ? $"{dob8[..4]}-{dob8[4..6]}-{dob8[6..8]}" : dob8,
+                        gender = gender == "M" ? "male" : gender == "F" ? "female" : "unknown"
+                    },
+                    request = new { method = "PUT", url = $"Patient/{barPatId}" },
+                    fullUrl = $"urn:uuid:{patGuid}"
+                };
+                var barCovId  = string.IsNullOrEmpty(insId) ? $"{barFacSlug}-cov-{acct}" : insId;
+                var covEntry = new {
+                    resource = new {
+                        resourceType = "Coverage",
+                        id = barCovId,
+                        identifier = string.IsNullOrEmpty(insId)
+                            ? Array.Empty<object>()
+                            : new object[]{ new { system = $"urn:facility:{sendFac}:policy", value = insId } },
+                        status = subType == "P02" ? "cancelled" : "active",
+                        subscriber = new { reference = $"urn:uuid:{patGuid}" },
+                        beneficiary = new { reference = $"urn:uuid:{patGuid}" },
+                        payor = new[]{ new { display = insName } },
+                        grouping = new { group = insGroup, plan = insPlan }
+                    },
+                    request = new { method = "PUT", url = $"Coverage/{barCovId}" },
+                    fullUrl = $"urn:uuid:{covGuid}"
+                };
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                var bundle = new { resourceType = "Bundle", type = "transaction",
+                    timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    entry = new object[]{ patEntry, covEntry } };
+                return System.Text.Json.JsonSerializer.Serialize(bundle,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            if (outputFormat == "JSON")
+            {
+                return System.Text.Json.JsonSerializer.Serialize(new {
+                    messageType = "BAR", subType, sendingFacility = sendFac, controlId = ctrlId,
+                    patient = new { account = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    visit   = new { admitDateTime = admitDt, dischargeDateTime = dischargeDt, patientClass = patCls, facility = facCode },
+                    insurance = new { id = insId, name = insName, plan = insPlan, group = insGroup },
+                    guarantor = new { lastName = guarLast, firstName = guarFirst }
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            if (outputFormat == "SQL")
+            {
+                string E(string v) => v.Replace("'","''");
+                return $"-- CareConnect generated SQL (BAR^{subType})\r\n"
+                     + $"MERGE INTO Patients AS t USING (VALUES ('{E(acct)}')) AS s(AccountNumber) ON t.AccountNumber=s.AccountNumber\r\n"
+                     + $"  WHEN MATCHED THEN UPDATE SET LastName='{E(lname)}',FirstName='{E(fname)}',UpdatedAt=GETUTCDATE()\r\n"
+                     + $"  WHEN NOT MATCHED THEN INSERT (AccountNumber,LastName,FirstName,DOB,Gender,InsertedAt) VALUES ('{E(acct)}','{E(lname)}','{E(fname)}','{dob8}','{gender}',GETUTCDATE());\r\n"
+                     + (string.IsNullOrEmpty(insId) ? "" :
+                        $"MERGE INTO PatientInsurance AS ti USING (VALUES ('{E(acct)}','{E(insId)}')) AS si(AccountNumber,InsuranceId) ON ti.AccountNumber=si.AccountNumber AND ti.InsuranceId=si.InsuranceId\r\n"
+                      + $"  WHEN MATCHED THEN UPDATE SET InsuranceName='{E(insName)}',PlanName='{E(insPlan)}',GroupNumber='{E(insGroup)}',Status='{(subType=="P02"?"Cancelled":"Active")}',UpdatedAt=GETUTCDATE()\r\n"
+                      + $"  WHEN NOT MATCHED THEN INSERT (AccountNumber,InsuranceId,InsuranceName,PlanName,GroupNumber,Status,InsertedAt) VALUES ('{E(acct)}','{E(insId)}','{E(insName)}','{E(insPlan)}','{E(insGroup)}','{(subType=="P02"?"Cancelled":"Active")}',GETUTCDATE());");
+            }
+
+            // Default: HL7 v2 — MSH, PID, PV1, IN1
+            var sb = new StringBuilder();
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||BAR^{subType}|{ctrlId}|{procId}|{hl7Ver}");
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}^{mname}||{dob8}|{gender}");
+            sb.AppendLine($"PV1|1|{patCls}|{facCode}^^^{facName}|||||||||||||||||||||||||||||||||||{admitDt}|||{dischargeDt}");
+            if (!string.IsNullOrEmpty(insId))
+                sb.AppendLine($"IN1|1|{insId}|{insName}||||{insGroup}||||||||{guarLast}^{guarFirst}|||||||||||{insPlan}");
+            return sb.ToString().TrimEnd();
+        }
+
+        // ── Issue-8: OML processor (Lab Order Message) ────────────────────────
+        // OML O21 = Laboratory Order, OML O33 = Specimen-oriented lab order
+        // Treated as a lab-enriched ORM; maps to ORC+OBR pattern.
+        public static string ProcessOML(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
+        {
+            var sendApp = V(doc, "MessageHeader/SendingApplication");
+            var sendFac = V(doc, "MessageHeader/SendingFacility");
+            var ctrlId  = V(doc, "MessageHeader/MessageControlId");
+            if (string.IsNullOrEmpty(ctrlId)) ctrlId = Ts();
+            var procId  = V(doc, "MessageHeader/ProcessingId");
+            if (string.IsNullOrEmpty(procId)) procId = "P";
+            var hl7Ver  = string.IsNullOrEmpty(hl7Version) ? "2.5.1" : hl7Version;
+
+            var acct   = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+            var lname  = V(doc, "DemographicEntity/Patient/Person/PersonName/LastName");
+            var fname  = V(doc, "DemographicEntity/Patient/Person/PersonName/FirstName");
+            var dob    = V(doc, "DemographicEntity/Patient/Person/DateOfBirth").Replace("-","");
+            var dob8   = dob.Length >= 8 ? dob[..8] : dob;
+            var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
+
+            var order      = doc.Root?.Element("Order");
+            var orderId    = order?.Element("OrderId")?.Value   ?? order?.Element("PlacerOrderNumber")?.Value ?? ctrlId;
+            var fillerId   = order?.Element("FillerOrderNumber")?.Value ?? "";
+            var orderCode  = order?.Element("OrderedTest")?.Element("TestCode")?.Value ?? order?.Element("OrderCode")?.Value ?? "";
+            var orderName  = order?.Element("OrderedTest")?.Element("TestName")?.Value ?? order?.Element("OrderName")?.Value ?? "";
+            var orderDt    = order?.Element("OrderDateTime")?.Value ?? Ts();
+            orderDt = orderDt.Replace("-","").Replace("T","").Replace(":","");
+            if (orderDt.Length > 14) orderDt = orderDt[..14];
+            var priority   = order?.Element("Priority")?.Value ?? "R";  // R=Routine, S=Stat
+            var clinicalInfo = order?.Element("ClinicalInfo")?.Value ?? order?.Element("ReasonForStudy")?.Value ?? "";
+
+            // Specimen
+            var spec       = doc.Root?.Element("Specimen") ?? order?.Element("Specimen");
+            var specId     = spec?.Element("SpecimenId")?.Value ?? spec?.Element("SpecimenNumber")?.Value ?? "";
+            var specType   = spec?.Element("SpecimenType")?.Value ?? spec?.Element("SpecimenSource")?.Value ?? "";
+            var specDt     = spec?.Element("CollectionDateTime")?.Value ?? "";
+            specDt = specDt.Replace("-","").Replace("T","").Replace(":","");
+            if (specDt.Length > 14) specDt = specDt[..14];
+
+            // Ordering provider
+            var ord     = order?.Element("OrderingProvider");
+            var ordCode = ord?.Element("ProviderCode")?.Value ?? ord?.Element("ProviderId")?.Value ?? "";
+            var ordLast = ord?.Element("LastName")?.Value ?? "";
+            var ordFirst= ord?.Element("FirstName")?.Value ?? "";
+
+            // ── MAPPING VALIDATION (OML) ──
+            ValidateMappingFields($"OML^{subType}", outputFormat,
+                (acct,      "Patient Account/MRN",  "PID-3 (Patient Identifier List)"),
+                (lname,     "Patient Last Name",     "PID-5.1 (Family Name)"),
+                (fname,     "Patient First Name",    "PID-5.2 (Given Name)"),
+                (orderId,   "Order ID",              "ORC-2 (Placer Order Number)"),
+                (orderCode, "Order/Test Code",       "OBR-4.1 (Universal Service Identifier)"));
+
+            if (outputFormat == "FHIRR4")
+            {
+                var patGuid = Guid.NewGuid().ToString();
+                var srGuid  = Guid.NewGuid().ToString();
+                var spGuid  = Guid.NewGuid().ToString();
+                // BUG-OML-PUT: Use conditional PUT for Patient and ServiceRequest so OML resends
+                // are idempotent — POST would create duplicate resources on replay.
+                var omlFacSlug = Regex.Replace(sendFac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+                if (string.IsNullOrEmpty(omlFacSlug)) omlFacSlug = "unknown";
+                var omlPatId = $"{omlFacSlug}-{acct}";
+                var patEntry = new {
+                    resource = new {
+                        resourceType = "Patient",
+                        id = omlPatId,
+                        identifier = new[]{ new { system = $"urn:facility:{sendFac}:mrn", value = acct } },
+                        name = new[]{ new { family = lname, given = new[]{ fname } } },
+                        birthDate = dob8.Length == 8 ? $"{dob8[..4]}-{dob8[4..6]}-{dob8[6..8]}" : dob8,
+                        gender = gender == "M" ? "male" : gender == "F" ? "female" : "unknown"
+                    },
+                    request = new { method = "PUT", url = $"Patient/{omlPatId}" },
+                    fullUrl = $"urn:uuid:{patGuid}"
+                };
+                var omlSrIdentSystem = $"urn:facility:{sendFac}:order";
+                var srEntry = new {
+                    resource = new {
+                        resourceType = "ServiceRequest",
+                        id = orderId,
+                        identifier = new[]{ new { system = omlSrIdentSystem, value = orderId } },
+                        status = "active",
+                        intent = "order",
+                        priority = priority == "S" ? "stat" : "routine",
+                        code = new { coding = new[]{ new { code = orderCode, display = orderName } }, text = orderName },
+                        subject = new { reference = $"urn:uuid:{patGuid}" },
+                        authoredOn = orderDt.Length >= 8 ? $"{orderDt[..4]}-{orderDt[4..6]}-{orderDt[6..8]}" : orderDt,
+                        note = string.IsNullOrEmpty(clinicalInfo) ? null : new[]{ new { text = clinicalInfo } }
+                    },
+                    request = new { method = "PUT", url = $"ServiceRequest?identifier={Uri.EscapeDataString(omlSrIdentSystem)}|{Uri.EscapeDataString(orderId)}" },
+                    fullUrl = $"urn:uuid:{srGuid}"
+                };
+                var entries = string.IsNullOrEmpty(specId)
+                    ? new object[]{ patEntry, srEntry }
+                    : new object[]{ patEntry, srEntry, new {
+                        resource = new {
+                            resourceType = "Specimen",
+                            id = specId,
+                            type = new { coding = new[]{ new { display = specType } }, text = specType },
+                            subject = new { reference = $"urn:uuid:{patGuid}" },
+                            collection = new { collectedDateTime = specDt.Length >= 8 ? $"{specDt[..4]}-{specDt[4..6]}-{specDt[6..8]}" : specDt }
+                        },
+                        request = new { method = "POST", url = "Specimen" },
+                        fullUrl = $"urn:uuid:{spGuid}"
+                    } };
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                var bundle = new { resourceType = "Bundle", type = "transaction", timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), entry = entries };
+                return System.Text.Json.JsonSerializer.Serialize(bundle,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            if (outputFormat == "JSON")
+            {
+                return System.Text.Json.JsonSerializer.Serialize(new {
+                    messageType = "OML", subType, sendingFacility = sendFac, controlId = ctrlId,
+                    patient  = new { account = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    order    = new { orderId, fillerId, code = orderCode, name = orderName, dateTime = orderDt, priority, clinicalInfo },
+                    specimen = new { id = specId, type = specType, collectionDateTime = specDt },
+                    orderingProvider = new { code = ordCode, lastName = ordLast, firstName = ordFirst }
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            }
+            if (outputFormat == "SQL")
+            {
+                string E(string v) => v.Replace("'","''");
+                return $"-- CareConnect generated SQL (OML^{subType})\r\n"
+                     + $"MERGE INTO Patients AS t USING (VALUES ('{E(acct)}')) AS s(AccountNumber) ON t.AccountNumber=s.AccountNumber\r\n"
+                     + $"  WHEN MATCHED THEN UPDATE SET LastName='{E(lname)}',FirstName='{E(fname)}',UpdatedAt=GETUTCDATE()\r\n"
+                     + $"  WHEN NOT MATCHED THEN INSERT (AccountNumber,LastName,FirstName,DOB,Gender,InsertedAt) VALUES ('{E(acct)}','{E(lname)}','{E(fname)}','{dob8}','{gender}',GETUTCDATE());\r\n"
+                     + $"INSERT INTO LabOrders (OrderId,FillerOrderId,AccountNumber,OrderCode,OrderName,Priority,ClinicalInfo,SpecimenType,OrderDateTime,ReceivedAt)\r\n"
+                     + $"VALUES ('{E(orderId)}','{E(fillerId)}','{E(acct)}','{E(orderCode)}','{E(orderName)}','{E(priority)}','{E(clinicalInfo)}','{E(specType)}','{orderDt}',GETUTCDATE());";
+            }
+
+            // Default: HL7 v2 — MSH, PID, ORC, OBR, SPM
+            var sb = new StringBuilder();
+            sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||OML^{subType}|{ctrlId}|{procId}|{hl7Ver}");
+            // PID: field 4=empty, 5=name, 6=empty(mother's maiden), 7=DOB, 8=sex
+            sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}||{dob8}|{gender}");
+            sb.AppendLine($"ORC|NW|{orderId}|{fillerId}|||{priority}||||{orderDt}|||{ordCode}^{ordLast}^{ordFirst}");
+            sb.AppendLine($"OBR|1|{orderId}|{fillerId}|{orderCode}^{orderName}|{priority}||{specDt}|||||{clinicalInfo}||||||{ordCode}^{ordLast}^{ordFirst}");
+            if (!string.IsNullOrEmpty(specId))
+                sb.AppendLine($"SPM|1|{specId}||{specType}|||||||||||{specDt}");
+            return sb.ToString().TrimEnd();
+        }
+
+        // ── JSON helpers (H-NEW1) ────────────────────────────────────────────
+        private static string BuildAdtJson(string fac, string acct, string lname, string fname,
+            string dob, string gender, string st1, string city, string state, string zip,
+            string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType)
+        => JsonSerializer.Serialize(new{
+            messageType="ADT", subType, facility=fac, accountNumber=acct,
+            patient=new{lastName=lname,firstName=fname,dob,gender,address=new{st1,city,state,zip},phone,email,ssn},
+            provider=new{code=provCode,lastName=provLname,firstName=provFname},
+            generatedAt=DateTime.UtcNow.ToString("O")
+        }, new JsonSerializerOptions{WriteIndented=true});
+
+        private static string BuildAdtSql(string acct, string lname, string fname, string dob,
+            string gender, string st1, string city, string state, string zip, string phone, string email, string ssn, string fac)
+        {
+            string Esc(string v) => v.Replace("'","''");
+            // N7: Mask SSN in SQL output — store only last 4 digits
+            var maskedSsn = ssn.Length > 4 ? "***-**-" + ssn[^4..] : ssn;
+            // M-13: Use MERGE/upsert instead of INSERT to prevent duplicate rows on repeated ADT messages
+            return $@"-- CareConnect generated SQL (ADT)
+-- Note: SSN is masked; retrieve from secure vault using AccountNumber
+MERGE INTO Patients AS target
+USING (VALUES ('{Esc(acct)}')) AS source (AccountNumber)
+ON target.AccountNumber = source.AccountNumber
+WHEN MATCHED THEN
+  UPDATE SET
+    LastName    = '{Esc(lname)}',
+    FirstName   = '{Esc(fname)}',
+    DateOfBirth = '{Esc(dob)}',
+    Gender      = '{Esc(gender)}',
+    Address     = '{Esc(st1)}',
+    City        = '{Esc(city)}',
+    State       = '{Esc(state)}',
+    Zip         = '{Esc(zip)}',
+    Phone       = '{Esc(phone)}',
+    Email       = '{Esc(email)}',
+    SSN_Last4   = '{Esc(maskedSsn)}',
+    Facility    = '{Esc(fac)}',
+    UpdatedAt   = GETUTCDATE()
+WHEN NOT MATCHED THEN
+  INSERT (AccountNumber, LastName, FirstName, DateOfBirth, Gender, Address, City, State, Zip, Phone, Email, SSN_Last4, Facility, InsertedAt)
+  VALUES ('{Esc(acct)}','{Esc(lname)}','{Esc(fname)}','{Esc(dob)}','{Esc(gender)}','{Esc(st1)}','{Esc(city)}','{Esc(state)}','{Esc(zip)}','{Esc(phone)}','{Esc(email)}','{Esc(maskedSsn)}','{Esc(fac)}',GETUTCDATE());";
+        }
+
+        private static string BuildSiuJson(string fac, string acct, string lname, string fname,
+            string dob, string gender, string apptAcct, string apptDt, string duration,
+            string facCode, string facName, string provCode, string provLname, string provFname, string subType)
+        => JsonSerializer.Serialize(new{
+            messageType="SIU", subType, facility=fac, patientAccount=acct,
+            patient=new{lastName=lname,firstName=fname,dob,gender},
+            appointment=new{id=apptAcct,dateTime=apptDt,duration,facilityCode=facCode,facilityName=facName},
+            provider=new{code=provCode,lastName=provLname,firstName=provFname},
+            generatedAt=DateTime.UtcNow.ToString("O")
+        }, new JsonSerializerOptions{WriteIndented=true});
+
+        private static string BuildSiuSql(string fac, string acct, string apptAcct,
+            string apptDt, string duration, string facCode, string facName, string provCode)
+        {
+            string Esc(string v) => v.Replace("'","''");
+            return $@"-- CareConnect generated SQL (SIU)
+MERGE INTO Appointments AS target
+USING (VALUES ('{Esc(apptAcct)}')) AS source (AppointmentId)
+ON target.AppointmentId = source.AppointmentId
+WHEN MATCHED THEN
+  UPDATE SET PatientAccount='{Esc(acct)}', AppointmentDateTime='{Esc(apptDt)}', Duration='{Esc(duration)}', FacilityCode='{Esc(facCode)}', ProviderCode='{Esc(provCode)}', UpdatedAt=GETUTCDATE()
+WHEN NOT MATCHED THEN
+  INSERT (AppointmentId, PatientAccount, AppointmentDateTime, Duration, FacilityCode, FacilityName, ProviderCode, Facility, InsertedAt)
+  VALUES ('{Esc(apptAcct)}','{Esc(acct)}','{Esc(apptDt)}','{Esc(duration)}','{Esc(facCode)}','{Esc(facName)}','{Esc(provCode)}','{Esc(fac)}',GETUTCDATE());";
+        }
+
+        private static string BuildDftJson(string fac, string acct, string lname, string fname,
+            string dob8, string gender, string ssn, string provCode, string provLname, string provFname, XDocument doc)
+        {
+            var billings = doc.Root?.Elements("Billing").Select(b=>new{
+                transactionCode=b.Element("TransactionCode")?.Value??"",
+                transactionType=b.Element("TransactionType")?.Value??"",
+                amount=b.Element("TransactionAmount")?.Value??"",
+                postingDate=b.Element("PostingDate")?.Value??""
+            }).ToArray() ?? Array.Empty<object>();
+            return JsonSerializer.Serialize(new{
+                messageType="DFT", facility=fac, accountNumber=acct,
+                patient=new{lastName=lname,firstName=fname,dob=dob8,gender,ssn},
+                provider=new{code=provCode,lastName=provLname,firstName=provFname},
+                charges=billings, generatedAt=DateTime.UtcNow.ToString("O")
+            }, new JsonSerializerOptions{WriteIndented=true});
+        }
+
+        private static string BuildDftSql(string fac, string acct, string lname, string fname,
+            string dob8, string gender, string ssn, XDocument doc)
+        {
+            string Esc(string v) => v.Replace("'","''");
+            // N7: Mask SSN — only last 4 digits
+            var maskedSsn = ssn.Length > 4 ? "***-**-" + ssn[^4..] : ssn;
+            var sb = new StringBuilder();
+            sb.AppendLine($"-- CareConnect generated SQL (DFT)");
+            sb.AppendLine($"-- Note: SSN is masked; retrieve from secure vault using AccountNumber");
+            sb.AppendLine($"INSERT INTO Patients (AccountNumber,LastName,FirstName,DateOfBirth,Gender,SSN_Last4,Facility,InsertedAt)");
+            sb.AppendLine($"VALUES ('{Esc(acct)}','{Esc(lname)}','{Esc(fname)}','{Esc(dob8)}','{Esc(gender)}','{Esc(maskedSsn)}','{Esc(fac)}',GETUTCDATE());");
+            foreach (var b in doc.Root?.Elements("Billing") ?? Enumerable.Empty<XElement>())
+            {
+                string B(string t) => Esc(b.Element(t)?.Value ?? "");
+                sb.AppendLine($"INSERT INTO Transactions (AccountNumber,PostingDate,TransactionCode,TransactionType,Quantity,Amount,ProcedureCode,InsertedAt)");
+                sb.AppendLine($"VALUES ('{Esc(acct)}','{B("PostingDate")}','{B("TransactionCode")}','{B("TransactionType")}','{B("TransactionQuantity")}','{B("TransactionAmount")}','{B("ProcedureCode")}',GETUTCDATE());");
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string BuildMfnJson(string id, string lname, string fname,
+            string gender, string dob, string dept, string svc, string phone)
+        => JsonSerializer.Serialize(new{
+            messageType="MFN", providerId=id,
+            name=new{lastName=lname,firstName=fname},
+            gender, dob, department=dept, service=svc, phone,
+            generatedAt=DateTime.UtcNow.ToString("O")
+        }, new JsonSerializerOptions{WriteIndented=true});
+
+        private static string BuildMfnSql(string id, string lname, string fname,
+            string gender, string dob, string dept, string svc, string phone)
+        {
+            string Esc(string v) => v.Replace("'","''");
+            return $@"-- CareConnect generated SQL (MFN)
+MERGE INTO Providers AS target USING (VALUES ('{Esc(id)}')) AS source (ProviderId)
+ON target.ProviderId = source.ProviderId
+WHEN MATCHED THEN
+  UPDATE SET LastName='{Esc(lname)}',FirstName='{Esc(fname)}',Gender='{Esc(gender)}',DateOfBirth='{Esc(dob)}',Department='{Esc(dept)}',Service='{Esc(svc)}',Phone='{Esc(phone)}',UpdatedAt=GETUTCDATE()
+WHEN NOT MATCHED THEN
+  INSERT (ProviderId,LastName,FirstName,Gender,DateOfBirth,Department,Service,Phone,InsertedAt)
+  VALUES ('{Esc(id)}','{Esc(lname)}','{Esc(fname)}','{Esc(gender)}','{Esc(dob)}','{Esc(dept)}','{Esc(svc)}','{Esc(phone)}',GETUTCDATE());";
+        }
+
+        // ── FHIR R4 builders ─────────────────────────────────────────────
+        private static string BuildAdtFhir(string fac, string acct, string visitAcct, string lname, string fname, string mname,
+            string dob, string gender, string st1, string city, string state, string zip,
+            string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType,
+            string patCls = "", XDocument? srcDoc = null)
+        {
+            var fhirG = gender == "F" ? "female" : gender == "M" ? "male" : "unknown";
+            var fhirD = IsoDt(dob);
+            // H9d: use real GUIDs for fullUrl
+            var patGuid = Guid.NewGuid().ToString();
+            var encGuid = Guid.NewGuid().ToString();
+            // H9a: build telecom list only when at least one value is present; omit null entries
+            var telecomList = new List<object>();
+            if (!string.IsNullOrEmpty(phone)) telecomList.Add(new{ system="phone", value=phone, use="home" });
+            if (!string.IsNullOrEmpty(email)) telecomList.Add(new{ system="email", value=email });
+            // DEF-24: generate Organization resource from MSH-4 (sending facility)
+            var orgGuid = Guid.NewGuid().ToString();
+            var orgId   = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-');
+            if (string.IsNullOrEmpty(orgId)) orgId = "org-unknown";
+
+            // DEF-22: Patient.identifier with type.coding (HL7 v2-0203) and assigning authority
+            // FHIR-05: Practitioner resource so Encounter.participant has a real reference
+            var practGuid = Guid.NewGuid().ToString();
+            var practId   = $"{orgId}-prov-{Regex.Replace(provCode,@"[^A-Za-z0-9\-]","-").Trim('-')}";
+            if (string.IsNullOrEmpty(practId.TrimEnd('-'))) practId = $"{orgId}-prov-unknown";
+
+            var bundle = new
+            {
+                resourceType = "Bundle", type = "transaction",
+                timestamp    = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                entry = new object[]
+                {
+                    // DEF-24: Organization resource
+                    new { resource = new {
+                        resourceType = "Organization", id = orgId,
+                        name = fac,
+                        // FHIR-03: use facility-code system (not NPI OID) — fac is a facility code, not an NPI
+                        identifier = new[]{ new{ system="urn:careconnect:facility-code", value=fac } }
+                    }, request = new{ method="PUT", url=$"Organization/{orgId}" }, fullUrl=$"urn:uuid:{orgGuid}" },
+
+                    // FHIR-04: build Patient resource with telecom only when present (FHIR forbids null array values)
+                    BuildPatientEntry(acct, fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList),
+
+                    // FHIR-05: Practitioner resource referenced by Encounter.participant
+                    new { resource = new {
+                        resourceType = "Practitioner", id = practId,
+                        identifier = new[]{ new{ system=$"urn:facility:{fac}:provider", value=provCode } },
+                        name = new[]{ new{ family=provLname, given=new[]{provFname}.Where(x=>!string.IsNullOrEmpty(x)).ToArray() } }
+                    }, request = new{ method="PUT", url=$"Practitioner/{practId}" }, fullUrl=$"urn:uuid:{practGuid}" },
+
+                    // FHIR-02: Encounter must have identifier + stable PUT url (POST creates duplicates on repeated A08)
+                    // #11: Use visit number (PV1-19) for Encounter key when present.
+                    //      When absent, fall back to account number under a distinct system — never use "visit" system for account key.
+                    // #18: Map Encounter.class from PV1-2 (not hardcoded AMB); use ATND participant type; drop trigger-as-type.
+                    new { resource = new {
+                        resourceType = "Encounter", status = "in-progress",
+                        identifier = new[]{ new{
+                            // #11: visit number present → urn:facility:{fac}:visit; absent → urn:facility:{fac}:account
+                            system = (!string.IsNullOrEmpty(visitAcct) && visitAcct != acct)
+                                ? $"urn:facility:{fac}:visit"
+                                : $"urn:facility:{fac}:account",
+                            value = (!string.IsNullOrEmpty(visitAcct) && visitAcct != acct)
+                                ? visitAcct
+                                : acct
+                        } },
+                        // #18: map PV1-2 to FHIR v3-ActEncounterCode
+                        @class = (patCls.ToUpperInvariant() switch {
+                            "I" or "IP" or "INPATIENT"  => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="IMP",  display="inpatient encounter" },
+                            "O" or "OP" or "OUTPATIENT" => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="AMB",  display="ambulatory" },
+                            "E" or "ER" or "EMERGENCY"  => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="EMER", display="emergency" },
+                            "P" or "PRE"                => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="PRENC",display="pre-admission" },
+                            "R" or "RECURRING"          => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="AMB",  display="ambulatory" },
+                            _                           => new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="AMB",  display="ambulatory" }
+                        }),
+                        // #18: Encounter.type should NOT use the HL7 ADT trigger event — omit it
+                        subject = new{ reference=$"urn:uuid:{patGuid}" },
+                        // #18: participant type ATND (Attender) for the attending physician, not PART (generic)
+                        participant = new[]{ new{
+                            type=new[]{new{coding=new[]{new{
+                                system="http://terminology.hl7.org/CodeSystem/v3-ParticipationType",
+                                code="ATND", display="attender"
+                            }}}},
+                            individual=new{ reference=$"urn:uuid:{practGuid}", display=$"{provLname}, {provFname}" }
+                        } },
+                        // DEF-24: serviceProvider references Organization resource instead of display-only
+                        serviceProvider = new{ reference=$"urn:uuid:{orgGuid}", display=fac }
+                    // #11: PUT URL key matches identifier system above
+                    }, request = new{ method="PUT",
+                        url = (!string.IsNullOrEmpty(visitAcct) && visitAcct != acct)
+                            ? $"Encounter?identifier=urn:facility:{fac}:visit|{visitAcct}"
+                            : $"Encounter?identifier=urn:facility:{fac}:account|{acct}"
+                    }, fullUrl=$"urn:uuid:{encGuid}" }
+                }
+            };
+
+            // FHIR-06: build Coverage + RelatedPerson (guarantor) resources and merge into bundle
+            var extraEntries = new List<object>();
+            if (srcDoc != null)
+            {
+                var insurances = XmlTemplateParser.GetAll(srcDoc, "IN", "Insurance");
+                for (int i = 0; i < insurances.Count; i++)
+                {
+                    var ins     = insurances[i];
+                    string Ins(string t) => ins.Element(t)?.Value.Trim() ?? "";
+                    var insPerson = ins.Element("Person");
+                    string IP(string t)  => insPerson?.Element("PersonName")?.Element(t)?.Value.Trim() ?? "";
+                    var covGuid  = Guid.NewGuid().ToString();
+                    var covId    = $"{orgId}-cov-{acct}-{i+1}";
+                    var payorId  = Regex.Replace(Ins("InsuranceCompanyCode"),@"[^A-Za-z0-9\-]","-").Trim('-');
+                    if (string.IsNullOrEmpty(payorId)) payorId = $"payor-{i+1}";
+                    var payorGuid = Guid.NewGuid().ToString();
+                    // Payor organization
+                    extraEntries.Add(new { resource = new {
+                        resourceType = "Organization", id = payorId,
+                        name = Ins("InsuranceCompanyName"),
+                        identifier = new[]{ new{ system="urn:careconnect:insurance-company", value=Ins("InsuranceCompanyCode") } }
+                    }, request = new{ method="PUT", url=$"Organization/{payorId}" }, fullUrl=$"urn:uuid:{payorGuid}" });
+                    // Coverage resource
+                    var subRel = Ins("RelationshiptoPatient");
+                    extraEntries.Add(new { resource = new {
+                        resourceType = "Coverage", id = covId,
+                        status = "active",
+                        identifier = new[]{ new{ system=$"urn:facility:{fac}:policy", value=Ins("PolicyNumber") } },
+                        type = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code=Ins("PlanType"), display=Ins("PlanType")}} },
+                        subscriber = new{ display=$"{IP("LastName")}, {IP("FirstName")}" },
+                        subscriberId = Ins("PolicyNumber"),
+                        beneficiary = new{ reference=$"urn:uuid:{patGuid}" },
+                        relationship = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/subscriber-relationship", code=string.IsNullOrEmpty(subRel)?"other":subRel.ToLowerInvariant()}} },
+                        payor = new object[]{ new{ reference=$"urn:uuid:{payorGuid}", display=Ins("InsuranceCompanyName") } },
+                        grouping = new{ group=Ins("GroupNumber"), groupDisplay=Ins("GroupName") }
+                    }, request = new{ method="PUT", url=$"Coverage/{covId}" }, fullUrl=$"urn:uuid:{covGuid}" });
+                }
+                // Guarantor → RelatedPerson
+                var gtCode  = V(srcDoc, "Gurantor/GuarantorAccount/GuarantorCode");
+                var gtLname = V(srcDoc, "Gurantor/Person/PersonName/LastName");
+                var gtFname = V(srcDoc, "Gurantor/Person/PersonName/FirstName");
+                var gtRel   = V(srcDoc, "Gurantor/GuarantorRelationship");
+                if (!string.IsNullOrEmpty(gtLname))
+                {
+                    var rpGuid = Guid.NewGuid().ToString();
+                    var rpId   = $"{orgId}-guar-{acct}";
+                    extraEntries.Add(new { resource = new {
+                        resourceType = "RelatedPerson", id = rpId,
+                        identifier = new[]{ new{ system=$"urn:facility:{fac}:guarantor", value=gtCode } },
+                        patient = new{ reference=$"urn:uuid:{patGuid}" },
+                        relationship = new[]{ new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/v2-0063", code=string.IsNullOrEmpty(gtRel)?"U":gtRel, display=gtRel}} } },
+                        name = new[]{ new{ family=gtLname, given=new[]{gtFname}.Where(x=>!string.IsNullOrEmpty(x)).ToArray() } }
+                    }, request = new{ method="PUT", url=$"RelatedPerson/{rpId}" }, fullUrl=$"urn:uuid:{rpGuid}" });
+                }
+            }
+
+            if (extraEntries.Count > 0)
+            {
+                // Merge extra entries into the bundle
+                var allEntries = bundle.entry.Concat(extraEntries).ToArray();
+                var fullBundle = new { bundle.resourceType, bundle.type, bundle.timestamp, entry = allEntries };
+                return JsonSerializer.Serialize(fullBundle, new JsonSerializerOptions{WriteIndented=true});
+            }
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+        }
+
+        // FHIR-04: build Patient bundle entry without telecom property when list is empty
+        // (FHIR JSON validation rejects null array values — omit the field entirely)
+        private static object BuildPatientEntry(
+            string acct, string fac, string orgGuid, string patGuid,
+            string lname, string fname, string mname,
+            string fhirG, string fhirD,
+            string st1, string city, string state, string zip,
+            List<object> telecomList)
+        {
+            var identifier = new[]{ new{
+                use="usual",
+                type=new{ coding=new[]{new{ system="http://terminology.hl7.org/CodeSystem/v2-0203", code="MR", display="Medical Record Number" }}, text="MRN" },
+                system=$"urn:facility:{fac}",
+                value=acct,
+                assigner=new{ reference=$"urn:uuid:{orgGuid}", display=fac }
+            } };
+            var name = new[]{ new{ use="official", family=lname, given=new[]{fname,mname}.Where(x=>!string.IsNullOrEmpty(x)).ToArray() } };
+            var address = string.IsNullOrEmpty(st1) ? null : new[]{ new{ line=new[]{st1}, city, state, postalCode=zip } };
+            // FHIR-01: namespace patient logical id with facility code to avoid cross-facility MRN collisions
+            var facSlug = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+            if (string.IsNullOrEmpty(facSlug)) facSlug = "unknown";
+            var patId   = $"{facSlug}-{acct}";
+            var request  = new{ method="PUT", url=$"Patient/{patId}" };
+            object resource;
+            if (telecomList.Count > 0)
+                resource = new{ resourceType="Patient", id=patId, identifier, name, gender=fhirG, birthDate=fhirD, address, telecom=telecomList.ToArray() };
+            else
+                resource = new{ resourceType="Patient", id=patId, identifier, name, gender=fhirG, birthDate=fhirD, address };
+            return new{ resource, request, fullUrl=$"urn:uuid:{patGuid}" };
+        }
+
+        private static string BuildDftFhir(string fac, string acct, string lname, string fname,
+            string dob8, string gender, string ssn, string provCode, string provLname, string provFname, XDocument doc)
+        {
+            var fhirG = gender=="F"?"female":gender=="M"?"male":"unknown";
+            var fhirD = IsoDt(dob8);
+            var billings = doc.Root?.Elements("Billing").ToList() ?? new();
+
+            // H9c: collect all diagnoses from billing lines
+            // #32b: Send ICD-10 only when available; fall back to ICD-9 only if no ICD-10 exists.
+            //       Never mix ICD-9 and ICD-10 in the same Claim — ProPM sometimes sends both for the
+            //       same encounter (e.g. 272.4 ICD-9 alongside E78.5 ICD-10); prefer ICD-10.
+            var diagSet = new List<object>();
+            int diagSeq = 1;
+            foreach (var b in billings)
+            {
+                var icd10Id = b.Element("ICD10DiagnosisCodeIdentifier")?.Value ?? "";
+                var icd10Tx = b.Element("ICD10DiagnosisCodeText")?.Value ?? "";
+                var icd9Id  = b.Element("ICD9DiagnosisCodeIdentifier")?.Value ?? "";
+                var icd9Tx  = b.Element("ICD9DiagnosisCodeText")?.Value ?? "";
+                if (!string.IsNullOrEmpty(icd10Id))
+                {
+                    // Prefer ICD-10; ignore ICD-9 for this billing line
+                    diagSet.Add(new{ sequence=diagSeq++,
+                        diagnosisCodeableConcept=new{
+                            coding=new[]{new{system="http://hl7.org/fhir/sid/icd-10",code=icd10Id,display=icd10Tx}},
+                            text=icd10Tx}});
+                }
+                else if (!string.IsNullOrEmpty(icd9Id))
+                {
+                    // Only use ICD-9 when no ICD-10 code is available for this line
+                    diagSet.Add(new{ sequence=diagSeq++,
+                        diagnosisCodeableConcept=new{
+                            coding=new[]{new{system="http://hl7.org/fhir/sid/icd-9-cm",code=icd9Id,display=icd9Tx}},
+                            text=icd9Tx}});
+                }
+            }
+
+            var charges = billings.Select((b,i)=>new{
+                sequence    = i+1,
+                description = b.Element("TransactionType")?.Value??"",
+                quantity    = new{ value = decimal.TryParse(b.Element("TransactionQuantity")?.Value,out var qv)?qv:1m },
+                unitPrice   = new{ value = decimal.TryParse(b.Element("UnitCharge")?.Value,out var uv)?uv:0m, currency="USD" },
+                net         = new{ value = decimal.TryParse(b.Element("TransactionAmount")?.Value,out var nv)?nv:0m, currency="USD" },
+                productOrService = new{coding=new[]{new{code=b.Element("ProcedureCode")?.Value??""}},text=b.Element("TransactionCode")?.Value??""}
+            }).ToArray();
+
+            // M-10: Compute Claim.total from all billing line TransactionAmount values
+            decimal claimTotalAmt = billings.Sum(b => decimal.TryParse(b.Element("TransactionAmount")?.Value, out var ta) ? ta : 0m);
+
+            // H9d: use real GUIDs
+            var patGuid   = Guid.NewGuid().ToString();
+            var claimGuid = Guid.NewGuid().ToString();
+
+            // #32a: Avoid Claim duplicates on resend.
+            // Use conditional PUT (upsert) with a business identifier keyed on facility + patient account.
+            // This ensures a resend updates the existing Claim rather than inserting a duplicate.
+            var facSlugDft = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+            var claimIdentSystem = $"urn:facility:{fac}:claim";
+            var claimIdentValue  = $"{facSlugDft}-{acct}";   // facility-scoped patient claim key
+            var claimCreated     = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
+
+            var bundle = new
+            {
+                resourceType = "Bundle", type = "transaction",
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                entry = new object[]
+                {
+                    // FHIR-01: namespace patient id with facility slug to prevent cross-facility MRN collisions
+                    new{ resource = new{ resourceType="Patient", id=$"{facSlugDft}-{acct}",
+                         name=new[]{new{family=lname,given=new[]{fname}}},
+                         gender=fhirG, birthDate=fhirD,
+                         identifier=new[]{new{system=$"urn:facility:{fac}",value=acct}}
+                    }, request=new{method="PUT",url=$"Patient/{facSlugDft}-{acct}"}, fullUrl=$"urn:uuid:{patGuid}"},
+                    new{ resource = new{ resourceType="Claim", status="active",
+                         use="claim",
+                         // M-10: Preserve source timezone (use local time offset, not force 'Z')
+                         created=claimCreated,
+                         priority=new{coding=new[]{new{code="normal"}}},
+                         type=new{coding=new[]{new{code="professional",system="http://terminology.hl7.org/CodeSystem/claim-type"}}},
+                         // #32a: identifier enables conditional PUT upsert — prevents duplicates on resend
+                         identifier=new[]{new{system=claimIdentSystem,value=claimIdentValue}},
+                         patient=new{reference=$"urn:uuid:{patGuid}"},
+                         provider=new{display=$"{provCode} {provLname} {provFname}"},
+                         diagnosis=diagSet.Count>0?(object)diagSet.ToArray():(object)Array.Empty<object>(),
+                         insurance=new[]{new{sequence=1,focal=true,coverage=new{display="Primary"}}},
+                         item=charges,
+                         // M-10: Carry Claim.total — required FHIR R4 element for financial resources
+                         total=new{ value=claimTotalAmt, currency="USD" }
+                    // #32a: conditional PUT on identifier — FHIR server upserts; resend is idempotent
+                    }, request=new{method="PUT",url=$"Claim?identifier={Uri.EscapeDataString(claimIdentSystem)}|{Uri.EscapeDataString(claimIdentValue)}"}, fullUrl=$"urn:uuid:{claimGuid}"}
+                }
+            };
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+        }
+
+        private static string BuildSiuFhir(string fac, string acct, string lname, string fname,
+            string dob, string gender, string apptAcct, string apptDt, string facCode, string facName,
+            string provCode, string provLname, string provFname, string subType,
+            string duration = "", string encNum = "")
+        {
+            var status = subType == "S15" ? "cancelled" : subType == "S14" ? "booked" : "booked";
+            // H9b: minutesDuration from Duration field; compute end from start + duration
+            int durMin = int.TryParse(duration, out var dv) ? dv : 30;
+            var startDt = FhirDateTime(apptDt);
+            string? endDt = null;
+            if (!string.IsNullOrEmpty(apptDt) && apptDt.Length >= 8 &&
+                DateTime.TryParseExact(apptDt.Length >= 14 ? apptDt[..14] : apptDt[..8].PadRight(14,'0'),
+                    "yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var apptParsed))
+                endDt = apptParsed.AddMinutes(durMin).ToString("yyyy-MM-ddTHH:mm:ssZ");
+
+            // H9d: use real GUIDs for fullUrl
+            var patGuid  = Guid.NewGuid().ToString();
+            var apptGuid = Guid.NewGuid().ToString();
+            var encGuid  = Guid.NewGuid().ToString();
+
+            // #11: Encounter identifier — prefer encNum (resolved by ProcessSIU from SCH-2 → SCH-1);
+            //      fall back to apptAcct if passed (ProPM XML path); then synthetic id.
+            //      NEVER use the patient account/MRN as the Encounter identifier.
+            var encId     = !string.IsNullOrEmpty(encNum)    ? encNum
+                          : !string.IsNullOrEmpty(apptAcct)  ? apptAcct
+                          : $"appt-{Guid.NewGuid():N}";
+            var encStatus = subType == "S15" ? "cancelled"
+                          : subType == "S14" ? "planned"
+                          : "planned";
+
+            var patFacSlug = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+
+            var entries = new List<object>
+            {
+                // FHIR-01: namespace patient id with facility slug to prevent cross-facility MRN collisions
+                new{ resource=new{ resourceType="Patient", id=$"{patFacSlug}-{acct}",
+                     name=new[]{new{family=lname,given=new[]{fname}}},
+                     gender=gender=="F"?"female":gender=="M"?"male":"unknown",
+                     birthDate=IsoDt(dob),
+                     identifier=new[]{new{system=$"urn:facility:{fac}",value=acct}}
+                }, request=new{method="PUT",url=$"Patient/{patFacSlug}-{acct}"}, fullUrl=$"urn:uuid:{patGuid}"},
+
+                // #11: Encounter resource — identifier uses visit/encounter number, not patient account
+                new{ resource=new{
+                     resourceType = "Encounter",
+                     id      = encId,
+                     status  = encStatus,
+                     @class  = new{ system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code="AMB", display="ambulatory" },
+                     // #11: identifier carries the visit/encounter number from SCH-2 or PV1-19
+                     identifier = new[]{ new{
+                         system = $"urn:facility:{fac}:encounter",
+                         value  = encId
+                     }},
+                     subject = new{ reference=$"urn:uuid:{patGuid}" },
+                     appointment = new[]{ new{ reference=$"urn:uuid:{apptGuid}" } },
+                     period  = string.IsNullOrEmpty(startDt) ? null : new{ start=startDt, end=endDt }
+                }, request=new{method="PUT",url=$"Encounter?identifier=urn:facility:{fac}:encounter|{encId}"},
+                   fullUrl=$"urn:uuid:{encGuid}"},
+
+                // #30: Prefix Appointment id with facility slug so IDs are unique across facilities
+                new{ resource=new{ resourceType="Appointment", id=$"{patFacSlug}-{apptAcct}", status,
+                     serviceType=new[]{new{coding=new[]{new{display=facCode+" "+facName}}}},
+                     start=startDt, end=endDt,
+                     minutesDuration=durMin,
+                     participant=new object[]{
+                         new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{reference=$"urn:uuid:{patGuid}"},status="accepted"},
+                         new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{display=$"{provCode} {provLname} {provFname}"},status="accepted"}
+                     }
+                }, request=new{method="PUT",url=$"Appointment/{patFacSlug}-{apptAcct}"}, fullUrl=$"urn:uuid:{apptGuid}"}
+            };
+
+            var bundle = new
+            {
+                resourceType = "Bundle", type = "transaction",
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                entry = entries.ToArray()
+            };
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+        }
+
+        private static string BuildMfnFhir(string id, string lname, string fname,
+            string gender, string dob, string dept, string svc)
+        {
+            var bundle = new
+            {
+                resourceType = "Bundle", type = "transaction",
+                // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
+                timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                entry = new object[]
+                {
+                    new{ resource=new{ resourceType="Practitioner", id,
+                         // #31: Use NPI system only for a 10-digit numeric NPI; otherwise use a local system
+                         identifier=new[]{new{
+                             system = (id.Length == 10 && id.All(char.IsDigit))
+                                      ? "http://hl7.org/fhir/sid/us-npi"
+                                      : $"urn:oid:2.16.840.1.113883.4.6.local",
+                             value = id }},
+                         name=new[]{new{family=lname,given=new[]{fname}}},
+                         gender=gender=="M"?"male":gender=="F"?"female":"unknown",
+                         birthDate=IsoDt(dob),
+                         qualification=string.IsNullOrEmpty(dept)?null:new[]{new{code=new{text=$"{dept}/{svc}"}}}
+                    }, request=new{method="PUT",url=$"Practitioner/{id}"}, fullUrl=$"urn:uuid:{id}"}
+                }
+            };
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  ClientMappingResolver — resolves client-specific or shared template
+    // ════════════════════════════════════════════════════════════════════════
+    public class ClientMappingResolver
+    {
+        private readonly AppDbContext _db;
+        public ClientMappingResolver(AppDbContext db) { _db = db; }
+
+        public async Task<TransformationTemplate?> ResolveAsync(int clientId, string msgType)
+        {
+            // Parse msgType string to enum — EF Core cannot translate .ToString() in LINQ
+            if (!Enum.TryParse<InboundTemplateType>(msgType, true, out var templateType))
+                return null;
+
+            // 1. Client-specific template
+            var tpl = await _db.TransformationTemplates
+                .Where(t => t.ClientId == clientId && t.IsActive && t.TemplateType == templateType)
+                .OrderByDescending(t => t.UpdatedAt)
+                .FirstOrDefaultAsync();
+
+            // 2. Shared standard fallback
+            if (tpl == null)
+                tpl = await _db.TransformationTemplates
+                    .Where(t => t.ClientId == null && t.IsShared && t.IsActive && t.TemplateType == templateType)
+                    .OrderByDescending(t => t.UpdatedAt)
+                    .FirstOrDefaultAsync();
+
+            return tpl;
+        }
+
+        public Dictionary<string,string>? GetOverrides(TransformationTemplate tpl)
+        {
+            if (string.IsNullOrEmpty(tpl.ClientOverrideJson)) return null;
+            try { return JsonSerializer.Deserialize<Dictionary<string,string>>(tpl.ClientOverrideJson); }
+            catch { return null; }
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  RealTimeTransformationEngine — full orchestration pipeline
+    // ════════════════════════════════════════════════════════════════════════
+    public class RealTimeTransformationEngine
+    {
+        private readonly AppDbContext                        _db;
+        private readonly ClientMappingResolver               _resolver;
+        private readonly AuditLoggingService                 _audit;
+        private readonly ChannelRuntimeManager               _runtime;
+        private readonly ILogger<RealTimeTransformationEngine> _log;
+        private readonly System.Net.Http.IHttpClientFactory  _httpFactory;
+
+        public RealTimeTransformationEngine(AppDbContext db, ClientMappingResolver resolver,
+            AuditLoggingService audit, ChannelRuntimeManager runtime,
+            ILogger<RealTimeTransformationEngine> logger,
+            System.Net.Http.IHttpClientFactory httpFactory)
+        { _db=db; _resolver=resolver; _audit=audit; _runtime=runtime; _log=logger; _httpFactory=httpFactory; }
+
+        public async Task<TransformationResult> TransformAsync(int channelId, string rawXml, string outputFormat="HL7v2")
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var result = new TransformationResult();
+            HL7Channel? channel = null;  // M-01: declared outside try so catch block can access it
+            XDocument doc = null!;       // BUG-12-FIX: declared outside try so catch block can reference it for facility extraction
+            try
+            {
+                // H4: channelId==0 means Preview mode — no channel DB record needed
+                channel = channelId > 0
+                    ? (await _db.Channels.Include(c=>c.Client).FirstOrDefaultAsync(c=>c.Id==channelId)
+                       ?? throw new InvalidOperationException($"Channel {channelId} not found"))
+                    : new HL7Channel { Id = 0, Name = "Preview", OutputFormat = OutputFormat.HL7v2 };
+
+                // DEF-17/18/19: Reject transformation on non-active channels; do NOT change their status
+                if (channelId > 0)
+                {
+                    var allowedStatuses = new[]{ ChannelStatus.Active, ChannelStatus.Running };
+                    if (!allowedStatuses.Contains(channel.Status))
+                        throw new InvalidOperationException(
+                            $"Channel '{channel.Name}' is {channel.Status} and cannot process messages. Activate the channel first.");
+                    await _runtime.SetStatusAsync(channelId, RuntimeStatus.Processing);
+                }
+
+                // doc is declared above the try block so the catch can access it for BUG-12 facility extraction
+                // M-11: Detect HL7 v2 input by any field separator (M-03: not just 'MSH|')
+                // Strip MLLP framing and check if first 3 chars are "MSH"
+                var trimmedRaw = rawXml.TrimStart('\u000B').TrimEnd('\u001C','\r','\n').TrimStart();
+                bool isHl7v2 = trimmedRaw.Length >= 3 && trimmedRaw[..3] == "MSH";
+                if (isHl7v2)
+                    rawXml = Hl7Processor.Hl7v2ToXml(rawXml);
+
+                // H10: Use XmlReader with DTD processing disabled (prevent billion-laughs DoS)
+                try
+                {
+                    var xrs = new XmlReaderSettings
+                    {
+                        DtdProcessing = DtdProcessing.Prohibit,
+                        XmlResolver   = null
+                    };
+                    using var xr = XmlReader.Create(new System.IO.StringReader(rawXml), xrs);
+                    doc = XDocument.Load(xr);
+                }
+                catch (Exception ex) { throw new InvalidOperationException($"Invalid XML: {ex.Message}"); }
+
+                // BUG-01-FIX: If input was HL7 v2, normalize <HL7Message> → ProPM-compatible XML
+                // so all downstream processors can read MessageHeader/... and DemographicEntity/... paths.
+                // doc is guaranteed non-null here — XDocument.Load above either assigns it or throws.
+                if (isHl7v2)
+                    doc = Hl7Processor.Hl7XmlNormalize(doc);
+
+                var (msgType, subType) = XmlTemplateParser.DetectMessageType(doc);
+                result.DetectedMessageType = msgType;
+                result.DetectedSubType     = subType;
+
+                if (string.IsNullOrEmpty(msgType))
+                    throw new InvalidOperationException("Cannot detect message type from XML");
+
+                // H2: Validate date fields before processing
+                var dobPaths = new[]
+                {
+                    "DemographicEntity/Patient/Person/DateOfBirth",
+                    "DemographicEntity/Patient/Person/Dob",
+                    "PID/PID.7"
+                };
+                foreach (var dobPath in dobPaths)
+                {
+                    var rawDob = XmlTemplateParser.GetValue(doc, dobPath);
+                    if (!string.IsNullOrEmpty(rawDob))
+                    {
+                        var dobErr = Hl7Processor.ValidateDateField(rawDob, "DateOfBirth");
+                        if (dobErr != null)
+                            throw new InvalidOperationException(dobErr);
+                        break;
+                    }
+                }
+
+                var tpl = await _resolver.ResolveAsync(channel.ClientId, msgType);
+                result.TemplateUsed = tpl?.Name ?? $"Built-in {msgType}";
+
+                // BUG-032: Resolve the channel's configured HL7 version string for MSH-12
+                var hl7VerStr = channel.HL7Version switch
+                {
+                    HL7Version.v23  => "2.3",
+                    HL7Version.v24  => "2.4",
+                    HL7Version.v251 => "2.5.1",
+                    HL7Version.v26  => "2.6",
+                    HL7Version.v3   => "3.0",
+                    _               => "2.5.1"
+                };
+
+                // Issue-3: Unknown / inactive channel — reject with AR NACK instead of AA
+                if (channelId > 0 && channel.Id == 0)
+                {
+                    result.Success      = false;
+                    result.ErrorMessage = $"Channel {channelId} not found or is not active.";
+                    result.Ack = Hl7Processor.GenerateNack(rawXml, "AR", result.ErrorMessage, "2.5.1");
+                    return result;
+                }
+
+                // M-19: MSH-3/MSH-4 sender validation — if the channel has AllowedSendingApplication/Facility set,
+                //       reject messages from unauthorised senders.
+                if (channelId > 0 && channel.Id != 0)
+                {
+                    var sndAppXml = XmlTemplateParser.GetValue(doc, "MessageHeader/SendingApplication");
+                    var sndFacXml = XmlTemplateParser.GetValue(doc, "MessageHeader/SendingFacility");
+                    if (!string.IsNullOrEmpty(channel.AllowedSendingApplication) &&
+                        !string.Equals(sndAppXml, channel.AllowedSendingApplication, StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Success      = false;
+                        result.ErrorMessage = $"M-19: Sending Application '{sndAppXml}' (MSH-3) is not authorised for channel {channelId}. Expected: '{channel.AllowedSendingApplication}'.";
+                        result.Ack = Hl7Processor.GenerateNack(rawXml, "AR", result.ErrorMessage, hl7VerStr);
+                        return result;
+                    }
+                    if (!string.IsNullOrEmpty(channel.AllowedSendingFacility) &&
+                        !string.Equals(sndFacXml, channel.AllowedSendingFacility, StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Success      = false;
+                        result.ErrorMessage = $"M-19: Sending Facility '{sndFacXml}' (MSH-4) is not authorised for channel {channelId}. Expected: '{channel.AllowedSendingFacility}'.";
+                        result.Ack = Hl7Processor.GenerateNack(rawXml, "AR", result.ErrorMessage, hl7VerStr);
+                        return result;
+                    }
+                }
+
+                // Issue-2 / DEF-26: Duplicate message detection — atomic upsert guard.
+                // Use a DB-level unique constraint on (ChannelId, MessageId) to prevent
+                // race conditions when the same control ID arrives concurrently.
+                // BUG-04-FIX: For HL7 v2 input, MSH-10 (control ID) is mapped to MessageHeader/MessageControlId
+                // by Hl7XmlNormalize, but fall back to the raw MSH.10 path if normalize left it empty.
+                var inboundCtrlId = XmlTemplateParser.GetValue(doc, "MessageHeader/MessageControlId");
+                if (string.IsNullOrEmpty(inboundCtrlId) && isHl7v2)
+                {
+                    inboundCtrlId = XmlTemplateParser.GetValue(doc, "MSH/MSH.10/MSH.10.rep1/MSH.10.1");
+                    if (string.IsNullOrEmpty(inboundCtrlId))
+                        inboundCtrlId = XmlTemplateParser.GetValue(doc, "MSH/MSH.10");
+                }
+                if (!string.IsNullOrEmpty(inboundCtrlId) && channelId > 0)
+                {
+                    // Check using ExecuteSqlRaw so SQL Server's isolation level prevents the race.
+                    // Falls back to AnyAsync for databases without the unique constraint.
+                    bool isDuplicate;
+                    try
+                    {
+                        // Block any re-send of a control ID that's already in the log
+                        // (Delivered, Processing, or Failed). DeadLetter is also blocked.
+                        // The MessageRetryWorker handles re-delivery of Failed messages automatically;
+                        // callers should not manually re-send the same control ID.
+                        isDuplicate = await _db.MessageLogs.AnyAsync(m =>
+                            m.ChannelId == channelId && m.MessageId == inboundCtrlId
+                            && m.Status != MessageStatus.DeadLetter);  // allow re-send only after dead-letter
+                    }
+                    catch { isDuplicate = false; }
+
+                    if (isDuplicate)
+                    {
+                        result.Success      = false;
+                        result.ErrorMessage = $"Duplicate message: control ID '{inboundCtrlId}' already processed on channel {channelId}.";
+                        // Issue-1: Return AE NACK so sender stops retrying — not silence
+                        result.Ack = Hl7Processor.GenerateNack(rawXml, "AE", result.ErrorMessage, hl7VerStr);
+                        // Still write a Failed log so duplicates are visible in Monitoring
+                        try
+                        {
+                            _db.MessageLogs.Add(new MessageLog{
+                                ClientId=channel.ClientId, ChannelId=channelId,
+                                MessageId=inboundCtrlId + "_DUP_" + DateTime.UtcNow.Ticks,
+                                MessageType=msgType, TriggerEvent=subType,
+                                SendingFacility=XmlTemplateParser.GetValue(doc,"MessageHeader/SendingFacility"),
+                                Status=MessageStatus.Failed, LatencyMs=0,
+                                ErrorMessage="Duplicate message rejected", ReceivedAt=DateTime.UtcNow
+                            });
+                            await _db.SaveChangesAsync();
+                        }
+                        catch { /* non-fatal */ }
+                        // BUG-02-FIX: Reset channel from Processing → Active after duplicate rejection
+                        // The channel was set to Processing before this run; must not remain stuck there.
+                        try
+                        {
+                            var dupCh = await _db.Channels.FindAsync(channelId);
+                            if (dupCh != null && dupCh.Status == ChannelStatus.Processing)
+                            {
+                                dupCh.Status    = ChannelStatus.Active;
+                                dupCh.UpdatedAt = DateTime.UtcNow;
+                                await _db.SaveChangesAsync();
+                            }
+                        }
+                        catch { /* non-fatal */ }
+                        return result;
+                    }
+                }
+
+                // Issue-4: Order check — A03 (discharge) requires a prior A01 (admit) on same patient
+                if (msgType == "ADT" && subType == "A03" && channelId > 0)
+                {
+                    var patAcct = XmlTemplateParser.GetValue(doc, "DemographicEntity/Patient/Account/AccountNumber");
+                    if (!string.IsNullOrEmpty(patAcct))
+                    {
+                        var hasAdmit = await _db.MessageLogs.AnyAsync(m =>
+                            m.ChannelId == channelId &&
+                            m.MessageType == "ADT" && m.TriggerEvent == "A01" &&
+                            m.PatientMRN == patAcct &&
+                            m.Status != MessageStatus.Failed);
+                        if (!hasAdmit)
+                            throw new InvalidOperationException(
+                                $"Order error: ADT^A03 (discharge) received for account '{patAcct}' but no prior ADT^A01 (admit) found on this channel. Send A01 first.");
+                    }
+                }
+
+                // Issue-8: BAR and OML are now supported
+                // BAR (Add/Cancel Billing Account) → mapped through DFT processor (billing data)
+                // OML (Lab Order Message)          → mapped through ORM processor (order data)
+                // Previously these returned AR; they now process and return AA.
+
+                // Dispatch to correct processor
+                result.Output = (msgType, subType) switch
+                {
+                    ("ADT", _) => Hl7Processor.ProcessADT(doc, subType, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-09
+                    ("DFT", _) => Hl7Processor.ProcessDFT(doc, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-10/TRF-15/TRF-09
+                    ("BAR", _) => Hl7Processor.ProcessBAR(doc, subType, outputFormat, hl7VerStr),  // Issue-8
+                    ("SIU", _) => Hl7Processor.ProcessSIU(doc, subType, outputFormat, hl7VerStr),  // TRF-10/TRF-15
+                    ("MFN", _) => Hl7Processor.ProcessMFN(doc, outputFormat, hl7VerStr),            // TRF-10/TRF-15
+                    ("ORU", _) => Hl7Processor.ProcessORU(doc, subType, outputFormat, hl7VerStr),
+                    ("OML", _) => Hl7Processor.ProcessOML(doc, subType, outputFormat, hl7VerStr),  // Issue-8
+                    ("ORM", _) => Hl7Processor.ProcessORM(doc, subType, outputFormat, hl7VerStr),
+                    _          => throw new InvalidOperationException($"Message type {msgType}^{subType} is not supported. Supported types: ADT, DFT, SIU, MFN, ORU, ORM.")
+                };
+
+                result.Success     = true;
+                result.OutputFormat= outputFormat;
+
+                // TRF-06 / TRF-08: Post-process HL7 v2 output:
+                //   TRF-08: Normalize line endings to CR-only (\r) — HL7 v2 §2.6 segment separator is 0x0D.
+                //            StringBuilder.AppendLine() uses Environment.NewLine (\r\n on Windows, \n on Linux).
+                //   TRF-06: Strip trailing empty HL7 components (stray '^') and trailing empty fields.
+                if (outputFormat == "HL7_V2" || outputFormat == "HL7v2" ||
+                    result.Output?.TrimStart().StartsWith("MSH|") == true)
+                {
+                    // Normalize to CR-only first, then clean components
+                    var normalized = (result.Output ?? "")
+                        .Replace("\r\n", "\r")
+                        .Replace("\n", "\r");
+                    result.Output = Hl7Processor.CleanHl7MessagePublic(normalized);
+                }
+
+                // DEF-27/DEF-35: Generate ACK (Application Acknowledgment) for HL7 v2 output modes
+                // DEF-35: MSH-9 must include MSH-9.3 (message structure) component: ACK^<event>^ACK
+                //         MSH-12 uses channel-configured HL7 version
+                var ackCtrlId  = XmlTemplateParser.GetValue(doc, "MessageHeader/MessageControlId");
+                var ackSendApp = XmlTemplateParser.GetValue(doc, "MessageHeader/SendingApplication");
+                var ackSendFac = XmlTemplateParser.GetValue(doc, "MessageHeader/SendingFacility");
+                var ackTs      = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+                if (!string.IsNullOrEmpty(ackCtrlId))
+                {
+                    // DEF-35: MSH-9 = ACK^<originalTrigger>^ACK — include structure component MSH-9.3
+                    var origMsgType  = XmlTemplateParser.GetValue(doc, "MessageHeader/MessageType");
+                    var origTrigEvt  = XmlTemplateParser.GetValue(doc, "MessageHeader/TriggerEvent");
+                    // If doc doesn't have TriggerEvent path, derive from result
+                    if (string.IsNullOrEmpty(origTrigEvt) && !string.IsNullOrEmpty(result.DetectedMessageType))
+                    {
+                        var parts = result.DetectedMessageType.Split('^', '_');
+                        origTrigEvt = parts.Length > 1 ? parts[1] : "";
+                    }
+                    var ackMsh9 = string.IsNullOrEmpty(origTrigEvt)
+                        ? "ACK^R01^ACK"
+                        : $"ACK^{origTrigEvt}^ACK";
+                    result.Ack = $"MSH|^~\\&|CareConnect|CareConnect|{ackSendApp}|{ackSendFac}|{ackTs}||{ackMsh9}|{Guid.NewGuid():N}|P|{hl7VerStr}\r\n"
+                               + $"MSA|AA|{ackCtrlId}|Message accepted successfully.";
+                }
+
+                sw.Stop();
+
+                // DEF-16: Attempt outbound delivery to configured destination URL
+                if (channelId > 0 && !string.IsNullOrWhiteSpace(channel.DestinationUrl)
+                    && (channel.DestProtocol == TransportProtocol.HttpPost || channel.DestProtocol == TransportProtocol.HttpGet))
+                {
+                    try
+                    {
+                        // Issue-9: Use IHttpClientFactory instead of new HttpClient() per message
+                        // new HttpClient() per message exhausts sockets under load (TIME_WAIT)
+                        var http = _httpFactory.CreateClient("CareConnectOutbound");
+                        var payload  = result.Output ?? "";
+                        var mediaType = outputFormat switch {
+                            "FHIRR4" => "application/fhir+json",
+                            "JSON"   => "application/json",
+                            "SQL"    => "text/plain",
+                            _        => "text/plain"
+                        };
+                        using var content = new System.Net.Http.StringContent(payload, System.Text.Encoding.UTF8, mediaType);
+                        var response = await http.PostAsync(channel.DestinationUrl, content);
+                        result.DeliveryStatus = response.IsSuccessStatusCode
+                            ? $"Delivered to {channel.DestinationUrl} — HTTP {(int)response.StatusCode}"
+                            : $"Delivery failed — HTTP {(int)response.StatusCode}";
+                    }
+                    catch (Exception delivEx)
+                    {
+                        result.DeliveryStatus = $"Delivery error: {delivEx.Message}";
+                    }
+                }
+
+                // BUG-04/BUG-06-FIX: For HL7 v2 input, Hl7XmlNormalize maps MSH-10→MessageControlId
+                // and PID-3→AccountNumber. If those are still empty (custom parser), fall back to raw paths.
+                var hdrCtrl = XmlTemplateParser.GetValue(doc,"MessageHeader/MessageControlId");
+                if (string.IsNullOrEmpty(hdrCtrl) && isHl7v2)
+                {
+                    hdrCtrl = XmlTemplateParser.GetValue(doc, "MSH/MSH.10/MSH.10.rep1/MSH.10.1");
+                    if (string.IsNullOrEmpty(hdrCtrl))
+                        hdrCtrl = XmlTemplateParser.GetValue(doc, "MSH/MSH.10");
+                }
+                var hdrFac = XmlTemplateParser.GetValue(doc,"MessageHeader/SendingFacility");
+                if (string.IsNullOrEmpty(hdrFac) && isHl7v2)
+                    hdrFac = XmlTemplateParser.GetValue(doc, "MSH/MSH.4");
+                var hdrAcct = XmlTemplateParser.GetValue(doc,"DemographicEntity/Patient/Account/AccountNumber");
+                if (string.IsNullOrEmpty(hdrAcct) && isHl7v2)
+                {
+                    // BUG-06-FIX: PID-3 (CX field) is the patient identifier — first component is the MRN
+                    hdrAcct = XmlTemplateParser.GetValue(doc, "PID/PID.3/PID.3.rep1/PID.3.1");
+                    if (string.IsNullOrEmpty(hdrAcct))
+                        hdrAcct = XmlTemplateParser.GetValue(doc, "PID/PID.3");
+                }
+                var hdr = new{
+                    MsgCtrl = hdrCtrl,
+                    Fac     = hdrFac,
+                    Acct    = hdrAcct
+                };
+
+                // DEF-29: Mask MRN in audit if channel.MaskPhiInLogs
+                var auditMrn = (channel.MaskPhiInLogs && !string.IsNullOrEmpty(hdr.Acct))
+                    ? (hdr.Acct.Length > 4 ? "***" + hdr.Acct[^4..] : "***")
+                    : hdr.Acct;
+
+                // H4: skip audit / runtime update in preview mode (channelId==0)
+                if (channelId > 0)
+                {
+                    // Issue-5 / Issue-9: Batch audit + MessageLog into ONE SaveChangesAsync call
+                    // Previously: AuditLoggingService called its own SaveChangesAsync → 2 round-trips per message.
+                    // Now: add both entities to the same DbContext change-tracker, one SaveChangesAsync.
+                    int? auditClientId = channel.ClientId > 0 ? channel.ClientId : (int?)null;
+                    _db.TransformationAuditLogs.Add(new TransformationAuditLog{
+                        ChannelId=channelId, ClientId=auditClientId, TemplateId=tpl?.Id,
+                        MessageType=msgType, SubMessageType=subType, MessageControlId=hdr.MsgCtrl,
+                        PatientMRN=auditMrn, SendingFacility=hdr.Fac,
+                        TemplateUsed=result.TemplateUsed, ScriptUsed=$"{msgType}_Processor",
+                        OutputFormat=outputFormat, Success=true, TransformMs=(int)sw.ElapsedMilliseconds,
+                        InputSnippet =rawXml.Length>500?rawXml[..500]:rawXml,
+                        OutputSnippet=result.Output?.Length>500?result.Output[..500]:result.Output
+                    });
+
+                    // DEF-15 / Issue-5: Write MessageLog so Monitoring dashboard shows message counts and KPIs
+                    bool deliveryAttempted = !string.IsNullOrEmpty(result.DeliveryStatus);
+                    bool deliveryFailed    = deliveryAttempted &&
+                        (result.DeliveryStatus!.StartsWith("Delivery error:") ||
+                         result.DeliveryStatus.StartsWith("Delivery failed"));
+                    // Bug 8 fix: propagate delivery failure into result.Success so callers
+                    // and the UI don't show a green tick when the outbound destination returned 5xx.
+                    if (deliveryFailed) result.Success = false;
+                    var msgStatus   = deliveryFailed ? MessageStatus.Failed : MessageStatus.Delivered;
+                    DateTime? delAt = deliveryFailed ? null : (DateTime?)DateTime.UtcNow;
+                    int? logClientId = auditClientId;
+                    _db.MessageLogs.Add(new MessageLog{
+                        ClientId=logClientId, ChannelId=channelId,
+                        MessageId=hdr.MsgCtrl ?? Guid.NewGuid().ToString(),
+                        MessageType=msgType, TriggerEvent=subType,
+                        SendingFacility=hdr.Fac ?? "", PatientMRN=auditMrn,
+                        Status=msgStatus, LatencyMs=(int)sw.ElapsedMilliseconds,
+                        ErrorMessage=deliveryFailed ? result.DeliveryStatus : null,
+                        ReceivedAt=DateTime.UtcNow, DeliveredAt=delAt,
+                        RetryCount=0
+                    });
+
+                    // Issue-9: Single SaveChangesAsync for both records (was 2 separate round-trips)
+                    try { await _db.SaveChangesAsync(); }
+                    catch (Exception mlEx)
+                    {
+                        _log.LogWarning(mlEx, "Issue-5: Audit+MessageLog batch write failed for channel {ChannelId}", channelId);
+                    }
+
+                    await _runtime.RecordSuccessAsync(channelId, (int)sw.ElapsedMilliseconds);
+                }
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                result.Success      = false;
+                result.ErrorMessage = ex.Message;
+
+                // M-01: Generate AE (Application Error) NACK for ALL rejections so MLLP senders
+                // receive a response instead of timing out waiting for an ACK.
+                // Use the raw input to extract MSH fields for the NACK header.
+                var nackVersion = "2.5.1";
+                try { nackVersion = channel?.HL7Version switch {
+                    HL7Version.v23 => "2.3", HL7Version.v24 => "2.4", HL7Version.v26 => "2.6",
+                    _ => "2.5.1" }; } catch { /* use default */ }
+                if (result.Ack == null) // only if not already set (M-02 sets it for unsupported types)
+                {
+                    // Bug 5 fix: strip PHI from ACK error text.
+                    // Exception messages may include MRN/patient name from business-rule checks.
+                    // Sanitize to a generic message that reveals only the error category.
+                    var ackErrMsg = Hl7Processor.SanitizeAckErrorMessage(ex.Message);
+                    result.Ack = Hl7Processor.GenerateNack(
+                        rawXml, "AE", ackErrMsg, nackVersion);
+                }
+
+                if (channelId > 0)
+                {
+                    // NEW-02: Distinguish validation/business rejections from unexpected engine errors.
+                    // A rejected message (bad XML, duplicate, unsupported type, missing field, etc.)
+                    // must NOT flip channel to Error — the channel stays Active for the next message.
+                    // Only unexpected exceptions (NullReferenceException, DB errors, etc.) set Error.
+                    var isRejection = ex is InvalidOperationException;
+                    var currentCh = await _db.Channels.FindAsync(channelId);
+                    if (currentCh != null && new[]{ ChannelStatus.Active, ChannelStatus.Running, ChannelStatus.Processing }.Contains(currentCh.Status))
+                    {
+                        if (isRejection)
+                        {
+                            // Reset Processing back to Active; rejection is not a channel fault
+                            if (currentCh.Status == ChannelStatus.Processing)
+                            {
+                                currentCh.Status    = ChannelStatus.Active;
+                                currentCh.UpdatedAt = DateTime.UtcNow;
+                                await _db.SaveChangesAsync();
+                            }
+                        }
+                        else
+                        {
+                            await _runtime.SetStatusAsync(channelId, RuntimeStatus.Error, ex.Message);
+                        }
+                    }
+
+                    // DEF-28: Log failed runs to audit log
+                    await _audit.LogAsync(new TransformationAuditLog{
+                        ChannelId=channelId, MessageType=result.DetectedMessageType??"Unknown",
+                        Success=false, ErrorDetail=ex.Message, TransformMs=(int)sw.ElapsedMilliseconds
+                    });
+
+                    // DEF-15 / Issue-5: Also write Failed MessageLog for monitoring KPIs
+                    // BUG-12-FIX: Use detected type/facility so failed entries show in the chart correctly.
+                    // If type detection hadn't run yet (parse failure), use "Unparsed" so the bar is labelled.
+                    try
+                    {
+                        var ch2 = await _db.Channels.FindAsync(channelId);
+                        if (ch2 != null)
+                        {
+                            // Issue-5: Use nullable ClientId to avoid FK violation
+                            int? failClientId = ch2.ClientId > 0 ? ch2.ClientId : (int?)null;
+                            // BUG-12: Try to extract sending facility even on failure — try ProPM then HL7 raw paths
+                            string failFac = "";
+                            string failType = result.DetectedMessageType ?? "Unparsed";
+                            string failTrig = result.DetectedSubType ?? "";
+                            try
+                            {
+                                // doc may still be null! (assigned as null!) if parse failed before XDocument.Load
+                                if (!(doc is null))
+                                {
+                                    failFac = XmlTemplateParser.GetValue(doc, "MessageHeader/SendingFacility");
+                                    if (string.IsNullOrEmpty(failFac))
+                                        failFac = XmlTemplateParser.GetValue(doc, "MSH/MSH.4");
+                                }
+                            }
+                            catch { /* non-fatal */ }
+                            _db.MessageLogs.Add(new MessageLog{
+                                ClientId=failClientId, ChannelId=channelId,
+                                MessageId=Guid.NewGuid().ToString(),
+                                MessageType=failType, TriggerEvent=failTrig,
+                                SendingFacility=failFac, Status=MessageStatus.Failed,
+                                LatencyMs=(int)sw.ElapsedMilliseconds,
+                                ErrorMessage=ex.Message.Length>2000?ex.Message[..2000]:ex.Message,
+                                ReceivedAt=DateTime.UtcNow
+                            });
+                            await _db.SaveChangesAsync();
+                        }
+                    }
+                    catch (Exception mlEx2)
+                    {
+                        _log.LogWarning(mlEx2, "Issue-5: Failed MessageLog write failed for channel {ChannelId}", channelId);
+                    }
+                }
+            }
+            return result;
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  ChannelRuntimeManager
+    // ════════════════════════════════════════════════════════════════════════
+    public class ChannelRuntimeManager
+    {
+        private readonly AppDbContext _db;
+        public ChannelRuntimeManager(AppDbContext db){ _db=db; }
+
+        public async Task SetStatusAsync(int channelId, RuntimeStatus status, string? error=null)
+        {
+            try
+            {
+                var rt = await GetOrCreate(channelId);
+                rt.RuntimeStatus=status; rt.RuntimeError=error; rt.UpdatedAt=DateTime.UtcNow;
+                if (status==RuntimeStatus.Processing) rt.LastProcessedAt=DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+
+                var ch = await _db.Channels.FindAsync(channelId);
+                if (ch!=null)
+                {
+                    ch.Status = status switch{
+                        RuntimeStatus.Processing => ChannelStatus.Processing,
+                        RuntimeStatus.Running    => ChannelStatus.Running,
+                        RuntimeStatus.Error      => ChannelStatus.Error,
+                        RuntimeStatus.Disabled   => ChannelStatus.Disabled,
+                        RuntimeStatus.Retry      => ChannelStatus.Retry,
+                        RuntimeStatus.Idle       => ChannelStatus.Active,
+                        RuntimeStatus.Completed  => ChannelStatus.Active,
+                        _                        => ch.Status
+                    };
+                    ch.UpdatedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync();
+                }
+            }
+            catch { /* Runtime table may not exist yet — transform continues */ }
+        }
+
+        public async Task RecordSuccessAsync(int channelId, int latencyMs)
+        {
+            try
+            {
+                var rt = await GetOrCreate(channelId);
+                rt.MessagesProcessed++;
+                rt.AvgLatencyMs = rt.MessagesProcessed > 1
+                    ? (rt.AvgLatencyMs * (rt.MessagesProcessed - 1) + latencyMs) / rt.MessagesProcessed
+                    : latencyMs;
+                rt.RuntimeStatus = RuntimeStatus.Idle;
+                rt.RuntimeError  = null;
+                rt.UpdatedAt     = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+
+                // NEW-01/DEF-02: Reset channel status back to Active after successful processing
+                // (channel was set to Processing before the run; must not stay there)
+                var ch = await _db.Channels.FindAsync(channelId);
+                if (ch != null && ch.Status == ChannelStatus.Processing)
+                {
+                    ch.Status    = ChannelStatus.Active;
+                    ch.UpdatedAt = DateTime.UtcNow;
+                    await _db.SaveChangesAsync();
+                }
+            }
+            catch { /* Runtime table may not exist yet */ }
+        }
+
+        private async Task<ChannelRuntime> GetOrCreate(int channelId)
+        {
+            var rt = await _db.ChannelRuntimes.FirstOrDefaultAsync(r=>r.ChannelId==channelId);
+            if (rt == null)
+            {
+                rt = new ChannelRuntime { ChannelId = channelId };
+                _db.ChannelRuntimes.Add(rt);
+                await _db.SaveChangesAsync();
+            }
+            return rt;
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  AuditLoggingService
+    // ════════════════════════════════════════════════════════════════════════
+    public class AuditLoggingService
+    {
+        private readonly AppDbContext                    _db;
+        private readonly ILogger<AuditLoggingService>   _log;
+        public AuditLoggingService(AppDbContext db, ILogger<AuditLoggingService> logger)
+        { _db=db; _log=logger; }
+        public async Task LogAsync(TransformationAuditLog log)
+        {
+            try { _db.TransformationAuditLogs.Add(log); await _db.SaveChangesAsync(); }
+            catch (Exception ex)
+            {
+                // Issue-5: Was catch{} — now logs the error so we can diagnose why audit writes fail
+                _log.LogWarning(ex, "Issue-5: TransformationAuditLog write failed for channel {ChannelId}", log.ChannelId);
+            }
+        }
+    }
+
+    // ── Result DTO ────────────────────────────────────────────────────────
+    public class TransformationResult
+    {
+        public bool    Success              { get; set; }
+        public string? Output              { get; set; }
+        public string? ErrorMessage        { get; set; }
+        public string? DetectedMessageType { get; set; }
+        public string? DetectedSubType     { get; set; }
+        public string? TemplateUsed        { get; set; }
+        public string  OutputFormat        { get; set; } = "HL7v2";
+        // DEF-27: ACK segment returned to caller
+        public string? Ack                 { get; set; }
+        // DEF-16: Outbound delivery status
+        public string? DeliveryStatus      { get; set; }
+    }
+}

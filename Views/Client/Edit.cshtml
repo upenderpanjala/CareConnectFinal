@@ -1,0 +1,17 @@
+@model ClientVm
+@{ ViewData["Title"] = "Edit Client"; }
+
+<div class="form-page">
+  <a href="/Client" class="back-link">← Back to Clients</a>
+  <div class="card form-card">
+    <form asp-action="Edit" asp-controller="Client" method="post">
+      @Html.AntiForgeryToken()
+      <input type="hidden" asp-for="Id"/>
+      @await Html.PartialAsync("_ClientForm", Model)
+      <div class="form-actions">
+        <a href="/Client" class="btn btn-ghost">Cancel</a>
+        <button type="submit" class="btn btn-primary">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>

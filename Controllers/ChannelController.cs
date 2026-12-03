@@ -1,0 +1,656 @@
+using CareConnect.Data;
+using CareConnect.Models;
+using CareConnect.Services;
+using CareConnect.ViewModels;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using System.Net.Sockets;
+
+namespace CareConnect.Controllers
+{
+    [Authorize(Roles = "SuperAdmin,ClientAdmin,ChannelManager")]
+    public class ChannelController : Controller
+    {
+        private readonly AppDbContext                 _db;
+        private readonly UserManager<ApplicationUser> _users;
+        private readonly IAuditService                _audit;
+
+        public ChannelController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit)
+        { _db = db; _users = users; _audit = audit; }
+
+        // TC-016/017: Returns null ONLY for SuperAdmin (sees all).
+        // ChannelManager/ClientAdmin with no ClientId returns -1 (matches nothing) — not null.
+        private async Task<int?> ClientIdAsync()
+        {
+            if (User.IsInRole("SuperAdmin")) return null;      // null = see all (SuperAdmin only)
+            var u = await _users.GetUserAsync(User);
+            return u?.ClientId ?? -1;                          // -1 = see nothing (no tenant assigned)
+        }
+
+        public async Task<IActionResult> Index()
+        {
+            ViewData["Title"] = "Channels";
+            var cid = await ClientIdAsync();
+            var q   = _db.Channels.Include(c => c.Client).AsQueryable();
+            if (cid.HasValue) q = q.Where(c => c.ClientId == cid.Value);
+            return View(await q.OrderBy(c => c.Client == null ? "" : c.Client.Name).ThenBy(c => c.Name).ToListAsync());
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> Create()
+        {
+            ViewData["Title"] = "New Channel";
+            await LoadClients();
+
+            // #28: Pre-populate ClientId for ClientAdmin/ChannelManager so the dropdown
+            // is pre-selected and the hidden field is set even when only one client is shown.
+            // Also surface a friendly error when the user has no tenant assigned.
+            var callerCidGet = await ClientIdAsync();
+            if (callerCidGet.HasValue && callerCidGet.Value == -1)
+            {
+                TempData["Error"] = "Your account is not assigned to a client. Contact your administrator.";
+                return RedirectToAction("Index");
+            }
+            var vm = new ChannelVm();
+            if (callerCidGet.HasValue)
+                vm.ClientId = callerCidGet.Value;   // pre-select the caller's tenant
+            return View(vm);
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> Create(ChannelVm vm)
+        {
+            ViewData["Title"] = "New Channel";
+
+            // AUTHZ-01: non-SuperAdmin can only create channels for their own client
+            var callerCid = await ClientIdAsync();
+            if (callerCid.HasValue)
+            {
+                // callerCid == -1 means non-SuperAdmin with no ClientId assigned — cannot create
+                if (callerCid.Value == -1)
+                    return Forbid();
+                // Force the channel into the caller's tenant regardless of what was posted
+                vm.ClientId = callerCid.Value;
+            }
+
+            // TC-030: Port range 1–65535 only
+            if (vm.SourcePort < 1 || vm.SourcePort > 65535)
+                ModelState.AddModelError("SourcePort", "Port must be between 1 and 65535.");
+
+            // TC-031 / DEF-01: Validate destination URL format per protocol.
+            // MLLP expects "host:port" (e.g. 127.0.0.1:2575 or myhospital.org:6661).
+            // HTTP/HTTPS expect a full URL.
+            if (!string.IsNullOrWhiteSpace(vm.DestinationUrl))
+            {
+                var destIsMllp = vm.DestProtocol == TransportProtocol.MLLP;
+                if (destIsMllp)
+                {
+                    // Accept "host:port" or "mllp://host:port"
+                    var mllpAddr = vm.DestinationUrl.Trim();
+                    if (mllpAddr.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase))
+                        mllpAddr = mllpAddr[7..];
+                    var colonIdx = mllpAddr.LastIndexOf(':');
+                    bool mllpOk = colonIdx > 0 &&
+                        int.TryParse(mllpAddr[(colonIdx + 1)..], out var mllpPort) &&
+                        mllpPort > 0 && mllpPort <= 65535 &&
+                        mllpAddr[..colonIdx].Trim().Length > 0;
+                    if (!mllpOk)
+                        ModelState.AddModelError("DestinationUrl",
+                            "MLLP destination must be in host:port format (e.g. 127.0.0.1:2575 or myhospital.org:6661).");
+                }
+                else if (!(Uri.TryCreate(vm.DestinationUrl, UriKind.Absolute, out var destUri) &&
+                          (destUri.Scheme == Uri.UriSchemeHttp || destUri.Scheme == Uri.UriSchemeHttps)))
+                {
+                    ModelState.AddModelError("DestinationUrl", "Destination URL must be a valid http:// or https:// address.");
+                }
+            }
+
+            // BUG-03-FIX: Active channels must have a destination URL — without one,
+            // messages would be accepted but silently dropped (marked Delivered with no actual delivery).
+            if (vm.Status == ChannelStatus.Active && string.IsNullOrWhiteSpace(vm.DestinationUrl))
+                ModelState.AddModelError("DestinationUrl",
+                    "An Active channel requires a Destination URL. Set a destination or change the status to Inactive.");
+
+            // TC-033: Channel name must be unique within the same client
+            if (!string.IsNullOrWhiteSpace(vm.Name))
+            {
+                var nameExists = await _db.Channels.AnyAsync(c =>
+                    c.ClientId == vm.ClientId && c.Name == vm.Name.Trim());
+                if (nameExists)
+                    ModelState.AddModelError("Name", "A channel with this name already exists for the selected client.");
+            }
+
+            // CH-08: Port collision — check globally (ports are OS-level, not per-tenant)
+            if (vm.SourcePort > 0)
+            {
+                var portInUse = await _db.Channels.AnyAsync(c => c.SourcePort == vm.SourcePort);
+                if (portInUse)
+                    ModelState.AddModelError("SourcePort", "This source port is already in use by another channel. Each channel must listen on a unique port.");
+            }
+
+            if (!ModelState.IsValid) { await LoadClients(); return View(vm); }
+
+            var ch = new HL7Channel();
+            MapVm(vm, ch);
+            _db.Channels.Add(ch);
+            await _db.SaveChangesAsync();
+            await SeedMappings(ch.Id);
+            await SeedRules(ch.Id);
+
+            var u = await _users.GetUserAsync(User);
+            await _audit.LogAsync(ch.ClientId, u?.Id, u?.FullName, "Create", $"Channel:{ch.Name}");
+            TempData["Success"] = $"Channel '{ch.Name}' created.";
+            return RedirectToAction("Index");
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> Edit(int id)
+        {
+            ViewData["Title"] = "Edit Channel";
+            var ch = await _db.Channels
+                .Include(c => c.RoutingRules)
+                .Include(c => c.FieldMappings)
+                .FirstOrDefaultAsync(c => c.Id == id);
+            if (ch == null) return NotFound();
+
+            // BUG-007 fix: enforce tenant isolation on Edit GET
+            var cid = await ClientIdAsync();
+            if (cid.HasValue && ch.ClientId != cid.Value)
+                return Forbid();
+
+            await LoadClients();
+            return View(ToVm(ch));
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> Edit(ChannelVm vm)
+        {
+            ViewData["Title"] = "Edit Channel";
+
+            // TC-030: Port range
+            if (vm.SourcePort < 1 || vm.SourcePort > 65535)
+                ModelState.AddModelError("SourcePort", "Port must be between 1 and 65535.");
+
+            // TC-031 / DEF-01: Destination URL — protocol-aware validation (same as Create)
+            if (!string.IsNullOrWhiteSpace(vm.DestinationUrl))
+            {
+                var destIsMllpEdit = vm.DestProtocol == TransportProtocol.MLLP;
+                if (destIsMllpEdit)
+                {
+                    var mllpAddr = vm.DestinationUrl.Trim();
+                    if (mllpAddr.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase))
+                        mllpAddr = mllpAddr[7..];
+                    var colonIdx = mllpAddr.LastIndexOf(':');
+                    bool mllpOk = colonIdx > 0 &&
+                        int.TryParse(mllpAddr[(colonIdx + 1)..], out var mllpPort) &&
+                        mllpPort > 0 && mllpPort <= 65535 &&
+                        mllpAddr[..colonIdx].Trim().Length > 0;
+                    if (!mllpOk)
+                        ModelState.AddModelError("DestinationUrl",
+                            "MLLP destination must be in host:port format (e.g. 127.0.0.1:2575 or myhospital.org:6661).");
+                }
+                else if (!(Uri.TryCreate(vm.DestinationUrl, UriKind.Absolute, out var destUri) &&
+                          (destUri.Scheme == Uri.UriSchemeHttp || destUri.Scheme == Uri.UriSchemeHttps)))
+                {
+                    ModelState.AddModelError("DestinationUrl", "Destination URL must be a valid http:// or https:// address.");
+                }
+            }
+
+            // BUG-03-FIX: Active channels must have a destination URL (Edit path)
+            if (vm.Status == ChannelStatus.Active && string.IsNullOrWhiteSpace(vm.DestinationUrl))
+                ModelState.AddModelError("DestinationUrl",
+                    "An Active channel requires a Destination URL. Set a destination or change the status to Inactive.");
+
+            // TC-033: Duplicate name (excluding self)
+            if (!string.IsNullOrWhiteSpace(vm.Name))
+            {
+                var nameExists = await _db.Channels.AnyAsync(c =>
+                    c.ClientId == vm.ClientId && c.Name == vm.Name.Trim() && c.Id != vm.Id);
+                if (nameExists)
+                    ModelState.AddModelError("Name", "A channel with this name already exists for the selected client.");
+            }
+
+            // CH-08: Port collision — check globally, excluding self
+            if (vm.SourcePort > 0)
+            {
+                var portInUse = await _db.Channels.AnyAsync(c =>
+                    c.SourcePort == vm.SourcePort && c.Id != vm.Id);
+                if (portInUse)
+                    ModelState.AddModelError("SourcePort", "This source port is already in use by another channel. Each channel must listen on a unique port.");
+            }
+
+            if (!ModelState.IsValid) { await LoadClients(); return View(vm); }
+            var ch = await _db.Channels.FindAsync(vm.Id);
+            if (ch == null) return NotFound();
+
+            // BUG-007: tenant check on Edit POST too
+            var cidEdit = await ClientIdAsync();
+            if (cidEdit.HasValue && ch.ClientId != cidEdit.Value) return Forbid();
+
+            MapVm(vm, ch);
+            ch.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+            // BUG-022: log the channel update
+            var uEdit = await _users.GetUserAsync(User);
+            await _audit.LogAsync(ch.ClientId, uEdit?.Id, uEdit?.FullName, "UpdateChannel", $"Channel:{ch.Name}");
+            TempData["Success"] = "Channel updated.";
+            return RedirectToAction("Index");
+        }
+
+        // BUG-008 fix: Delete action (was missing — returns 404)
+        // Issue-10: Wrapped in try/catch so FK violations (channel has history) show a
+        // friendly message instead of a stack trace.
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> Delete(int id)
+        {
+            var ch = await _db.Channels.FindAsync(id);
+            if (ch == null) return NotFound();
+
+            // Tenant check
+            var cid = await ClientIdAsync();
+            if (cid.HasValue && ch.ClientId != cid.Value) return Forbid();
+
+            try
+            {
+                // Remove related data
+                var mappings = _db.FieldMappings.Where(f => f.ChannelId == id);
+                var rules    = _db.RoutingRules.Where(r => r.ChannelId == id);
+                var logs     = _db.MessageLogs.Where(m => m.ChannelId == id);
+                var auditLogs= _db.TransformationAuditLogs.Where(a => a.ChannelId == id);
+                var runtime  = _db.ChannelRuntimes.Where(r => r.ChannelId == id);
+                _db.FieldMappings.RemoveRange(mappings);
+                _db.RoutingRules.RemoveRange(rules);
+                _db.MessageLogs.RemoveRange(logs);
+                _db.TransformationAuditLogs.RemoveRange(auditLogs);
+                _db.ChannelRuntimes.RemoveRange(runtime);
+                _db.Channels.Remove(ch);
+                await _db.SaveChangesAsync();
+
+                var u = await _users.GetUserAsync(User);
+                await _audit.LogAsync(ch.ClientId, u?.Id, u?.FullName, "DeleteChannel", $"Channel:{ch.Name}");
+                TempData["Success"] = $"Channel '{ch.Name}' deleted.";
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateException dbEx)
+            {
+                // Issue-10: FK violation means history exists that couldn't be removed
+                var inner = dbEx.InnerException?.Message ?? dbEx.Message;
+                TempData["Error"] = $"Cannot delete channel '{ch.Name}': it has linked history records that could not be removed. " +
+                                    $"Archive or reassign them first. ({(inner.Length > 120 ? inner[..120] + "…" : inner)})";
+            }
+            catch (Exception ex)
+            {
+                TempData["Error"] = $"Delete failed: {ex.Message}";
+            }
+            return RedirectToAction("Index");
+        }
+
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> SetStatus(int id, string status)
+        {
+            var ch = await _db.Channels.FindAsync(id);
+            if (ch == null) return NotFound();
+
+            // #6: Port-clash check on reactivate — another active channel may already hold this port
+            if (status == "Active" && ch.SourcePort > 0)
+            {
+                var portConflict = await _db.Channels.AnyAsync(c =>
+                    c.Id != id &&
+                    c.SourcePort == ch.SourcePort &&
+                    c.Status == ChannelStatus.Active);
+                if (portConflict)
+                {
+                    TempData["Error"] = $"Cannot activate: port {ch.SourcePort} is already in use by another active channel.";
+                    return RedirectToAction("Index");
+                }
+            }
+
+            // DEF-27: Audit channel status/config changes
+            var prevStatus = ch.Status.ToString();
+            ch.Status = Enum.Parse<ChannelStatus>(status);
+            ch.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+            // DEF-27: Write audit log on status change
+            var uStatus = await _users.GetUserAsync(User);
+            await _audit.LogAsync(ch.ClientId, uStatus?.Id, uStatus?.FullName, "ChannelStatusChange",
+                $"Channel:{ch.Name} | Status changed from {prevStatus} to {status}");
+            TempData["Success"] = $"Channel set to {status}.";
+            return RedirectToAction("Index");
+        }
+
+        // ── Routing Rules (AJAX) ──────────────────────────────────────────────
+        // BUG-CHAN-TENANT fix: verify channelId belongs to the caller's tenant before writing
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveRules(int channelId, [FromBody] List<RoutingRuleVm> rules)
+        {
+            var callerRules = await _users.GetUserAsync(User);
+            var callerCidR  = callerRules?.ClientId;
+            var chRules     = await _db.Channels.FindAsync(channelId);
+            if (chRules == null) return Json(new { ok = false, error = "Channel not found" });
+            if (!User.IsInRole("SuperAdmin") && (!callerCidR.HasValue || chRules.ClientId != callerCidR.Value))
+                return Json(new { ok = false, error = "Access denied" });
+
+            var old = _db.RoutingRules.Where(r => r.ChannelId == channelId);
+            _db.RoutingRules.RemoveRange(old);
+            if (rules?.Any() == true)
+                _db.RoutingRules.AddRange(rules.Select((r, i) => new RoutingRule
+                {
+                    ChannelId = channelId, Priority = i, Field = r.Field,
+                    Operator = r.Operator, Value = r.Value,
+                    Destination = r.Destination, IsDefault = r.IsDefault, IsActive = r.IsActive
+                }));
+            await _db.SaveChangesAsync();
+            return Json(new { ok = true });
+        }
+
+        // ── Field Mappings (AJAX) ─────────────────────────────────────────────
+        // BUG-CHAN-TENANT fix: verify channelId belongs to the caller's tenant before writing
+        [HttpPost, ValidateAntiForgeryToken]
+        public async Task<IActionResult> SaveMappings(int channelId, [FromBody] List<FieldMappingVm> maps)
+        {
+            var callerMaps = await _users.GetUserAsync(User);
+            var callerCidM = callerMaps?.ClientId;
+            var chMaps     = await _db.Channels.FindAsync(channelId);
+            if (chMaps == null) return Json(new { ok = false, error = "Channel not found" });
+            if (!User.IsInRole("SuperAdmin") && (!callerCidM.HasValue || chMaps.ClientId != callerCidM.Value))
+                return Json(new { ok = false, error = "Access denied" });
+
+            var old = _db.FieldMappings.Where(f => f.ChannelId == channelId);
+            _db.FieldMappings.RemoveRange(old);
+            if (maps?.Any() == true)
+                _db.FieldMappings.AddRange(maps.Select((m, i) => new FieldMapping
+                {
+                    ChannelId = channelId, SourceField = m.SourceField,
+                    TargetField = m.TargetField, TransformRule = m.TransformRule, SortOrder = i
+                }));
+            await _db.SaveChangesAsync();
+            return Json(new { ok = true });
+        }
+
+        // ── Helpers ───────────────────────────────────────────────────────────
+        private static void MapVm(ChannelVm vm, HL7Channel ch)
+        {
+            ch.ClientId = vm.ClientId; ch.Name = vm.Name; ch.Description = vm.Description;
+            ch.Status = vm.Status; ch.SourceProtocol = vm.SourceProtocol;
+            ch.SourceHost = vm.SourceHost; ch.SourcePort = vm.SourcePort;
+            ch.DestProtocol = vm.DestProtocol; ch.DestinationUrl = vm.DestinationUrl;
+            ch.InputFormat = vm.InputFormat; ch.OutputFormat = vm.OutputFormat;
+            ch.FilterScript = vm.FilterScript; ch.TransformerScript = vm.TransformerScript;
+            ch.MaxRetries = vm.MaxRetries; ch.RetryDelaySeconds = vm.RetryDelaySeconds;
+            ch.BackoffStrategy = vm.BackoffStrategy; ch.MaxRetryDelaySeconds = vm.MaxRetryDelaySeconds;
+            ch.EncryptAtRest = vm.EncryptAtRest; ch.AuditAllMessages = vm.AuditAllMessages;
+            ch.ValidateFhirProfile = vm.ValidateFhirProfile; ch.MaskPhiInLogs = vm.MaskPhiInLogs;
+            ch.HL7Version = vm.HL7Version; ch.FHIRVersion = vm.FHIRVersion;
+            ch.AuditRetentionDays = vm.AuditRetentionDays > 0 ? vm.AuditRetentionDays : 2192;
+            // Folder transport
+            ch.InboundFolderPath         = vm.InboundFolderPath;
+            ch.OutboundFolderPath        = vm.OutboundFolderPath;
+            ch.ProcessedFolderPath       = vm.ProcessedFolderPath;
+            ch.ErrorFolderPath           = vm.ErrorFolderPath;
+            ch.FolderPollIntervalSeconds = vm.FolderPollIntervalSeconds;
+            // M-19: sender validation
+            ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
+            ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
+        }
+
+        private static ChannelVm ToVm(HL7Channel ch) => new()
+        {
+            Id = ch.Id, ClientId = ch.ClientId, Name = ch.Name, Description = ch.Description,
+            Status = ch.Status, SourceProtocol = ch.SourceProtocol,
+            SourceHost = ch.SourceHost, SourcePort = ch.SourcePort,
+            DestProtocol = ch.DestProtocol, DestinationUrl = ch.DestinationUrl,
+            InputFormat = ch.InputFormat, OutputFormat = ch.OutputFormat,
+            FilterScript = ch.FilterScript, TransformerScript = ch.TransformerScript,
+            MaxRetries = ch.MaxRetries, RetryDelaySeconds = ch.RetryDelaySeconds,
+            BackoffStrategy = ch.BackoffStrategy, MaxRetryDelaySeconds = ch.MaxRetryDelaySeconds,
+            EncryptAtRest = ch.EncryptAtRest, AuditAllMessages = ch.AuditAllMessages,
+            ValidateFhirProfile = ch.ValidateFhirProfile, MaskPhiInLogs = ch.MaskPhiInLogs,
+            HL7Version = ch.HL7Version, FHIRVersion = ch.FHIRVersion,
+            AuditRetentionDays = ch.AuditRetentionDays,  // DEF-18
+            // Folder transport
+            InboundFolderPath         = ch.InboundFolderPath,
+            OutboundFolderPath        = ch.OutboundFolderPath,
+            ProcessedFolderPath       = ch.ProcessedFolderPath,
+            ErrorFolderPath           = ch.ErrorFolderPath,
+            FolderPollIntervalSeconds = ch.FolderPollIntervalSeconds,
+            // M-19: sender validation
+            AllowedSendingApplication = ch.AllowedSendingApplication,
+            AllowedSendingFacility    = ch.AllowedSendingFacility,
+            RoutingRules = ch.RoutingRules.Select(r => new RoutingRuleVm
+            {
+                Id=r.Id, ChannelId=r.ChannelId, Priority=r.Priority,
+                Field=r.Field, Operator=r.Operator, Value=r.Value,
+                Destination=r.Destination, IsDefault=r.IsDefault, IsActive=r.IsActive
+            }).OrderBy(r => r.Priority).ToList(),
+            FieldMappings = ch.FieldMappings.Select(f => new FieldMappingVm
+            {
+                Id=f.Id, ChannelId=f.ChannelId, SourceField=f.SourceField,
+                TargetField=f.TargetField, TransformRule=f.TransformRule, SortOrder=f.SortOrder
+            }).OrderBy(f => f.SortOrder).ToList()
+        };
+
+        private async Task SeedMappings(int chId)
+        {
+            _db.FieldMappings.AddRange(new[]
+            {
+                new FieldMapping { ChannelId=chId, SourceField="PID.3.1", TargetField="Patient.identifier.value", SortOrder=1 },
+                new FieldMapping { ChannelId=chId, SourceField="PID.5.1", TargetField="Patient.name.family",      SortOrder=2 },
+                new FieldMapping { ChannelId=chId, SourceField="PID.5.2", TargetField="Patient.name.given[0]",    SortOrder=3 },
+                new FieldMapping { ChannelId=chId, SourceField="PID.7.1", TargetField="Patient.birthDate",        TransformRule="YYYYMMDD→YYYY-MM-DD", SortOrder=4 },
+                new FieldMapping { ChannelId=chId, SourceField="PID.8",   TargetField="Patient.gender",           TransformRule="M→male, F→female",    SortOrder=5 },
+            });
+            await _db.SaveChangesAsync();
+        }
+
+        private async Task SeedRules(int chId)
+        {
+            _db.RoutingRules.AddRange(new[]
+            {
+                new RoutingRule { ChannelId=chId, Priority=1, Field="MSH.9.1", Operator="equals", Value="ADT", Destination="FHIR Server" },
+                new RoutingRule { ChannelId=chId, Priority=2, Field="MSH.9.1", Operator="equals", Value="ORU", Destination="FHIR Server" },
+                new RoutingRule { ChannelId=chId, Priority=99, IsDefault=true, Destination="Audit DB" },
+            });
+            await _db.SaveChangesAsync();
+        }
+
+        // DEF-05: Protocol-aware ping — TCP connect for MLLP, HTTP HEAD otherwise
+        [HttpPost]
+        public async Task<IActionResult> PingDestination([FromBody] PingDestinationVm vm)
+        {
+            if (string.IsNullOrWhiteSpace(vm?.Url))
+                return Json(new { ok = false, message = "Destination URL is empty." });
+
+            try
+            {
+                var isMllp = string.Equals(vm.Protocol, "MLLP", StringComparison.OrdinalIgnoreCase);
+                if (isMllp)
+                {
+                    var addr = vm.Url.Trim();
+                    if (addr.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase)) addr = addr[7..];
+                    var ci = addr.LastIndexOf(':');
+                    if (ci <= 0 || !int.TryParse(addr[(ci + 1)..], out var port))
+                        return Json(new { ok = false, message = "MLLP address must be host:port (e.g. 127.0.0.1:2575)." });
+                    var host = addr[..ci].Trim();
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    using var tcp = new TcpClient();
+                    var task = tcp.ConnectAsync(host, port);
+                    if (await Task.WhenAny(task, Task.Delay(4000)) == task && tcp.Connected)
+                    {
+                        sw.Stop();
+                        return Json(new { ok = true, message = $"✓ TCP connection to {host}:{port} succeeded ({sw.ElapsedMilliseconds} ms)" });
+                    }
+                    sw.Stop();
+                    return Json(new { ok = false, message = $"✗ Could not connect to {host}:{port} within 4 s. Host may be down or port closed." });
+                }
+                else
+                {
+                    if (!Uri.TryCreate(vm.Url, UriKind.Absolute, out var uri))
+                        return Json(new { ok = false, message = "Invalid URL — enter a valid http:// or https:// address." });
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    using var http = new System.Net.Http.HttpClient();
+                    http.Timeout = TimeSpan.FromSeconds(5);
+                    var resp = await http.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, uri));
+                    sw.Stop();
+                    return Json(new { ok = true, message = $"✓ {(int)resp.StatusCode} {resp.ReasonPhrase} ({sw.ElapsedMilliseconds} ms)" });
+                }
+            }
+            catch (Exception ex)
+            {
+                return Json(new { ok = false, message = $"✗ {ex.Message}" });
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
+        //  MESSAGE MONITOR  — per-channel live folder queue viewer
+        // ═══════════════════════════════════════════════════════════════════════
+
+        [HttpGet]
+        public async Task<IActionResult> Monitor(int id)
+        {
+            var cid = await ClientIdAsync();
+            var ch  = await _db.Channels
+                .FirstOrDefaultAsync(c => c.Id == id && (cid == null || c.ClientId == cid));
+            if (ch == null) return NotFound();
+
+            ViewBag.Channel = ch;
+            return View(ch);
+        }
+
+        /// <summary>
+        /// Returns folder listing for the three queues of one channel as JSON.
+        /// Folders are resolved from the channel's configured paths or the
+        /// InboundStorage:BasePath default.
+        /// </summary>
+        [HttpGet]
+        public async Task<IActionResult> MonitorData(int id,
+            [FromServices] IOptions<InboundStorageOptions> storageOpts)
+        {
+            var cid = await ClientIdAsync();
+            var ch  = await _db.Channels
+                .FirstOrDefaultAsync(c => c.Id == id && (cid == null || c.ClientId == cid));
+            if (ch == null) return Json(new { error = "Channel not found" });
+
+            // Resolve inbound folder — channel-level override → appsettings default
+            var basePath = storageOpts.Value.BasePath;
+            var inboundFolder   = !string.IsNullOrWhiteSpace(ch.InboundFolderPath)
+                                    ? ch.InboundFolderPath
+                                    : Path.Combine(basePath, ch.Name);
+            var processedFolder = !string.IsNullOrWhiteSpace(ch.ProcessedFolderPath)
+                                    ? ch.ProcessedFolderPath
+                                    : Path.Combine(inboundFolder, "Processed");
+            var errorFolder     = !string.IsNullOrWhiteSpace(ch.ErrorFolderPath)
+                                    ? ch.ErrorFolderPath
+                                    : Path.Combine(inboundFolder, "Failed");
+
+            static List<object> ReadFolder(string path, int maxFiles = 200)
+            {
+                if (!Directory.Exists(path)) return new();
+                return Directory.GetFiles(path, "*.*", SearchOption.TopDirectoryOnly)
+                    .OrderByDescending(f => System.IO.File.GetLastWriteTimeUtc(f))
+                    .Take(maxFiles)
+                    .Select(f =>
+                    {
+                        var fi = new FileInfo(f);
+                        // Try to read first line for quick preview (HL7 MSH or XML root)
+                        string preview = "";
+                        try
+                        {
+                            using var sr = new StreamReader(f, System.Text.Encoding.UTF8, true, 256);
+                            var line = sr.ReadLine() ?? "";
+                            preview = line.Length > 120 ? line[..120] + "…" : line;
+                        }
+                        catch { /* file locked — skip preview */ }
+
+                        return (object)new
+                        {
+                            name        = fi.Name,
+                            sizeBytes   = fi.Length,
+                            modified    = fi.LastWriteTimeUtc.ToString("o"),
+                            preview
+                        };
+                    }).ToList();
+            }
+
+            return Json(new
+            {
+                channelName     = ch.Name,
+                channelStatus   = ch.Status.ToString(),
+                sourceProtocol  = ch.SourceProtocol.ToString(),
+                sourcePort      = ch.SourcePort,
+                inboundFolder,
+                processedFolder,
+                errorFolder,
+                inbound   = ReadFolder(inboundFolder),
+                processed = ReadFolder(processedFolder),
+                errors    = ReadFolder(errorFolder)
+            });
+        }
+
+        /// <summary>
+        /// Returns raw content of a single file in one of the channel's monitor folders.
+        /// </summary>
+        [HttpGet]
+        public async Task<IActionResult> MonitorFile(int id, string folder, string file,
+            [FromServices] IOptions<InboundStorageOptions> storageOpts)
+        {
+            var cid = await ClientIdAsync();
+            var ch  = await _db.Channels
+                .FirstOrDefaultAsync(c => c.Id == id && (cid == null || c.ClientId == cid));
+            if (ch == null) return NotFound();
+
+            // Sanitise — file must not escape its folder
+            if (string.IsNullOrWhiteSpace(file) || file.Contains("..") || file.Contains('/') || file.Contains('\\'))
+                return BadRequest("Invalid file name.");
+
+            var basePath = storageOpts.Value.BasePath;
+            var inboundFolder   = !string.IsNullOrWhiteSpace(ch.InboundFolderPath)
+                                    ? ch.InboundFolderPath
+                                    : Path.Combine(basePath, ch.Name);
+
+            string root = folder switch
+            {
+                "processed" => !string.IsNullOrWhiteSpace(ch.ProcessedFolderPath)
+                                ? ch.ProcessedFolderPath
+                                : Path.Combine(inboundFolder, "Processed"),
+                "error"     => !string.IsNullOrWhiteSpace(ch.ErrorFolderPath)
+                                ? ch.ErrorFolderPath
+                                : Path.Combine(inboundFolder, "Failed"),
+                _           => inboundFolder
+            };
+
+            var fullPath = Path.GetFullPath(Path.Combine(root, file));
+            // Extra safety: must be under root
+            if (!fullPath.StartsWith(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
+                return BadRequest("Path traversal denied.");
+
+            if (!System.IO.File.Exists(fullPath))
+                return NotFound();
+
+            var content = await System.IO.File.ReadAllTextAsync(fullPath, System.Text.Encoding.UTF8);
+            return Json(new { fileName = file, content });
+        }
+
+        private async Task LoadClients()
+        {
+            // #13: ClientAdmin/ChannelManager must only see their own client in dropdowns
+            var q = _db.Clients.Where(c => c.IsActive);
+            if (!User.IsInRole("SuperAdmin"))
+            {
+                var user = await _users.GetUserAsync(User);
+                if (user?.ClientId != null)
+                    q = q.Where(c => c.Id == user.ClientId.Value);
+                else
+                    q = q.Where(c => false);
+            }
+            ViewBag.Clients = await q.OrderBy(c => c.Name).ToListAsync();
+        }
+    }
+
+    public class PingDestinationVm
+    {
+        public string? Url { get; set; }
+        public string? Protocol { get; set; }
+    }
+}

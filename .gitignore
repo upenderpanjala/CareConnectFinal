@@ -1,0 +1,33 @@
+## Build output
+bin/
+obj/
+
+## User secrets and real credentials — NEVER commit these
+appsettings.json
+appsettings.Development.json
+appsettings.QA.json
+appsettings.Staging.json
+appsettings.Production.json
+
+## Safe to commit — placeholders only, no real secrets
+## appsettings.Template.json  ← intentionally NOT ignored
+
+## Visual Studio / Rider
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.idea/
+
+## NuGet packages
+packages/
+*.nupkg
+
+## Logs
+*.log
+logs/
+
+## OS
+.DS_Store
+Thumbs.db

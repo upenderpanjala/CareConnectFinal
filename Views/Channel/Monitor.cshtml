@@ -1,0 +1,291 @@
+@model CareConnect.Models.HL7Channel
+@using CareConnect.Models
+@{
+    ViewData["Title"] = "Message Monitor";
+    var ch = ViewBag.Channel as HL7Channel ?? Model;
+}
+
+<style>
+/* ── Monitor layout ───────────────────────────────────────── */
+.mon-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:1.2rem}
+.mon-title{font-size:1.1rem;font-weight:700;color:var(--blue)}
+.mon-sub{font-size:.8rem;color:var(--muted);margin-top:2px}
+.back-link{font-size:.8rem;color:var(--muted);text-decoration:none;display:block;margin-bottom:3px}
+.back-link:hover{color:var(--orange)}
+
+/* ── Stats row ────────────────────────────────────────────── */
+.mon-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:1.2rem}
+.mon-stat{background:var(--white);border:1px solid var(--border);border-radius:9px;padding:12px 16px;text-align:center}
+.mon-stat-num{font-size:1.6rem;font-weight:800;line-height:1}
+.mon-stat-lbl{font-size:.72rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:4px}
+.mon-stat.pending .mon-stat-num{color:var(--orange)}
+.mon-stat.ok      .mon-stat-num{color:var(--green)}
+.mon-stat.err     .mon-stat-num{color:var(--red)}
+.mon-stat.port    .mon-stat-num{color:var(--blue)}
+
+/* ── Columns ──────────────────────────────────────────────── */
+.mon-cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:1.2rem}
+@@media(max-width:860px){.mon-cols{grid-template-columns:1fr}}
+
+.mon-col{background:var(--white);border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.mon-col-hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--border);font-size:.82rem;font-weight:700}
+.mon-col-hdr.inbound  {background:rgba(246,128,38,.07);color:var(--orange)}
+.mon-col-hdr.processed{background:rgba(34,197,94,.07); color:var(--green)}
+.mon-col-hdr.error    {background:rgba(239,68,68,.07);  color:var(--red)}
+.mon-col-body{max-height:380px;overflow-y:auto}
+
+/* ── File rows ────────────────────────────────────────────── */
+.mon-file{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .12s}
+.mon-file:last-child{border-bottom:none}
+.mon-file:hover{background:var(--bg)}
+.mon-file-icon{font-size:1rem;flex-shrink:0}
+.mon-file-name{font-size:.78rem;font-weight:600;color:var(--text);font-family:var(--mono);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mon-file-size{font-size:.7rem;color:var(--muted);flex-shrink:0}
+.mon-file-prev{font-size:.68rem;color:var(--muted);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;padding-left:1.5rem;padding-bottom:3px}
+.mon-empty{padding:18px 14px;font-size:.8rem;color:var(--muted);text-align:center}
+
+/* ── Path bar ─────────────────────────────────────────────── */
+.mon-path{font-size:.72rem;color:var(--muted);font-family:var(--mono);padding:5px 14px 7px;background:var(--bg);border-top:1px solid var(--border)}
+
+/* ── File viewer modal ────────────────────────────────────── */
+.mon-modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;display:flex;align-items:center;justify-content:center}
+.mon-modal{background:var(--white);border:1px solid var(--border);border-radius:12px;width:min(820px,95vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.mon-modal-hdr{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--border)}
+.mon-modal-title{font-size:.9rem;font-weight:700;color:var(--blue);font-family:var(--mono)}
+.mon-modal-close{background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--muted);line-height:1}
+.mon-modal-close:hover{color:var(--red)}
+.mon-modal-body{flex:1;overflow:auto;padding:14px 18px}
+.mon-code{background:#1a2332;color:#e2e8f0;border-radius:7px;padding:12px 14px;font-family:var(--mono);font-size:.77rem;line-height:1.75;white-space:pre-wrap;overflow-x:auto;min-height:100px}
+
+/* ── Controls ─────────────────────────────────────────────── */
+.mon-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:.8rem;flex-wrap:wrap}
+.mon-auto-lbl{font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:5px}
+.mon-status-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.mon-status-dot.ok  {background:var(--green)}
+.mon-status-dot.err {background:var(--red)}
+.mon-status-dot.off {background:var(--muted)}
+</style>
+
+<div class="mon-header">
+    <div>
+        <a href="/Channel" class="back-link">&#x2190; Channels</a>
+        <div class="mon-title">&#x1F4E1; Message Monitor &mdash; @ch.Name</div>
+        <div class="mon-sub" id="last-refresh">Loading…</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="badge @(ch.Status==ChannelStatus.Active||ch.Status==ChannelStatus.Running?"badge-green":ch.Status==ChannelStatus.Error?"badge-red":"badge-muted")">@ch.Status</span>
+        <a href="/Channel/Edit/@ch.Id" class="btn btn-ghost btn-sm">&#x270F; Edit</a>
+    </div>
+</div>
+
+<!-- Stats -->
+<div class="mon-stats">
+    <div class="mon-stat pending">
+        <div class="mon-stat-num" id="stat-inbound">—</div>
+        <div class="mon-stat-lbl">&#x1F4E5; Queued</div>
+    </div>
+    <div class="mon-stat ok">
+        <div class="mon-stat-num" id="stat-processed">—</div>
+        <div class="mon-stat-lbl">&#x2713; Processed</div>
+    </div>
+    <div class="mon-stat err">
+        <div class="mon-stat-num" id="stat-errors">—</div>
+        <div class="mon-stat-lbl">&#x26A0; Errors</div>
+    </div>
+    <div class="mon-stat port">
+        <div class="mon-stat-num" id="stat-port">—</div>
+        <div class="mon-stat-lbl">&#x1F50C; Port / Mode</div>
+    </div>
+</div>
+
+<!-- Toolbar -->
+<div class="mon-toolbar">
+    <button class="btn btn-ghost btn-sm" onclick="refresh()">&#x21BB; Refresh now</button>
+    <label class="mon-auto-lbl">
+        <input type="checkbox" id="auto-refresh" checked onchange="toggleAuto()"/>
+        Auto-refresh every 5 s
+    </label>
+    <span id="refresh-status" class="mon-auto-lbl">
+        <span class="mon-status-dot ok" id="dot-status"></span>
+        <span id="refresh-text">Live</span>
+    </span>
+</div>
+
+<!-- Three columns -->
+<div class="mon-cols">
+    <!-- Inbound queue -->
+    <div class="mon-col">
+        <div class="mon-col-hdr inbound">
+            <span>&#x1F4E5; Inbound Queue <small style="font-weight:400">(waiting to process)</small></span>
+        </div>
+        <div class="mon-col-body" id="col-inbound">
+            <div class="mon-empty">Loading…</div>
+        </div>
+        <div class="mon-path" id="path-inbound">—</div>
+    </div>
+
+    <!-- Processed -->
+    <div class="mon-col">
+        <div class="mon-col-hdr processed">
+            <span>&#x2705; Processed <small style="font-weight:400">(ACK sent)</small></span>
+        </div>
+        <div class="mon-col-body" id="col-processed">
+            <div class="mon-empty">Loading…</div>
+        </div>
+        <div class="mon-path" id="path-processed">—</div>
+    </div>
+
+    <!-- Errors -->
+    <div class="mon-col">
+        <div class="mon-col-hdr error">
+            <span>&#x26A0; Errors / Failed</span>
+        </div>
+        <div class="mon-col-body" id="col-error">
+            <div class="mon-empty">Loading…</div>
+        </div>
+        <div class="mon-path" id="path-error">—</div>
+    </div>
+</div>
+
+<!-- How-to note -->
+<div style="background:var(--blue-light);border:1px solid #93C5FD;border-radius:8px;padding:12px 16px;font-size:.82rem;line-height:1.6;margin-bottom:1rem">
+    <strong>&#x1F4CB; How testing works:</strong>
+    Drop a <code>.hl7</code> or <code>.xml</code> file into the <strong>Inbound</strong> folder shown above.
+    The engine picks it up within <strong>@ch.FolderPollIntervalSeconds s</strong>, transforms it, sends an ACK, and moves the original to <strong>Processed</strong>.
+    If anything goes wrong the file lands in <strong>Errors</strong> with the reason in the filename suffix.
+    Click any file name to view its content.
+</div>
+
+<!-- File viewer modal (hidden) -->
+<div class="mon-modal-backdrop" id="file-modal" style="display:none" onclick="closeModal(event)">
+    <div class="mon-modal" onclick="event.stopPropagation()">
+        <div class="mon-modal-hdr">
+            <span class="mon-modal-title" id="modal-title">file.hl7</span>
+            <button class="mon-modal-close" onclick="closeModal()">&times;</button>
+        </div>
+        <div class="mon-modal-body">
+            <pre class="mon-code" id="modal-content">Loading…</pre>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+var CHANNEL_ID = @ch.Id;
+var _autoTimer = null;
+
+function fmt(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes/1024).toFixed(1) + ' KB';
+    return (bytes/1048576).toFixed(2) + ' MB';
+}
+function relTime(isoStr) {
+    var d = new Date(isoStr);
+    var diff = Math.round((Date.now() - d.getTime()) / 1000);
+    if (diff < 5)  return 'just now';
+    if (diff < 60) return diff + 's ago';
+    if (diff < 3600) return Math.round(diff/60) + 'm ago';
+    return Math.round(diff/3600) + 'h ago';
+}
+
+function renderFiles(containerId, files, folderKey) {
+    var el = document.getElementById(containerId);
+    if (!files || files.length === 0) {
+        el.innerHTML = '<div class="mon-empty">Empty — no files here</div>';
+        return;
+    }
+    el.innerHTML = files.map(function(f) {
+        var icon = f.name.endsWith('.hl7') ? '📄' : f.name.endsWith('.xml') ? '📋' : '📁';
+        var escaped = f.name.replace(/'/g,"\\x27");
+        return '<div class="mon-file" onclick="viewFile(\'' + folderKey + '\',\'' + escaped + '\')">' +
+            '<span class="mon-file-icon">' + icon + '</span>' +
+            '<span class="mon-file-name" title="' + f.name + '">' + f.name + '</span>' +
+            '<span class="mon-file-size">' + fmt(f.sizeBytes) + '</span>' +
+            '</div>' +
+            (f.preview ? '<div class="mon-file-prev">' + f.preview.replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</div>' : '');
+    }).join('');
+}
+
+function refresh() {
+    fetch('/Channel/MonitorData/' + CHANNEL_ID)
+        .then(function(r){ return r.json(); })
+        .then(function(d) {
+            if (d.error) { setStatus('err', 'Error: ' + d.error); return; }
+
+            // Stats
+            document.getElementById('stat-inbound').textContent   = d.inbound.length;
+            document.getElementById('stat-processed').textContent = d.processed.length;
+            document.getElementById('stat-errors').textContent    = d.errors.length;
+
+            var portLabel = d.sourceProtocol === 'FolderWatch'
+                ? 'Folder' : (d.sourceProtocol + ':' + d.sourcePort);
+            document.getElementById('stat-port').textContent = portLabel;
+
+            // Columns
+            renderFiles('col-inbound',   d.inbound,   'inbound');
+            renderFiles('col-processed', d.processed, 'processed');
+            renderFiles('col-error',     d.errors,    'error');
+
+            // Paths
+            document.getElementById('path-inbound').textContent   = d.inboundFolder;
+            document.getElementById('path-processed').textContent = d.processedFolder;
+            document.getElementById('path-error').textContent     = d.errorFolder;
+
+            // Timestamp
+            document.getElementById('last-refresh').textContent =
+                'Last refreshed: ' + new Date().toLocaleTimeString() + ' • Channel: ' + d.channelStatus;
+
+            setStatus('ok', 'Live');
+        })
+        .catch(function(e) {
+            setStatus('err', 'Refresh failed');
+        });
+}
+
+function setStatus(state, text) {
+    var dot  = document.getElementById('dot-status');
+    var txt  = document.getElementById('refresh-text');
+    dot.className = 'mon-status-dot ' + state;
+    txt.textContent = text;
+}
+
+function toggleAuto() {
+    var on = document.getElementById('auto-refresh').checked;
+    clearInterval(_autoTimer);
+    if (on) {
+        _autoTimer = setInterval(refresh, 5000);
+        setStatus('ok', 'Live');
+    } else {
+        setStatus('off', 'Paused');
+    }
+}
+
+function viewFile(folder, fileName) {
+    document.getElementById('modal-title').textContent = fileName;
+    document.getElementById('modal-content').textContent = 'Loading…';
+    document.getElementById('file-modal').style.display = 'flex';
+
+    fetch('/Channel/MonitorFile/' + CHANNEL_ID + '?folder=' + encodeURIComponent(folder) + '&file=' + encodeURIComponent(fileName))
+        .then(function(r){ return r.json(); })
+        .then(function(d) {
+            document.getElementById('modal-content').textContent = d.content || '(empty)';
+        })
+        .catch(function(e) {
+            document.getElementById('modal-content').textContent = 'Error loading file: ' + e.message;
+        });
+}
+
+function closeModal(evt) {
+    if (!evt || evt.target === document.getElementById('file-modal'))
+        document.getElementById('file-modal').style.display = 'none';
+}
+
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') document.getElementById('file-modal').style.display = 'none';
+});
+
+// Initial load + auto-refresh
+refresh();
+_autoTimer = setInterval(refresh, 5000);
+</script>
+}

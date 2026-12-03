@@ -1,0 +1,16 @@
+@model ClientVm
+@{ ViewData["Title"] = "New Client"; }
+
+<div class="form-page">
+  <a href="/Client" class="back-link">← Back to Clients</a>
+  <div class="card form-card">
+    <form asp-action="Create" asp-controller="Client" method="post">
+      @Html.AntiForgeryToken()
+      @await Html.PartialAsync("_ClientForm", Model)
+      <div class="form-actions">
+        <a href="/Client" class="btn btn-ghost">Cancel</a>
+        <button type="submit" class="btn btn-primary">Create Client</button>
+      </div>
+    </form>
+  </div>
+</div>

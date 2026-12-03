@@ -1,0 +1,267 @@
+@model MonitoringVm
+@{ ViewData["Title"] = "Monitoring"; }
+
+<div class="stat-row">
+  <div class="stat-card stat-primary"><div class="stat-val">@Model.TotalToday</div><div class="stat-lbl">Total Today</div></div>
+  <div class="stat-card stat-success"><div class="stat-val">@Model.DeliveredToday</div><div class="stat-lbl">Delivered</div></div>
+  <div class="stat-card stat-warn"><div class="stat-val">@Model.RetryToday</div><div class="stat-lbl">Retried</div></div>
+  <div class="stat-card stat-danger"><div class="stat-val">@Model.FailedToday</div><div class="stat-lbl">Failed</div></div>
+  <div class="stat-card stat-info"><div class="stat-val">@Model.AvgLatency ms</div><div class="stat-lbl">Avg Latency</div></div>
+  <div class="stat-card stat-neutral"><div class="stat-val">@Model.ErrorRate%</div><div class="stat-lbl">Error Rate</div></div>
+</div>
+
+<div class="dash-grid">
+  <!-- Log table -->
+  <div class="card">
+    <div class="card-head">
+      <span class="card-title"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg> Message Log</span>
+      @* #33: Hide audit log link for ReadOnly users — controller already blocks access, view must match *@
+      @if (User.IsInRole("SuperAdmin") || User.IsInRole("ClientAdmin"))
+      {
+          <a href="/Monitoring/AuditLogs" class="card-link">Audit log →</a>
+      }
+    </div>
+    @* #16: filter/search bar for Message Log *@
+    <div style="display:flex;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;align-items:center;background:linear-gradient(to bottom,#fafcff,var(--bg))">
+      <input id="mon-search" type="search" placeholder="🔍  Search MRN, facility, channel…"
+             style="flex:1;min-width:180px;padding:7px 12px;border:1.5px solid var(--border);border-radius:var(--r-md);font-size:.83rem;outline:none;font-family:var(--font);background:var(--white);color:var(--text);transition:border-color .15s"
+             oninput="filterMonLog()" onfocus="this.style.borderColor='var(--orange)'" onblur="this.style.borderColor='var(--border)'" />
+      <select id="mon-status-filter" style="padding:7px 32px 7px 10px;border:1.5px solid var(--border);border-radius:var(--r-md);font-size:.82rem;outline:none;font-family:var(--font);background:var(--white);color:var(--text);cursor:pointer;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235E6E85' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 8px center" onchange="filterMonLog()">
+        <option value="">All statuses</option>
+        <option value="Delivered">Delivered</option>
+        <option value="Failed">Failed</option>
+        <option value="Retrying">Retrying</option>
+        <option value="DeadLetter">DeadLetter</option>
+      </select>
+      <select id="mon-type-filter" style="padding:7px 32px 7px 10px;border:1.5px solid var(--border);border-radius:var(--r-md);font-size:.82rem;outline:none;font-family:var(--font);background:var(--white);color:var(--text);cursor:pointer;appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235E6E85' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 8px center" onchange="filterMonLog()">
+        <option value="">All types</option>
+        <option value="ADT">ADT</option>
+        <option value="ORU">ORU</option>
+        <option value="DFT">DFT</option>
+        <option value="SIU">SIU</option>
+        <option value="ORM">ORM</option>
+      </select>
+      <span id="mon-filter-count" style="font-size:.78rem;color:var(--muted)"></span>
+    </div>
+    <div class="table-wrap" style="max-height:460px">
+      <table class="data-table data-table-sm" id="mon-log-table">
+        <thead>
+          <tr><th>Time (UTC)</th><th>Type</th><th>Facility</th><th>MRN</th><th>Channel</th><th>Client</th><th>Retry</th><th>Status</th><th>Lat ms</th></tr>
+        </thead>
+        <tbody id="mon-log-tbody">
+        @if (!Model.RecentLogs.Any())
+        {
+          <tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;font-size:.85rem">No messages yet — messages appear here after transformation runs.</td></tr>
+        }
+        @foreach (var m in Model.RecentLogs)
+        {
+          @* DEF-10: rows are clickable — open message detail modal *@
+          @* #16: data-* attributes enable client-side filter *@
+          <tr class="@(m.Status==MessageStatus.Failed||m.Status==MessageStatus.DeadLetter?"row-error":m.Status==MessageStatus.Retrying?"row-warn":"")"
+              style="cursor:pointer" onclick="showMsgDetail(@m.Id)" title="Click to view message detail"
+              data-mrn="@(m.PatientMRN?.ToLower())" data-facility="@m.SendingFacility.ToLower()"
+              data-channel="@m.ChannelName.ToLower()" data-client="@m.ClientName.ToLower()"
+              data-status="@m.Status" data-type="@m.MessageType">
+            @* UAT-09: append UTC label so times are unambiguous *@
+            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
+            <td class="mono">@m.MessageType^@m.TriggerEvent</td>
+            <td>@m.SendingFacility</td>
+            <td class="mono">@(m.PatientMRN ?? "—")</td>
+            <td>@m.ChannelName</td>
+            <td>@m.ClientName</td>
+            <td class="mono">@m.RetryCount</td>
+            <td><span class="badge @(m.Status==MessageStatus.Delivered?"badge-green":m.Status==MessageStatus.Failed||m.Status==MessageStatus.DeadLetter?"badge-red":m.Status==MessageStatus.Retrying?"badge-orange":"badge-blue")">@m.Status</span></td>
+            <td class="mono">@m.LatencyMs</td>
+          </tr>
+        }
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Right col -->
+  <div class="dash-right">
+    <!-- Throughput -->
+    <div class="card">
+      <div class="card-head"><span class="card-title">Throughput by Type</span></div>
+      <div class="card-body">
+        @{ var tot = Model.ThroughputByType.Values.Sum(); }
+        @foreach (var kv in Model.ThroughputByType.OrderByDescending(x => x.Value))
+        {
+          <div class="tp-row">
+            <span class="tp-label mono">@kv.Key</span>
+            <div class="tp-bar"><div class="tp-fill" style="width:@(tot>0?(int)((double)kv.Value/tot*100):0)%"></div></div>
+            <span class="tp-count mono">@kv.Value</span>
+          </div>
+        }
+      </div>
+    </div>
+
+    <!-- Alert thresholds — TC-014: hidden from ReadOnly users -->
+    @if (User.IsInRole("SuperAdmin") || User.IsInRole("ClientAdmin") || User.IsInRole("ChannelManager"))
+    {
+    <div class="card">
+      <div class="card-head"><span class="card-title">Alert Thresholds</span></div>
+      <div class="card-body">
+        <form asp-action="SaveAlerts" asp-controller="Monitoring" method="post">
+          @Html.AntiForgeryToken()
+          @if (TempData["AlertError"] != null)
+          {
+            <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:8px 12px;font-size:.82rem;color:#dc2626;margin-bottom:10px">⚠ @TempData["AlertError"]</div>
+          }
+          @* MON-03: added id, required, oninvalid/oninput for visible client-side validation messages *@
+          <div class="form-field">
+            <label for="mon-err-pct">Error rate alert (%)</label>
+            <input id="mon-err-pct" name="ErrorThresholdPct" type="number" value="@Model.ErrorThresholdPct" min="0" max="100" step="1" required
+                   title="Must be 0–100"
+                   oninvalid="this.setCustomValidity(this.value===''?'Required':('Enter a value between 0 and 100 (got '+this.value+')'))"
+                   oninput="this.setCustomValidity('')"/>
+          </div>
+          <div class="form-field">
+            <label for="mon-queue">Queue depth alert</label>
+            <input id="mon-queue" name="QueueDepthAlert" type="number" value="@Model.QueueDepthAlert" min="1" max="1000000" step="1" required
+                   title="Must be ≥ 1"
+                   oninvalid="this.setCustomValidity(this.value===''?'Required':('Enter a value ≥ 1 (got '+this.value+')'))"
+                   oninput="this.setCustomValidity('')"/>
+          </div>
+          <div class="form-field">
+            <label for="mon-latency">Latency alert (ms)</label>
+            <input id="mon-latency" name="LatencyAlertMs" type="number" value="@Model.LatencyAlertMs" min="1" max="300000" step="1" required
+                   title="Must be ≥ 1 ms"
+                   oninvalid="this.setCustomValidity(this.value===''?'Required':('Enter a value ≥ 1 ms (got '+this.value+')'))"
+                   oninput="this.setCustomValidity('')"/>
+          </div>
+          <div class="form-field">
+            <label>Alert email</label>
+            <input name="AlertEmail" type="email" placeholder="alerts@hospital.org" value="@Model.AlertEmail"
+                   oninvalid="this.setCustomValidity('Enter a valid email address')"
+                   oninput="this.setCustomValidity('')"/>
+          </div>
+          <div class="form-field">
+            <label>Webhook URL</label>
+            <input name="AlertWebhook" type="url" placeholder="https://hooks.slack.com/…" value="@Model.AlertWebhook"
+                   oninvalid="this.setCustomValidity('Enter a valid URL starting with https://')"
+                   oninput="this.setCustomValidity('')"/>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Save thresholds</button>
+        </form>
+      </div>
+    </div>
+    }
+  </div>
+</div>
+
+<!-- DEF-10: Message detail modal -->
+<div id="mon-detail-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;align-items:center;justify-content:center" onclick="if(event.target===this)closeMonDetail()">
+  <div style="background:var(--white);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);width:min(680px,96vw);max-height:85vh;display:flex;flex-direction:column;overflow:hidden">
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--bg)">
+      <span id="mon-detail-title" style="font-size:.9rem;font-weight:700;color:var(--blue);flex:1">Message Detail</span>
+      @* UAT-08: Replay button — re-queues Failed/DeadLetter message for immediate retry *@
+      <button id="mon-replay-btn" onclick="replayMsg()" style="display:none;background:var(--blue);color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:.76rem;cursor:pointer;margin-right:4px">&#x21BA; Replay</button>
+      <button onclick="closeMonDetail()" style="background:none;border:1.5px solid var(--border2);border-radius:5px;padding:3px 10px;font-size:.76rem;cursor:pointer;color:var(--muted)">&#x2715; Close</button>
+    </div>
+    <div id="mon-detail-body" style="padding:16px 20px;overflow-y:auto;font-size:.83rem;line-height:1.65"></div>
+  </div>
+</div>
+
+<script>
+var _monDetailId = null;
+function showMsgDetail(id) {
+    _monDetailId = id;
+    var overlay = document.getElementById('mon-detail-overlay');
+    var body    = document.getElementById('mon-detail-body');
+    var title   = document.getElementById('mon-detail-title');
+    var replayBtn = document.getElementById('mon-replay-btn');
+    overlay.style.display = 'flex';
+    replayBtn.style.display = 'none';
+    body.innerHTML = '<div style="color:var(--muted)">Loading&hellip;</div>';
+    // #16: add credentials and surface HTTP errors so "Loading…" never hangs silently
+    fetch('/Monitoring/MessageDetail/' + id, { credentials: 'same-origin' })
+        .then(function(r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + r.statusText);
+            return r.json();
+        })
+        .then(function(d) {
+            title.textContent = 'Message Detail — ' + d.messageType + '^' + d.triggerEvent + ' (' + d.status + ')';
+            // UAT-08: show Replay button for Failed/DeadLetter messages
+            if (d.status === 'Failed' || d.status === 'DeadLetter') {
+                document.getElementById('mon-replay-btn').style.display = 'inline-block';
+            }
+            var statusColor = d.status==='Delivered'?'var(--green)':d.status==='Failed'||d.status==='DeadLetter'?'var(--red)':'var(--orange)';
+            // rawHtml=true: val is already safe HTML (never user-sourced), skip escaping
+            var row = function(label, val, mono, rawHtml) {
+                if (!val && val !== 0) return '';
+                var display = rawHtml ? String(val) : escHtml(String(val));
+                return '<div style="display:flex;gap:10px;padding:5px 0;border-bottom:1px solid var(--border)">'
+                    + '<div style="min-width:160px;color:var(--muted);font-size:.77rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em">' + label + '</div>'
+                    + '<div style="flex:1;'+(mono?'font-family:var(--mono);font-size:.8rem':'') + '">' + display + '</div>'
+                    + '</div>';
+            };
+            body.innerHTML =
+                row('Message ID',      d.messageId,       true)
+              + row('Type / Event',    d.messageType + ' ^ ' + d.triggerEvent, true)
+              + row('Status',          '<span style="color:'+statusColor+';font-weight:700">'+escHtml(d.status)+'</span>', false, true)
+              + row('Received (UTC)',   d.receivedAt,      true)
+              + row('Delivered (UTC)', d.deliveredAt,     true)
+              + row('Latency',         d.latencyMs + ' ms', true)
+              + row('Retry Count',     d.retryCount > 0 ? d.retryCount : null, true)
+              + row('Channel',         d.channelName,     false)
+              + row('Client',          d.clientName,      false)
+              + row('Sending Facility',d.sendingFacility, true)
+              + row('Patient MRN',     d.patientMRN,      true)
+              + (d.errorMessage ? '<div style="margin-top:10px;padding:8px 12px;background:#FEF2F2;border-radius:6px;color:var(--red);font-size:.8rem;font-family:var(--mono)">' + escHtml(d.errorMessage) + '</div>' : '')
+              + (d.rawMessage   ? '<div style="margin-top:10px"><div style="font-size:.75rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">Raw Message</div><pre style="background:#1A2332;color:#E2E8F0;border-radius:6px;padding:10px 14px;font-size:.74rem;overflow-x:auto;white-space:pre-wrap;max-height:200px">' + escHtml(d.rawMessage) + '</pre></div>' : '');
+        })
+        .catch(function(e) { body.innerHTML = '<div style="color:var(--red)">Error loading detail: ' + e.message + '</div>'; });
+}
+function closeMonDetail() {
+    document.getElementById('mon-detail-overlay').style.display = 'none';
+}
+// UAT-08: Replay — reset status to Retrying so the MessageRetryWorker picks it up immediately
+function replayMsg() {
+    if (!_monDetailId) return;
+    var btn = document.getElementById('mon-replay-btn');
+    btn.disabled = true; btn.textContent = 'Replaying…';
+    // #16: add credentials and surface HTTP errors
+    fetch('/Monitoring/ReplayMessage/' + _monDetailId, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+            'RequestVerificationToken': document.querySelector('input[name=__RequestVerificationToken]')?.value || '',
+            'X-Requested-With': 'XMLHttpRequest'
+        }
+    })
+        .then(function(r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        })
+        .then(function(r2) {
+            if (r2.ok) { btn.textContent = '✅ Queued'; }
+            else { btn.textContent = '❌ ' + (r2.message || 'Error'); btn.disabled = false; }
+        })
+        .catch(function(e) { btn.textContent = '❌ Error'; btn.disabled = false; });
+}
+function escHtml(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// #16: client-side filter for the message log table
+function filterMonLog() {
+    var q       = (document.getElementById('mon-search').value || '').toLowerCase().trim();
+    var status  = document.getElementById('mon-status-filter').value;
+    var type    = document.getElementById('mon-type-filter').value;
+    var rows    = document.getElementById('mon-log-tbody').querySelectorAll('tr[data-status]');
+    var visible = 0;
+    rows.forEach(function(row) {
+        var text = (row.dataset.mrn||'') + ' ' + (row.dataset.facility||'') + ' '
+                 + (row.dataset.channel||'') + ' ' + (row.dataset.client||'');
+        var matchQ      = !q      || text.indexOf(q) !== -1;
+        var matchStatus = !status || row.dataset.status === status;
+        var matchType   = !type   || row.dataset.type   === type;
+        var show = matchQ && matchStatus && matchType;
+        row.style.display = show ? '' : 'none';
+        if (show) visible++;
+    });
+    var total = rows.length;
+    var countEl = document.getElementById('mon-filter-count');
+    countEl.textContent = (q || status || type) ? (visible + ' of ' + total) : '';
+}
+</script>

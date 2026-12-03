@@ -1,0 +1,28 @@
+@model IEnumerable<CareConnect.Models.AuditLog>
+@{ ViewData["Title"] = "Audit Logs"; }
+
+<div class="page-toolbar">
+  <a href="/Monitoring" class="back-link">← Monitoring</a>
+</div>
+
+<div class="card">
+  <table class="data-table">
+    <thead>
+      <tr><th>Timestamp</th><th>User</th><th>Action</th><th>Resource</th><th>Details</th><th>IP</th><th>Result</th></tr>
+    </thead>
+    <tbody>
+    @foreach (var a in Model)
+    {
+      <tr>
+        <td class="mono">@a.Timestamp.ToString("yyyy-MM-dd HH:mm:ss")</td>
+        <td>@(a.UserName ?? "System")</td>
+        <td><span class="badge badge-blue">@a.Action</span></td>
+        <td>@a.Resource</td>
+        <td class="text-sm text-muted">@a.Details</td>
+        <td class="mono text-sm">@(a.IpAddress ?? "—")</td>
+        <td><span class="badge @(a.Success?"badge-green":"badge-red")">@(a.Success?"OK":"FAIL")</span></td>
+      </tr>
+    }
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,98 @@
+@model IEnumerable<CareConnect.Models.ApplicationUser>
+@{ ViewData["Title"] = "User Management"; }
+
+@section Scripts {
+<script>
+function ccConfirmUser(form) {
+    var btn    = form.querySelector('button[data-action]');
+    var action = btn ? btn.dataset.action : 'Action';
+    var name   = btn ? btn.dataset.name   : '';
+    if (action === 'Delete')
+        return confirm('Delete user "' + name + '"? This cannot be undone.');
+    return confirm(action + ' user "' + name + '"?');
+}
+</script>
+}
+
+@* TempData toasts handled by _Layout.cshtml *@
+<div class="page-toolbar">
+  <div>
+    <div class="pg-title">User Management</div>
+    <div class="pg-sub">Manage user accounts, roles, and tenant assignments</div>
+  </div>
+  <a href="/Account/CreateUser" class="btn btn-primary" style="text-decoration:none">+ New User</a>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <span class="card-title">
+      <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      All Users
+    </span>
+    <span class="badge badge-blue">@Model.Count() total</span>
+  </div>
+  <div class="table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>User</th><th>Role</th><th>Client</th>
+        <th>Last Login</th><th>Status</th><th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+    @if (!Model.Any())
+    {
+      <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--muted);font-style:italic">No users found.</td></tr>
+    }
+    @foreach (var u in Model)
+    {
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:10px">
+            <div style="width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--blue-dark));color:#fff;font-size:.8rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">@(u.FullName.Substring(0,1).ToUpper())</div>
+            <div>
+              <div style="font-weight:600;font-size:.87rem;color:var(--text)">@u.FullName</div>
+              <div style="font-size:.73rem;color:var(--muted)">@u.Email</div>
+            </div>
+          </div>
+        </td>
+        <td><span class="badge @(u.Role=="SuperAdmin"?"badge-navy":u.Role=="ClientAdmin"?"badge-orange":u.Role=="ChannelManager"?"badge-blue":"badge-muted")">@u.Role</span></td>
+        <td>@(u.Client?.Name ?? "—")</td>
+        <td>@(u.LastLogin.HasValue ? u.LastLogin.Value.ToString("dd MMM HH:mm") : "Never")</td>
+        <td><span class="badge @(u.IsActive?"badge-green":"badge-muted")">@(u.IsActive?"Active":"Inactive")</span></td>
+        <td style="white-space:nowrap">
+          @* BUG-020 fix: Edit user link *@
+          <a href="/Account/EditUser/@u.Id" class="btn-link text-primary" title="Edit User">✏ Edit</a>
+          &nbsp;
+          @* BUG-020 fix: Toggle activate/deactivate *@
+          <form asp-action="ToggleUser" asp-controller="Account" method="post" style="display:inline"
+                onsubmit="return ccConfirmUser(this)">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" value="@u.Id"/>
+            <button type="submit"
+                    class="btn-link @(u.IsActive?"text-warning":"text-success")"
+                    title="@(u.IsActive?"Deactivate":"Activate") user"
+                    data-action="@(u.IsActive ? "Deactivate" : "Activate")"
+                    data-name="@Html.Encode(u.FullName)">
+              @(u.IsActive ? "Deactivate" : "Activate")
+            </button>
+          </form>
+          &nbsp;
+          @* BUG-020 fix: Delete user *@
+          <form asp-action="DeleteUser" asp-controller="Account" method="post" style="display:inline"
+                onsubmit="return ccConfirmUser(this)">
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" value="@u.Id"/>
+            <button type="submit"
+                    class="btn-link text-danger"
+                    title="Delete user"
+                    data-action="Delete"
+                    data-name="@Html.Encode(u.FullName)">🗑 Delete</button>
+          </form>
+        </td>
+      </tr>
+    }
+    </tbody>
+  </table>
+  </div><!-- /.table-wrap -->
+</div><!-- /.card -->

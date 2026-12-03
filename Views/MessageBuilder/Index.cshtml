@@ -1,0 +1,378 @@
+@{
+    ViewData["Title"] = "Custom Message Builder";
+}
+
+<form id="__AntiForgeryForm" style="display:none">@Html.AntiForgeryToken()</form>
+
+<!-- Page header -->
+<div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
+    <div>
+        <div style="font-size:1.1rem;font-weight:700;color:var(--blue)">&#x1F9F1; Custom Message Builder</div>
+        <div style="font-size:.8rem;color:var(--muted);margin-top:2px">
+            Define your own internal job message schema &mdash; map fields to your database &mdash; then send via Port, JSON API, or HTTP endpoint
+        </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="mb-btn-primary" onclick="sendMessage()">&#x25B6; Send Message</button>
+        <button class="mb-btn-secondary" onclick="testConnection()">&#x26A1; Test Connection</button>
+        <button class="mb-btn-secondary" onclick="saveSchema()">&#x1F4BE; Save Schema</button>
+        <button class="mb-btn-secondary" onclick="loadSchemaModal()">&#x1F4C2; Load Schema</button>
+        <button class="mb-btn-secondary" onclick="exportSchema()">&#x2B07; Export JSON</button>
+    </div>
+</div>
+
+<!-- Toast -->
+<div id="mb-toast" style="display:none;padding:9px 16px;border-radius:8px;margin-bottom:.7rem;font-size:.85rem;font-weight:600;color:#fff"></div>
+
+<!-- Connection Config Bar -->
+<div style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-bottom:.85rem;box-shadow:var(--shadow-sm)">
+    <div style="font-size:.82rem;font-weight:700;color:var(--blue);margin-bottom:10px;text-transform:uppercase;letter-spacing:.04em">&#x1F517; Connection Settings</div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+        <div>
+            <label class="mb-lbl">Transport</label>
+            <select id="mb-transport" class="mb-sel" onchange="onTransportChange(this.value)">
+                <option value="JSON_API">JSON API (HTTP POST)</option>
+                <option value="PORT_TCP">Port / TCP Socket</option>
+                <option value="PORT_UDP">Port / UDP</option>
+                <option value="HTTP_GET">HTTP GET</option>
+                <option value="AMQP">AMQP / RabbitMQ</option>
+                <option value="KAFKA">Kafka Topic</option>
+                <option value="FILE">File Drop (SFTP/Local)</option>
+            </select>
+        </div>
+        <div id="host-group">
+            <label class="mb-lbl">Host / URL</label>
+            <input type="text" id="mb-host" class="mb-inp" value="https://api.client.internal/jobs/receive"
+                   placeholder="https://host/endpoint or host:port" style="width:320px"/>
+        </div>
+        <div id="port-group" style="display:none">
+            <label class="mb-lbl">Port</label>
+            <input type="number" id="mb-port" class="mb-inp" value="7000" placeholder="7000" style="width:90px"/>
+        </div>
+        <div>
+            <label class="mb-lbl">Auth Type</label>
+            <select id="mb-auth-type" class="mb-sel" onchange="onAuthChange(this.value)">
+                <option value="none">None</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="basic">Basic Auth</option>
+                <option value="api_key">API Key Header</option>
+            </select>
+        </div>
+        <div id="auth-token-group" style="display:none">
+            <label class="mb-lbl">Token / Key</label>
+            @* MB-01: autocomplete="new-password" prevents browser from autofilling saved login credentials *@
+            <input type="password" id="mb-auth-token" class="mb-inp" placeholder="Enter token" style="width:200px" autocomplete="new-password"/>
+        </div>
+        <div>
+            <label class="mb-lbl">Schema Name</label>
+            <input type="text" id="mb-schema-name" class="mb-inp" placeholder="e.g. BillingJob-v2" style="width:170px"/>
+        </div>
+        <div style="flex:1;min-width:180px">
+            <label class="mb-lbl">Description</label>
+            <input type="text" id="mb-desc" class="mb-inp" placeholder="e.g. Nightly billing extract for PartnerXYZ" style="width:100%"/>
+        </div>
+    </div>
+    <div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <div id="conn-status" style="font-size:.78rem;color:var(--muted);padding:4px 10px;background:var(--bg2);border-radius:20px">&#x26AA; Not tested</div>
+        <label style="font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="mb-ssl" checked /> TLS/SSL
+        </label>
+        <label style="font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="mb-compress" /> Gzip payload
+        </label>
+        <label style="font-size:.8rem;color:var(--muted);display:flex;align-items:center;gap:5px;cursor:pointer">
+            <input type="checkbox" id="mb-batch" /> Batch mode (send array)
+        </label>
+    </div>
+</div>
+
+<!-- Main 2-panel layout -->
+<!-- MB-04: min-width:0 on left column prevents field grid from overflowing into sidebar after Load Schema -->
+<div style="display:grid;grid-template-columns:1fr 500px;gap:.85rem;align-items:start">
+
+    <!-- LEFT: Schema / field definition + DB mapping -->
+    <div style="min-width:0;overflow:hidden">
+
+        <!-- Schema Fields Panel -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px 10px 0 0;border-bottom:none;padding:10px 14px;box-shadow:var(--shadow-sm);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:.87rem;font-weight:700;color:var(--blue)">&#x1F4CB; Message Fields</span>
+            <span style="font-size:.75rem;color:var(--muted);margin-right:auto">Define the fields your message carries</span>
+            <button class="mb-btn-xs" onclick="addField()">+ Add Field</button>
+            <button class="mb-btn-xs-sec" onclick="addGroup()">+ Add Group</button>
+            <button class="mb-btn-xs-sec" onclick="loadSampleSchema('billing')">&#x1F4CB; Billing sample</button>
+            <button class="mb-btn-xs-sec" onclick="loadSampleSchema('patient')">&#x1F4CB; Patient sample</button>
+            <button class="mb-btn-xs-sec" onclick="loadSampleSchema('lab')">&#x1F4CB; Lab sample</button>
+        </div>
+
+        <!-- Field header row -->
+        <div style="background:var(--bg2);border:1px solid var(--border);border-top:none;padding:7px 14px;display:grid;grid-template-columns:140px 90px 1fr 1fr 60px 36px;gap:8px;font-size:.73rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.03em">
+            <span>Field Name</span>
+            <span>Type</span>
+            <span>Sample Value</span>
+            <span title="Column name @@ target table (blank = default table)">DB Column @@ Table &nbsp;<span style="font-weight:400;font-size:.68rem;color:#2C71DE">&#x1F517; click ✓/⚠ to edit</span></span>
+            <span>Required</span>
+            <span></span>
+        </div>
+
+        <div id="field-list" style="border:1px solid var(--border);border-top:none;border-radius:0 0 10px 10px;overflow:hidden;overflow-x:auto;box-shadow:var(--shadow-sm)">
+            <!-- Fields injected by JS -->
+        </div>
+
+        <!-- DB Mapping config -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-top:.85rem;box-shadow:var(--shadow-sm)">
+            <div style="font-size:.82rem;font-weight:700;color:var(--blue);margin-bottom:10px;text-transform:uppercase;letter-spacing:.04em">&#x1F5C4; Database Mapping</div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
+                <div>
+                    <label class="mb-lbl">DB Engine</label>
+                    <select id="db-engine" class="mb-sel">
+                        <option>SQL Server</option>
+                        <option>PostgreSQL</option>
+                        <option>MySQL</option>
+                        <option>Oracle</option>
+                        <option>SQLite</option>
+                        <option>MongoDB</option>
+                    </select>
+                </div>
+                <div style="flex:1;min-width:200px">
+                    <label class="mb-lbl">Connection String</label>
+                    <input type="password" id="db-conn" class="mb-inp" placeholder="Server=...;Database=...;User=...;Password=..." style="width:100%" autocomplete="new-password"/>
+                </div>
+                <div>
+                    <label class="mb-lbl">Default Target Table</label>
+                    <input type="text" id="db-table" class="mb-inp" placeholder="e.g. InboundJobs" style="width:160px"/>
+                </div>
+            </div>
+            <div style="margin-top:10px;display:flex;gap:8px">
+                <button class="mb-btn-xs" onclick="testDbConn()">&#x26A1; Test DB</button>
+                <button class="mb-btn-xs-sec" onclick="generateDdl()">&#x1F4DD; Generate CREATE TABLE</button>
+                <button class="mb-btn-xs-sec" onclick="generateInsert()">&#x1F4DD; Generate INSERT/MERGE</button>
+                <div id="db-status" style="font-size:.78rem;color:var(--muted);padding:4px 10px;background:var(--bg2);border-radius:20px;align-self:center">&#x26AA; Not tested</div>
+            </div>
+
+            <!-- Generated SQL preview -->
+            <div id="sql-preview-wrap" style="display:none;margin-top:10px">
+                <div style="font-size:.8rem;font-weight:600;color:var(--muted);margin-bottom:5px">Generated SQL</div>
+                <pre id="sql-preview" style="background:var(--bg2);border:1px solid var(--border);border-radius:7px;padding:10px;font-size:.75rem;overflow-x:auto;white-space:pre-wrap;max-height:200px;overflow-y:auto;color:var(--text)"></pre>
+                <button class="mb-btn-xs" onclick="copySql()" style="margin-top:6px">&#x1F4CB; Copy SQL</button>
+            </div>
+        </div>
+
+        <!-- Mapping Review panel -->
+        <div id="mapping-review-section" style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-top:.85rem;box-shadow:var(--shadow-sm)">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+                <span style="font-size:.82rem;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.04em">&#x1F5FA; Field Mapping Review</span>
+                <span style="font-size:.74rem;color:var(--muted);margin-right:auto">Required fields must have a DB column assigned before sending</span>
+                <button class="mb-btn-xs-sec" onclick="renderMappingReview()">&#x21BA; Refresh</button>
+            </div>
+            <div id="mapping-review-body">
+                <!-- Populated by renderMappingReview() -->
+            </div>
+        </div>
+
+        <!-- Transform Rules -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-top:.85rem;box-shadow:var(--shadow-sm)">
+            <div style="font-size:.82rem;font-weight:700;color:var(--blue);margin-bottom:10px;text-transform:uppercase;letter-spacing:.04em">&#x2699; Transform Rules <span style="font-size:.7rem;font-weight:400;color:var(--muted);text-transform:none">(optional field-level transforms applied before send)</span></div>
+            <div id="transform-list">
+                <!-- Transforms added here -->
+            </div>
+            <button class="mb-btn-xs" onclick="addTransform()" style="margin-top:8px">+ Add Rule</button>
+        </div>
+
+    </div><!-- /LEFT -->
+
+    <!-- RIGHT: Payload preview + send log -->
+    <div style="display:flex;flex-direction:column;gap:.85rem">
+
+        <!-- Payload Preview -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-sm)">
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--bg2)">
+                <span style="font-size:.85rem;font-weight:700;color:var(--blue)">&#x1F4E6; Payload Preview</span>
+                <span style="margin-right:auto"></span>
+                <select id="payload-fmt" class="mb-sel-sm" onchange="refreshPayload()">
+                    <option value="json">JSON</option>
+                    <option value="flat">Flat / Delimited</option>
+                    <option value="xml">XML</option>
+                    <option value="csv">CSV</option>
+                </select>
+                <button class="mb-btn-xs" onclick="refreshPayload()">&#x21BA; Refresh</button>
+                <button class="mb-btn-xs-sec" onclick="copyPayload()">&#x1F4CB; Copy</button>
+            </div>
+            <div id="payload-wrap" style="padding:12px">
+                <pre id="payload-preview" style="margin:0;font-family:var(--mono);font-size:.75rem;overflow-x:auto;white-space:pre-wrap;max-height:320px;overflow-y:auto;color:var(--text)">{ /* fill in fields above */ }</pre>
+            </div>
+            <!-- Payload size indicator -->
+            <div style="padding:5px 14px 10px;font-size:.74rem;color:var(--muted)">
+                Size: <span id="payload-size">0 bytes</span> &nbsp;|&nbsp; Fields: <span id="payload-field-count">0</span>
+            </div>
+        </div>
+
+        <!-- Send controls -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;box-shadow:var(--shadow-sm)">
+            <div style="font-size:.82rem;font-weight:700;color:var(--blue);margin-bottom:10px;text-transform:uppercase;letter-spacing:.04em">&#x25B6; Send Options</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <div>
+                    <label class="mb-lbl">Job ID</label>
+                    <input type="text" id="send-job-id" class="mb-inp" placeholder="auto-generate" style="width:150px"/>
+                </div>
+                <div>
+                    <label class="mb-lbl">Priority</label>
+                    <select id="send-priority" class="mb-sel">
+                        <option value="normal">Normal</option>
+                        <option value="high">High</option>
+                        <option value="low">Low</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="mb-lbl">Retry on fail</label>
+                    <select id="send-retry" class="mb-sel">
+                        <option value="0">No retry</option>
+                        <option value="3" selected>3x</option>
+                        <option value="5">5x</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="mb-lbl">Timeout (ms)</label>
+                    <input type="number" id="send-timeout" class="mb-inp" value="30000" style="width:90px"/>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px">
+                <button class="mb-btn-primary" onclick="sendMessage()" style="flex:1">&#x25B6; Send Now</button>
+                <button class="mb-btn-secondary" onclick="scheduleMessage()">&#x1F550; Schedule</button>
+            </div>
+        </div>
+
+        <!-- Send Log -->
+        <div style="background:var(--white);border:1px solid var(--border);border-radius:10px;overflow:hidden;box-shadow:var(--shadow-sm)">
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--bg2)">
+                <span style="font-size:.85rem;font-weight:700;color:var(--blue)">&#x1F4DC; Send Log</span>
+                <span style="margin-right:auto"></span>
+                <button class="mb-btn-xs-sec" onclick="clearLog()">Clear</button>
+            </div>
+            <div id="send-log" style="padding:10px 14px;max-height:280px;overflow-y:auto;font-family:var(--mono);font-size:.74rem;color:var(--muted)">
+                <i style="color:var(--muted)">No messages sent yet.</i>
+            </div>
+        </div>
+
+    </div><!-- /RIGHT -->
+
+</div><!-- /grid -->
+
+<!-- Styles -->
+<style>
+.mb-lbl { display:block; font-size:.74rem; font-weight:600; color:var(--muted); margin-bottom:3px; }
+.mb-inp { padding:5px 9px; border:1px solid var(--border); border-radius:6px; font-size:.82rem; background:var(--white); color:var(--text); outline:none; }
+.mb-inp:focus { border-color:var(--blue); box-shadow:0 0 0 2px rgba(44,113,222,.13); }
+.mb-sel  { padding:5px 9px; border:1px solid var(--border); border-radius:6px; font-size:.82rem; background:var(--white); color:var(--text); }
+.mb-sel-sm { padding:3px 7px; border:1px solid var(--border); border-radius:5px; font-size:.78rem; background:var(--white); color:var(--text); }
+.mb-btn-primary  { padding:7px 18px; background:var(--blue); color:#fff; border:none; border-radius:7px; font-size:.82rem; font-weight:600; cursor:pointer; }
+.mb-btn-primary:hover  { opacity:.87; }
+.mb-btn-secondary { padding:7px 14px; background:var(--white); color:var(--blue); border:1px solid var(--blue); border-radius:7px; font-size:.82rem; font-weight:600; cursor:pointer; }
+.mb-btn-secondary:hover { background:var(--bg2); }
+.mb-btn-xs      { padding:4px 10px; background:var(--blue); color:#fff; border:none; border-radius:5px; font-size:.74rem; font-weight:600; cursor:pointer; }
+.mb-btn-xs:hover { opacity:.85; }
+.mb-btn-xs-sec  { padding:4px 10px; background:var(--bg2); color:var(--text); border:1px solid var(--border); border-radius:5px; font-size:.74rem; font-weight:600; cursor:pointer; }
+.mb-btn-xs-sec:hover { background:var(--border); }
+
+.field-row {
+    display:grid;
+    grid-template-columns:140px 90px 1fr 1fr 60px 36px;
+    gap:8px;
+    padding:7px 14px;
+    align-items:center;
+    border-bottom:1px solid var(--border);
+    background:var(--white);
+    font-size:.8rem;
+    min-width:600px; /* MB-04: prevent overflow into sidebar after schema load */
+}
+.field-row:last-child { border-bottom:none; }
+.field-row:hover { background:var(--bg2); }
+.field-row input, .field-row select { width:100%; padding:3px 7px; border:1px solid var(--border); border-radius:5px; font-size:.79rem; background:var(--white); color:var(--text); }
+.field-row input:focus, .field-row select:focus { border-color:var(--blue); outline:none; }
+
+.group-header {
+    padding:7px 14px;
+    background:var(--bg2);
+    border-bottom:1px solid var(--border);
+    font-size:.78rem;
+    font-weight:700;
+    color:var(--blue);
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+
+.transform-row {
+    display:grid;
+    grid-template-columns:1fr 100px 1fr 36px;
+    gap:8px;
+    padding:5px 0;
+    align-items:center;
+    border-bottom:1px solid var(--border);
+    font-size:.8rem;
+}
+.transform-row:last-child { border-bottom:none; }
+.transform-row input, .transform-row select { padding:4px 7px; border:1px solid var(--border); border-radius:5px; font-size:.79rem; background:var(--white); color:var(--text); }
+
+.log-entry { padding:4px 0; border-bottom:1px solid var(--border); line-height:1.4; }
+.log-entry:last-child { border-bottom:none; }
+.log-ok  { color:#1a8754; }
+.log-err { color:#c0392b; }
+.log-ts  { color:var(--muted); font-size:.7rem; margin-right:6px; }
+
+/* Mapping modal */
+.map-modal-backdrop {
+    position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9000;
+    display:flex;align-items:center;justify-content:center;
+}
+.map-modal-box {
+    background:var(--white);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22);
+    padding:24px 28px;width:420px;max-width:95vw;
+}
+.map-modal-title {
+    font-size:.95rem;font-weight:700;color:var(--blue);margin-bottom:16px;
+}
+.map-modal-row { margin-bottom:12px; }
+.map-modal-row label { display:block;font-size:.75rem;font-weight:600;color:var(--muted);margin-bottom:4px; }
+.map-modal-row input, .map-modal-row select {
+    width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:7px;
+    font-size:.84rem;background:var(--white);color:var(--text);box-sizing:border-box;
+}
+.map-modal-row input:focus, .map-modal-row select:focus { border-color:var(--blue);outline:none; }
+.map-modal-hint { font-size:.72rem;color:var(--muted);margin-top:3px; }
+.map-modal-actions { display:flex;gap:8px;margin-top:18px;justify-content:flex-end; }
+</style>
+
+<!-- Per-field mapping modal -->
+<div id="map-modal" class="map-modal-backdrop" style="display:none" onclick="if(event.target===this)closeMappingModal()">
+    <div class="map-modal-box" onclick="event.stopPropagation()">
+        <div class="map-modal-title">&#x1F517; Field Mapping &mdash; <span id="map-field-name" style="color:var(--text);font-weight:600"></span></div>
+
+        <div class="map-modal-row">
+            <label>DB Column Name <span style="color:#c0392b">*</span></label>
+            <input type="text" id="map-col" placeholder="e.g. AccountNumber" autocomplete="off"/>
+            <div class="map-modal-hint">The exact column name in your target table that this field maps to.</div>
+        </div>
+
+        <div class="map-modal-row">
+            <label>Target Table <span style="font-weight:400">(blank = use default table)</span></label>
+            <input type="text" id="map-table" placeholder="leave blank to use default" autocomplete="off"/>
+            <div class="map-modal-hint">Override the default table for this field only. Useful when fields go to different tables.</div>
+        </div>
+
+        <div class="map-modal-row">
+            <label>Nullable</label>
+            <select id="map-nullable">
+                <option value="NOT NULL">NOT NULL (Required)</option>
+                <option value="NULL">NULL (Optional)</option>
+            </select>
+            <div class="map-modal-hint">Controls both the SQL column constraint and the Required flag in the field list.</div>
+        </div>
+
+        <div class="map-modal-actions">
+            <button class="mb-btn-xs-sec" onclick="closeMappingModal()">Cancel</button>
+            <button class="mb-btn-xs" onclick="saveMappingModal()">&#x2714; Save Mapping</button>
+        </div>
+    </div>
+</div>
+
+<script src="~/js/messagebuilder.js"></script>

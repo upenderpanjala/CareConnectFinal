@@ -1,0 +1,630 @@
+@model ChannelVm
+@using CareConnect.Models
+@{ ViewData["Title"] = "Compliance"; }
+
+<!-- ══ CHANNEL SELECTOR ══ -->
+<div class="page-toolbar" style="margin-bottom:1.5rem">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="fw-600" style="color:var(--blue)">Channel:</span>
+        <select class="inline-select" id="channelPicker"
+                onchange="if(this.value) location.href='/Compliance?channelId='+this.value">
+            <option value="">— Select a channel to configure —</option>
+            @foreach (var c in (List<HL7Channel>)ViewBag.Channels)
+            {
+                @if (Model != null && Model.Id == c.Id)
+                {
+                    <option value="@c.Id" selected>@c.Name</option>
+                }
+                else
+                {
+                    <option value="@c.Id">@c.Name</option>
+                }
+            }
+        </select>
+        @if (Model != null && Model.Id > 0)
+        {
+            <span class="badge badge-green">@Model.Name</span>
+        }
+    </div>
+</div>
+
+@if (Model == null || Model.Id == 0)
+{
+    <!-- Empty state when no channel selected -->
+    <div class="comp-empty">
+        <div class="comp-empty-icon">🛡</div>
+        <h2 class="comp-empty-title">Compliance &amp; Security Settings</h2>
+        <p class="comp-empty-sub">Select a channel above to view and configure its HIPAA controls, encryption settings, standards compliance, and audit log configuration.</p>
+        <div class="comp-feature-grid">
+            <div class="comp-feature">
+                <div class="comp-feature-icon">🔒</div>
+                <div class="comp-feature-label">HIPAA §164.312 Controls</div>
+                <div class="comp-feature-desc">Encryption at rest, audit logging, PHI masking, access control</div>
+            </div>
+            <div class="comp-feature">
+                <div class="comp-feature-icon">📋</div>
+                <div class="comp-feature-label">HL7 / FHIR Standards</div>
+                <div class="comp-feature-desc">Version compliance, profile validation, implementation guides</div>
+            </div>
+            <div class="comp-feature">
+                <div class="comp-feature-icon">📁</div>
+                <div class="comp-feature-label">Audit Log Configuration</div>
+                <div class="comp-feature-desc">Retention period, log format, destination, field selection</div>
+            </div>
+            <div class="comp-feature">
+                <div class="comp-feature-icon">🔔</div>
+                <div class="comp-feature-label">Breach Detection</div>
+                <div class="comp-feature-desc">Anomaly alerts, unauthorised access detection, webhook notifications</div>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <!-- ══ COMPLIANCE FORM ══ -->
+    <form asp-action="Save" asp-controller="Compliance" method="post">
+        @Html.AntiForgeryToken()
+        <input type="hidden" asp-for="Id" />
+        <input type="hidden" asp-for="ClientId" />
+        <input type="hidden" asp-for="Name" />
+
+        <!-- Compliance score bar -->
+        @{
+            int score = 0;
+            if (Model.EncryptAtRest)       score += 25;
+            if (Model.AuditAllMessages)    score += 25;
+            if (Model.ValidateFhirProfile) score += 25;
+            if (Model.MaskPhiInLogs)       score += 25;
+            // TC-037: PHI masking is a mandatory HIPAA control.
+            // Even if 3 other controls are on (score=75), "Good" is NOT awarded without PHI masking.
+            var canBeGood = Model.MaskPhiInLogs;
+            var scoreColor = (score >= 75 && canBeGood) ? "var(--green)" : score >= 50 ? "var(--amber)" : "var(--red)";
+            var scoreLabel = (score >= 75 && canBeGood) ? "Good ✓" : score >= 50 ? "Needs attention" : "At risk";
+        }
+        <div class="comp-score-bar">
+            <div class="comp-score-left">
+                <span class="comp-score-label">Compliance score</span>
+                <span class="comp-score-channel">@Model.Name</span>
+            </div>
+            <div class="comp-score-right">
+                <div class="comp-score-track">
+                    <div class="comp-score-fill" style="width:@score%;background:@scoreColor"></div>
+                </div>
+                <span class="comp-score-pct" style="color:@scoreColor">@score% — @scoreLabel</span>
+            </div>
+        </div>
+
+        <div class="comp-layout">
+
+            <!-- LEFT COLUMN -->
+            <div class="comp-col">
+
+                <!-- HIPAA Controls -->
+                <div class="card comp-card">
+                    <div class="comp-card-head">
+                        <div class="comp-card-title">
+                            <span class="comp-card-icon">🛡</span>
+                            HIPAA Controls
+                        </div>
+                        <span class="badge badge-navy">§164.312</span>
+                    </div>
+                    <div class="comp-card-body" id="hipaa-controls-body">
+
+                        <div class="comp-item @(Model.EncryptAtRest ? "comp-item-ok" : "comp-item-off")">
+                            <div class="comp-item-status @(Model.EncryptAtRest ? "ci-ok" : "ci-off")">
+                                @(Model.EncryptAtRest ? "✓" : "○")
+                            </div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Encrypt at rest (AES-256)</div>
+                                <div class="comp-item-sub">HIPAA §164.312(a)(2)(iv) — stored message encryption</div>
+                            </div>
+                            <label class="tog-wrap">
+                                <input asp-for="EncryptAtRest" type="checkbox"
+                                       onchange="confirmHipaaOff(this, 'Disabling encryption at rest reduces HIPAA compliance. Continue?') && updateScore()" />
+                                <span class="tog-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="comp-item @(Model.AuditAllMessages ? "comp-item-ok" : "comp-item-off")">
+                            <div class="comp-item-status @(Model.AuditAllMessages ? "ci-ok" : "ci-off")">
+                                @(Model.AuditAllMessages ? "✓" : "○")
+                            </div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Audit all message access</div>
+                                <div class="comp-item-sub">HIPAA §164.312(b) — log every send / receive event</div>
+                            </div>
+                            <label class="tog-wrap">
+                                <input asp-for="AuditAllMessages" type="checkbox"
+                                       onchange="updateScore()" />
+                                <span class="tog-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="comp-item @(Model.ValidateFhirProfile ? "comp-item-ok" : "comp-item-warn")">
+                            <div class="comp-item-status @(Model.ValidateFhirProfile ? "ci-ok" : "ci-warn")">
+                                @(Model.ValidateFhirProfile ? "✓" : "!")
+                            </div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Validate FHIR profile on output</div>
+                                <div class="comp-item-sub">Reject non-conformant resources before delivery</div>
+                            </div>
+                            <label class="tog-wrap">
+                                <input asp-for="ValidateFhirProfile" type="checkbox"
+                                       onchange="updateScore()" />
+                                <span class="tog-slider"></span>
+                            </label>
+                        </div>
+
+                        <div class="comp-item @(Model.MaskPhiInLogs ? "comp-item-ok" : "comp-item-warn")">
+                            <div class="comp-item-status @(Model.MaskPhiInLogs ? "ci-ok" : "ci-warn")">
+                                @(Model.MaskPhiInLogs ? "✓" : "!")
+                            </div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Mask PHI in logs</div>
+                                <div class="comp-item-sub">Redact PID.3 (MRN), PID.5 (name), PID.7 (DOB) from all log entries</div>
+                            </div>
+                            <label class="tog-wrap">
+                                <input asp-for="MaskPhiInLogs" type="checkbox"
+                                       onchange="confirmHipaaOff(this, 'Disabling PHI masking in logs may expose patient data. Continue?') && updateScore()" />
+                                <span class="tog-slider"></span>
+                            </label>
+                        </div>
+
+                        @* CMP-01: replaced "Always on" with accurate labels — TLS is required by policy,
+                           not enforced at runtime by this app layer; RBAC and hashing are enforced in code *@
+                        <div class="comp-item comp-item-ok">
+                            <div class="comp-item-status ci-ok">✓</div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Encrypt in transit (TLS required)</div>
+                                <div class="comp-item-sub">HIPAA §164.312(e)(2)(ii) — required on all MLLP & HTTP connectors; enforced at network/channel level</div>
+                            </div>
+                            <span class="badge badge-green" style="margin-left:auto;flex-shrink:0">Required</span>
+                        </div>
+
+                        <div class="comp-item comp-item-ok">
+                            <div class="comp-item-status ci-ok">✓</div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Role-based access control</div>
+                                <div class="comp-item-sub">HIPAA §164.312(a)(1) — enforced via ASP.NET Identity roles</div>
+                            </div>
+                            <span class="badge badge-green" style="margin-left:auto;flex-shrink:0">Enforced</span>
+                        </div>
+
+                        <div class="comp-item comp-item-ok">
+                            <div class="comp-item-status ci-ok">✓</div>
+                            <div class="comp-item-body">
+                                <div class="comp-item-title">Message integrity hash</div>
+                                <div class="comp-item-sub">HIPAA §164.312(c)(1) — SHA-256 hash stored per message</div>
+                            </div>
+                            <span class="badge badge-green" style="margin-left:auto;flex-shrink:0">Enforced</span>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- Breach & Alerts -->
+                <div class="card comp-card">
+                    <div class="comp-card-head">
+                        <div class="comp-card-title">
+                            <span class="comp-card-icon">🔔</span>
+                            Breach Detection &amp; Alerts
+                        </div>
+                    </div>
+                    <div class="comp-card-body">
+                        <div class="form-grid-2" style="padding:0">
+                            <div class="form-field">
+                                @* #12: bound to ComplianceAlertEmail so value is posted and persisted *@
+                                <label asp-for="ComplianceAlertEmail">Alert email</label>
+                                <input asp-for="ComplianceAlertEmail" type="email" placeholder="security@hospital.org" />
+                            </div>
+                            <div class="form-field">
+                                @* #12: bound to ComplianceAlertWebhook *@
+                                <label asp-for="ComplianceAlertWebhook">Webhook URL</label>
+                                <input asp-for="ComplianceAlertWebhook" type="url" placeholder="https://hooks.slack.com/…" />
+                            </div>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px">
+                            <label class="check-label">
+                                <input type="checkbox" checked />
+                                Alert on breach detection
+                            </label>
+                            <label class="check-label">
+                                <input type="checkbox" checked />
+                                Alert on unauthorised access attempt
+                            </label>
+                            <label class="check-label">
+                                <input type="checkbox" />
+                                Patient consent enforcement (block non-consented messages)
+                            </label>
+                            <label class="check-label">
+                                <input type="checkbox" />
+                                Automatic session timeout on inactivity
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+            </div><!-- /comp-col -->
+
+            <!-- RIGHT COLUMN -->
+            <div class="comp-col">
+
+                <!-- Standards -->
+                <div class="card comp-card">
+                    <div class="comp-card-head">
+                        <div class="comp-card-title">
+                            <span class="comp-card-icon">📋</span>
+                            Standards &amp; Versions
+                        </div>
+                    </div>
+                    <div class="comp-card-body">
+                        <div class="form-grid-2" style="padding:0">
+                            <div class="form-field">
+                                <label asp-for="HL7Version"></label>
+                                <select asp-for="HL7Version"
+                                        asp-items="Html.GetEnumSelectList<HL7Version>()"></select>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="FHIRVersion"></label>
+                                <select asp-for="FHIRVersion"
+                                        asp-items="Html.GetEnumSelectList<FHIRVersion>()"></select>
+                            </div>
+                            <div class="form-field">
+                                <label>Implementation guide</label>
+                                <select>
+                                    <option selected="selected">US Core 5.0.1</option>
+                                    <option>Da Vinci</option>
+                                    <option>CARIN</option>
+                                    <option>USCDI</option>
+                                    <option>Custom</option>
+                                </select>
+                            </div>
+                            <div class="form-field">
+                                <label>FHIR profile validation</label>
+                                <select>
+                                    <option selected="selected">US Core Patient</option>
+                                    <option>US Core Observation</option>
+                                    <option>US Core Encounter</option>
+                                    <option>Custom StructureDefinition URL</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:6px;margin-top:12px">
+                            <label class="check-label">
+                                <input type="checkbox" checked />
+                                Reject messages that fail profile validation
+                            </label>
+                            <label class="check-label" style="opacity:0.6;cursor:default" title="Roadmap — not yet implemented">
+                                <input type="checkbox" disabled />
+                                SMART on FHIR OAuth 2.0 enforcement
+                                <span style="margin-left:6px;font-size:11px;background:#e8f0fe;color:#1a56db;border-radius:3px;padding:1px 6px;font-weight:600;letter-spacing:.3px">ROADMAP</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Audit log config -->
+                <div class="card comp-card">
+                    <div class="comp-card-head">
+                        <div class="comp-card-title">
+                            <span class="comp-card-icon">📁</span>
+                            Audit Log Configuration
+                        </div>
+                    </div>
+                    <div class="comp-card-body">
+                        <div class="form-grid-2" style="padding:0">
+                            <div class="form-field">
+                                <label>Destination</label>
+                                <select>
+                                    <option selected="selected">SQL Server database</option>
+                                    <option>File (rotating logs)</option>
+                                    <option>SIEM / syslog</option>
+                                    <option>Azure Monitor</option>
+                                </select>
+                            </div>
+                            <div class="form-field">
+                                @* BUG-031 fix: added name="AuditRetentionDays" so value is posted *@
+                                <label for="AuditRetentionDays">Retention (days)</label>
+                                @* BUG-038 fix: HIPAA §164.530(j)(2) requires 6 years, not 7; corrected to 2192 days *@
+                                <input type="number" id="AuditRetentionDays" name="AuditRetentionDays"
+                                       value="@Model?.AuditRetentionDays" min="1" />
+                                <div class="field-hint">6 years = 2,192 days (HIPAA §164.530(j)(2))</div>
+                            </div>
+                            <div class="form-field">
+                                <label asp-for="LogLevel">Log level</label>
+                                <select asp-for="LogLevel" name="LogLevel">
+                                    <option value="Errors only">Errors only</option>
+                                    <option value="Warnings and above">Warnings and above</option>
+                                    <option value="All messages">All messages</option>
+                                </select>
+                            </div>
+                            <div class="form-field">
+                                <label>Log format</label>
+                                <select>
+                                    <option selected="selected">JSON</option>
+                                    <option>XML</option>
+                                    <option>Syslog RFC 5424</option>
+                                    <option>CSV</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-field" style="margin-top:12px">
+                            <label>Fields to include in audit record</label>
+                            <input type="text"
+                                   value="timestamp, msgType, msgControlId, sendingFacility, patientMRN, channelId, userId, ipAddress" />
+                        </div>
+                        @* CMP-03: Show PHI processing audit count so compliance status is visible *@
+                        @if (ViewBag.AuditCount != null)
+                        {
+                            <div style="margin-top:8px;padding:8px 12px;background:var(--surface-2);border-radius:6px;font-size:.8rem">
+                                <strong>@ViewBag.AuditCount</strong> PHI-processing events audited on this channel.
+                                @if (ViewBag.LastAudit != null)
+                                {
+                                    <span style="color:var(--muted)"> — last: @ViewBag.LastAudit</span>
+                                }
+                            </div>
+                        }
+                        <div style="margin-top:10px">
+                            <a href="/Monitoring/AuditLogs" class="btn btn-ghost btn-sm">
+                                View audit logs →
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HIPAA summary info box -->
+                <div class="comp-info-box">
+                    <div class="comp-info-title">📌 HIPAA Quick reference</div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.312(a)(1)</span>
+                        <span>Access control — role-based user restrictions</span>
+                    </div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.312(a)(2)(iv)</span>
+                        <span>Encryption — data at rest AES-256</span>
+                    </div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.312(b)</span>
+                        <span>Audit controls — activity logging</span>
+                    </div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.312(c)(1)</span>
+                        <span>Integrity — message hash verification</span>
+                    </div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.312(e)(2)(ii)</span>
+                        <span>Encryption — data in transit TLS 1.3</span>
+                    </div>
+                    <div class="comp-info-row">
+                        <span class="comp-info-ref">§164.530(j)(2)</span>
+                        @* BUG-038 fix: HIPAA requires 6 years retention, not 7 *@
+                        <span>Retention — 6 years minimum</span>
+                    </div>
+                </div>
+
+            </div><!-- /comp-col -->
+
+        </div><!-- /comp-layout -->
+
+        <div class="form-actions" style="margin-top:1.5rem">
+            <button type="submit" class="btn btn-primary">Save compliance settings</button>
+            <a href="/Channel/Edit/@Model.Id" class="btn btn-ghost">Edit full channel →</a>
+        </div>
+
+    </form>
+}
+
+<!-- ══ ALL STYLES ══ -->
+<style>
+/* ── empty state ──────────────────────────────────────── */
+.comp-empty {
+    text-align: center;
+    padding: 60px 20px 40px;
+    max-width: 700px;
+    margin: 0 auto;
+}
+.comp-empty-icon  { font-size: 3.5rem; margin-bottom: 14px; }
+.comp-empty-title { font-size: 1.4rem; font-weight: 700; color: var(--blue); margin-bottom: 8px; }
+.comp-empty-sub   { font-size: .9rem; color: var(--muted); line-height: 1.7; margin-bottom: 32px; }
+
+.comp-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    text-align: left;
+}
+.comp-feature {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 16px;
+    box-shadow: var(--shadow-sm);
+}
+.comp-feature-icon  { font-size: 1.6rem; margin-bottom: 8px; }
+.comp-feature-label { font-size: .85rem; font-weight: 700; color: var(--blue); margin-bottom: 5px; }
+.comp-feature-desc  { font-size: .78rem; color: var(--muted); line-height: 1.5; }
+
+/* ── score bar ────────────────────────────────────────── */
+.comp-score-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 14px 20px;
+    margin-bottom: 1.2rem;
+    box-shadow: var(--shadow-sm);
+    flex-wrap: wrap;
+}
+.comp-score-left  { display: flex; flex-direction: column; gap: 2px; }
+.comp-score-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.comp-score-channel { font-size: .9rem; font-weight: 700; color: var(--blue); }
+.comp-score-right { display: flex; align-items: center; gap: 12px; flex: 1; justify-content: flex-end; }
+.comp-score-track { flex: 1; max-width: 260px; height: 8px; background: var(--bg2); border-radius: 4px; overflow: hidden; }
+.comp-score-fill  { height: 100%; border-radius: 4px; transition: width .6s; }
+.comp-score-pct   { font-size: .85rem; font-weight: 700; white-space: nowrap; font-family: var(--mono); }
+
+/* ── layout ───────────────────────────────────────────── */
+.comp-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; align-items: start; }
+
+/* ── card ─────────────────────────────────────────────── */
+.comp-card      { margin-bottom: 1.2rem; }
+.comp-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+}
+.comp-card-title { display: flex; align-items: center; gap: 8px; font-size: .9rem; font-weight: 700; color: var(--blue); }
+.comp-card-icon  { font-size: 1rem; }
+.comp-card-body  { padding: 6px 18px 16px; }
+
+/* ── compliance item rows ─────────────────────────────── */
+.comp-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+}
+.comp-item:last-child { border-bottom: none; }
+.comp-item-ok   { }
+.comp-item-warn { background: rgba(217,119,6,.03); }
+.comp-item-off  { opacity: .75; }
+
+.comp-item-status {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    font-size: .82rem; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+}
+.ci-ok   { background: var(--green-light); color: var(--green); }
+.ci-warn { background: var(--amber-light); color: var(--amber); }
+.ci-off  { background: var(--bg2);         color: var(--muted); }
+
+.comp-item-body  { flex: 1; min-width: 0; }
+.comp-item-title { font-size: .875rem; font-weight: 600; color: var(--text); }
+.comp-item-sub   { font-size: .75rem; color: var(--muted); margin-top: 2px; }
+
+/* ── toggle switch ────────────────────────────────────── */
+.tog-wrap {
+    position: relative;
+    width: 38px; height: 22px;
+    flex-shrink: 0;
+    cursor: pointer;
+    display: inline-block;
+}
+.tog-wrap input {
+    opacity: 0; width: 0; height: 0;
+    position: absolute;
+}
+.tog-slider {
+    position: absolute;
+    inset: 0;
+    background: var(--border2);
+    border-radius: 11px;
+    transition: background .2s;
+    cursor: pointer;
+}
+.tog-slider::after {
+    content: '';
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 18px; height: 18px;
+    background: var(--white);
+    border-radius: 50%;
+    transition: transform .2s;
+    box-shadow: var(--shadow-sm);
+}
+.tog-wrap input:checked + .tog-slider { background: var(--orange); }
+.tog-wrap input:checked + .tog-slider::after { transform: translateX(16px); }
+
+/* ── HIPAA info box ───────────────────────────────────── */
+.comp-info-box {
+    background: var(--blue-light);
+    border: 1px solid #93C5FD;
+    border-radius: var(--r-lg);
+    padding: 14px 18px;
+    font-size: .82rem;
+}
+.comp-info-title { font-weight: 700; color: var(--blue); margin-bottom: 10px; font-size: .85rem; }
+.comp-info-row   { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(147,197,253,.3); }
+.comp-info-row:last-child { border-bottom: none; }
+.comp-info-ref   { font-family: var(--mono); font-size: .72rem; color: var(--blue); font-weight: 700; min-width: 120px; flex-shrink: 0; }
+
+@@media (max-width: 900px) {
+    .comp-layout { grid-template-columns: 1fr; }
+    .comp-score-track { max-width: 160px; }
+}
+@@media (max-width: 600px) {
+    .comp-feature-grid { grid-template-columns: 1fr 1fr; }
+    .comp-score-bar    { flex-direction: column; align-items: flex-start; }
+    .comp-score-right  { width: 100%; }
+    .comp-score-track  { max-width: 100%; flex: 1; }
+}
+</style>
+
+@section Scripts {
+<script>
+/* Live compliance score update when toggles change */
+function updateScore() {
+    var checks = [
+        document.querySelector('[name="EncryptAtRest"]'),
+        document.querySelector('[name="AuditAllMessages"]'),
+        document.querySelector('[name="ValidateFhirProfile"]'),
+        document.querySelector('[name="MaskPhiInLogs"]')
+    ];
+    var count = checks.filter(function(c) { return c && c.checked; }).length;
+    var score = count * 25;
+    var fill  = document.querySelector('.comp-score-fill');
+    var pct   = document.querySelector('.comp-score-pct');
+    if (!fill || !pct) return;
+    // TC-037: "Good" requires PHI masking ON (same rule as server-side Razor)
+    var phiOn  = checks[3] && checks[3].checked;
+    var color = (score >= 75 && phiOn) ? 'var(--green)' : score >= 50 ? 'var(--amber)' : 'var(--red)';
+    var label = (score >= 75 && phiOn) ? 'Good ✓' : score >= 50 ? 'Needs attention' : 'At risk';
+    fill.style.width      = score + '%';
+    fill.style.background = color;
+    pct.style.color       = color;
+    pct.textContent       = score + '% \u2014 ' + label;
+
+    /* update row status icons live */
+    var items = [
+        { checkbox: 'EncryptAtRest',       rowIdx: 0 },
+        { checkbox: 'AuditAllMessages',    rowIdx: 1 },
+        { checkbox: 'ValidateFhirProfile', rowIdx: 2 },
+        { checkbox: 'MaskPhiInLogs',       rowIdx: 3 }
+    ];
+    // Bug 7 fix: require confirmation before disabling HIPAA-relevant settings
+    window.confirmHipaaOff = function(cb, msg) {
+        if (!cb.checked) {
+            if (!confirm(msg)) { cb.checked = true; return false; }
+        }
+        return true;
+    };
+    // Scope to the HIPAA controls card only — there are many .comp-item elements on the page
+    var hipaaBody = document.getElementById('hipaa-controls-body');
+    var rows = hipaaBody ? hipaaBody.querySelectorAll(':scope > .comp-item') : [];
+    items.forEach(function(item, i) {
+        var el = document.querySelector('[name="' + item.checkbox + '"]');
+        if (!el || !rows[i]) return;
+        var icon = rows[i].querySelector('.comp-item-status');
+        if (!icon) return;
+        if (el.checked) {
+            icon.textContent = '✓';
+            icon.className = 'comp-item-status ci-ok';
+            rows[i].className = 'comp-item comp-item-ok';
+        } else {
+            icon.textContent = item.checkbox === 'MaskPhiInLogs' || item.checkbox === 'ValidateFhirProfile' ? '!' : '○';
+            icon.className = 'comp-item-status ' + (item.checkbox === 'MaskPhiInLogs' || item.checkbox === 'ValidateFhirProfile' ? 'ci-warn' : 'ci-off');
+            rows[i].className = 'comp-item comp-item-warn';
+        }
+    });
+}
+</script>
+}

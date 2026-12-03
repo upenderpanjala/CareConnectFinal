@@ -1,0 +1,85 @@
+@model RegisterViewModel
+@{
+    bool isEdit = ViewBag.EditUserId != null;
+    ViewData["Title"] = isEdit ? "Edit User" : "New User";
+    string formAction = isEdit ? $"/Account/EditUser/{ViewBag.EditUserId}" : "/Account/CreateUser";
+}
+
+<div class="form-page">
+  <a href="/Account/Users" class="back-link">← Back to Users</a>
+  <div class="card form-card">
+    @* BUG-034 fix: autocomplete="off" to prevent browser autofill on sensitive form *@
+    <form action="@formAction" method="post" autocomplete="off">
+      @Html.AntiForgeryToken()
+      <div asp-validation-summary="All" class="alert alert-error" style="margin-bottom:1rem;display:@(ViewContext.ViewData.ModelState.IsValid?"none":"block")"></div>
+      <div class="form-grid-2">
+        <div class="form-field">
+          <label asp-for="FullName"></label>
+          <input asp-for="FullName" placeholder="John Smith" autocomplete="off"/>
+          <span asp-validation-for="FullName" class="field-error"></span>
+        </div>
+        <div class="form-field">
+          <label asp-for="Email"></label>
+          @if (isEdit)
+          {
+            @* Email cannot be changed via this form — show read-only *@
+            <input asp-for="Email" type="email" readonly class="input-readonly"/>
+          }
+          else
+          {
+            <input asp-for="Email" type="email" placeholder="john@hospital.com" autocomplete="off"/>
+          }
+          <span asp-validation-for="Email" class="field-error"></span>
+        </div>
+        @if (!isEdit)
+        {
+        <div class="form-field">
+          <label asp-for="Password"></label>
+          @* USR-02: updated to match 12-char minimum policy *@
+          <input asp-for="Password" type="password" placeholder="Min 12 chars, 1 uppercase, 1 digit, 1 symbol" autocomplete="new-password"/>
+          <span asp-validation-for="Password" class="field-error"></span>
+        </div>
+        <div class="form-field">
+          <label asp-for="ConfirmPassword"></label>
+          <input asp-for="ConfirmPassword" type="password" placeholder="Repeat password" autocomplete="new-password"/>
+          <span asp-validation-for="ConfirmPassword" class="field-error"></span>
+        </div>
+        }
+        <div class="form-field">
+          <label asp-for="Role"></label>
+          <select asp-for="Role" autocomplete="off">
+            @foreach (var r in (string[])ViewBag.Roles)
+            { <option value="@r">@r</option> }
+          </select>
+        </div>
+        @if (User.IsInRole("SuperAdmin"))
+        {
+        <div class="form-field">
+          <label asp-for="ClientId">Client / Organisation</label>
+          <select asp-for="ClientId" autocomplete="off">
+            <option value="">— Select client —</option>
+            @foreach (var c in (List<CareConnect.Models.Client>)ViewBag.Clients)
+            { <option value="@c.Id">@c.Name (@c.Code)</option> }
+          </select>
+        </div>
+        }
+        else
+        {
+          @* ClientAdmin: client is auto-set server-side; show read-only *@
+          @if (ViewBag.Clients is List<CareConnect.Models.Client> clist && clist.Count > 0)
+          {
+          <div class="form-field">
+            <label>Organisation</label>
+            <input type="text" value="@clist[0].Name" readonly class="input-readonly"/>
+            <input type="hidden" asp-for="ClientId" value="@clist[0].Id"/>
+          </div>
+          }
+        }
+      </div>
+      <div class="form-actions">
+        <a href="/Account/Users" class="btn btn-ghost">Cancel</a>
+        <button type="submit" class="btn btn-primary">@(isEdit ? "Save Changes" : "Create User")</button>
+      </div>
+    </form>
+  </div>
+</div>

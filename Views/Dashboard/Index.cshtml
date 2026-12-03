@@ -1,0 +1,150 @@
+@model DashboardViewModel
+@{ ViewData["Title"] = "Dashboard"; }
+
+@* Welcome strip *@
+<div style="background:linear-gradient(135deg,#003872,#004B8E);border-radius:var(--r-xl);padding:22px 28px;margin-bottom:1.5rem;display:flex;align-items:center;justify-content:space-between;box-shadow:var(--shadow-md);overflow:hidden;position:relative;">
+  <div style="position:absolute;right:-40px;top:-40px;width:200px;height:200px;border-radius:50%;background:rgba(255,255,255,.04);"></div>
+  <div style="position:absolute;right:60px;bottom:-60px;width:140px;height:140px;border-radius:50%;background:rgba(246,128,38,.08);"></div>
+  <div>
+    <div style="font-size:1.15rem;font-weight:800;color:#fff;letter-spacing:-.02em;margin-bottom:3px">
+      Welcome back, @(User.Identity?.Name?.Split('@')[0]) 👋
+    </div>
+    <div style="font-size:.82rem;color:rgba(255,255,255,.55);">
+      @(User.IsInRole("SuperAdmin")?"SuperAdmin · Full access":User.IsInRole("ClientAdmin")?"ClientAdmin · Tenant admin":User.IsInRole("ChannelManager")?"ChannelManager · Integration ops":"ReadOnly · View access")
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:14px;position:relative;z-index:1;">
+    <div style="text-align:right">
+      <div style="font-size:.7rem;color:rgba(255,255,255,.45);text-transform:uppercase;letter-spacing:.08em;font-weight:700">Data as of</div>
+      <div style="font-size:1rem;font-weight:700;color:rgba(255,255,255,.9);font-family:var(--mono)">@Model.AsOf.ToString("HH:mm") UTC</div>
+    </div>
+    <a href="/Dashboard" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:#fff;border-radius:var(--r-md);padding:7px 14px;font-size:.8rem;font-weight:600;text-decoration:none;transition:all .15s;display:flex;align-items:center;gap:5px;">
+      ↻ Refresh
+    </a>
+  </div>
+</div>
+
+<!-- Stat cards -->
+<div class="stat-row">
+  <div class="stat-card stat-primary">
+    <div class="stat-val">@Model.TotalMessages</div>
+    <div class="stat-lbl">Messages Today</div>
+    <div class="stat-sub">All channels</div>
+  </div>
+  <div class="stat-card stat-success">
+    <div class="stat-val">@Model.DeliveredMessages</div>
+    <div class="stat-lbl">Delivered</div>
+    <div class="stat-sub">ACK received</div>
+  </div>
+  <div class="stat-card stat-warn">
+    <div class="stat-val">@Model.RetryMessages</div>
+    <div class="stat-lbl">Retried</div>
+    <div class="stat-sub">Auto-retry fired</div>
+  </div>
+  <div class="stat-card stat-danger">
+    <div class="stat-val">@Model.FailedMessages</div>
+    <div class="stat-lbl">Failed</div>
+    <div class="stat-sub">@Model.ErrorRate% error rate</div>
+  </div>
+  <div class="stat-card stat-info">
+    <div class="stat-val">@Model.AvgLatencyMs ms</div>
+    <div class="stat-lbl">Avg Latency</div>
+    <div class="stat-sub">Last 24h</div>
+  </div>
+  <div class="stat-card stat-neutral">
+    <div class="stat-val">@Model.ActiveChannels</div>
+    <div class="stat-lbl">Active Channels</div>
+    <div class="stat-sub">Currently running</div>
+  </div>
+</div>
+
+<div class="dash-grid">
+  <!-- Message feed -->
+  <div class="card">
+    <div class="card-head">
+      <span class="card-title">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Recent Messages
+      </span>
+      <a href="/Monitoring" class="card-link">View all →</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table data-table-sm">
+        <thead>
+          <tr><th>Time</th><th>Type</th><th>Facility</th><th>MRN</th><th>Channel</th><th>Status</th><th>Lat</th></tr>
+        </thead>
+        <tbody>
+        @if (!Model.RecentMessages.Any())
+        {
+          <tr><td colspan="7" style="text-align:center;padding:32px;color:var(--muted);font-style:italic">No messages received yet today.</td></tr>
+        }
+        @foreach (var m in Model.RecentMessages)
+        {
+          <tr>
+            @* #21: append UTC label so dashboard times are unambiguous *@
+            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
+            <td><span class="mono">@m.MessageType^@m.TriggerEvent</span></td>
+            <td>@m.SendingFacility</td>
+            <td class="mono">@(m.PatientMRN ?? "—")</td>
+            <td>@m.ChannelName</td>
+            <td>
+              <span class="badge @(m.Status==MessageStatus.Delivered?"badge-green":m.Status==MessageStatus.Failed||m.Status==MessageStatus.DeadLetter?"badge-red":m.Status==MessageStatus.Retrying?"badge-orange":"badge-blue")">
+                @m.Status
+              </span>
+            </td>
+            <td class="mono">@m.LatencyMs ms</td>
+          </tr>
+        }
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Right column -->
+  <div class="dash-right">
+    <!-- Throughput -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>Throughput by Type</span>
+      </div>
+      <div class="card-body">
+        @{ var total = Model.ThroughputByType.Values.Sum(); }
+        @foreach (var kv in Model.ThroughputByType.OrderByDescending(x => x.Value))
+        {
+          var pct = total > 0 ? (int)((double)kv.Value / total * 100) : 0;
+          <div class="tp-row">
+            <span class="tp-label mono">@kv.Key</span>
+            <div class="tp-bar"><div class="tp-fill" style="width:@pct%"></div></div>
+            <span class="tp-count mono">@kv.Value</span>
+          </div>
+        }
+        @if (!Model.ThroughputByType.Any())
+        { <p class="empty-state">No messages today yet.</p> }
+      </div>
+    </div>
+
+    <!-- Channels -->
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>Channel Status</span>
+        @* TC-013: ReadOnly users must not see the Manage link *@
+        @if (User.IsInRole("SuperAdmin") || User.IsInRole("ClientAdmin") || User.IsInRole("ChannelManager"))
+        {<a href="/Channel" class="card-link">Manage →</a>}
+      </div>
+      <div class="channel-list">
+        @foreach (var ch in Model.Channels)
+        {
+          <div class="channel-row">
+            <span class="ch-dot @(ch.Status==ChannelStatus.Active?"ch-dot-ok":ch.Status==ChannelStatus.Error?"ch-dot-err":"ch-dot-off")"></span>
+            <div class="ch-info">
+              <div class="ch-name">@ch.Name</div>
+              <div class="ch-proto mono">@ch.Protocol</div>
+            </div>
+            <span class="ch-count mono">@ch.MessageCount</span>
+            <span class="badge @(ch.Status==ChannelStatus.Active?"badge-green":ch.Status==ChannelStatus.Error?"badge-red":ch.Status==ChannelStatus.Paused?"badge-orange":"badge-muted") badge-sm">@ch.Status</span>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+</div>

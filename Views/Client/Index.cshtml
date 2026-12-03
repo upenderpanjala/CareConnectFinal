@@ -1,0 +1,72 @@
+@model IEnumerable<ClientVm>
+@{ ViewData["Title"] = "Clients"; }
+
+@* GEN-03: removed duplicate TempData banners — the layout (_Layout.cshtml) already shows them as toasts *@
+
+<div class="page-toolbar">
+  <div class="toolbar-left"></div>
+  <a href="/Client/Create" class="btn btn-primary">+ New Client</a>
+</div>
+
+<div class="grid-cards">
+@if (!Model.Any())
+{
+  <div style="grid-column:1/-1;text-align:center;padding:48px 24px;color:var(--muted)">
+    <div style="font-size:2rem;margin-bottom:8px">🏥</div>
+    <div style="font-weight:600;margin-bottom:4px">No clients yet</div>
+    <div style="font-size:.85rem">Click <strong>+ New Client</strong> above to add the first organisation.</div>
+  </div>
+}
+@foreach (var c in Model)
+{
+  var toggleAction = c.IsActive ? "Deactivate" : "Activate";
+  var parts       = c.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+  var initials    = parts.Length >= 2
+                        ? $"{parts[0][0]}{parts[1][0]}"
+                        : c.Name.Length >= 2 ? c.Name[..2] : c.Name;
+  <div class="client-card @(!c.IsActive?"client-card-off":"")">
+    <div class="client-card-head">
+      <div class="client-icon">@initials.ToUpperInvariant()</div>
+      <div>
+        <div class="client-name">@c.Name</div>
+        <div class="client-code mono">@c.Code</div>
+      </div>
+      <span class="badge @(c.IsActive?"badge-green":"badge-muted") ms-auto">@(c.IsActive?"Active":"Inactive")</span>
+    </div>
+    @if (!string.IsNullOrEmpty(c.Description))
+    { <p class="client-desc">@c.Description</p> }
+    <div class="client-stats">
+      <div class="cs-item"><div class="cs-val">@c.UserCount</div><div class="cs-lbl">Users</div></div>
+      <div class="cs-item"><div class="cs-val">@c.ChannelCount</div><div class="cs-lbl">Channels</div></div>
+      <div class="cs-item"><div class="cs-val">@c.MsgToday</div><div class="cs-lbl">Msgs Today</div></div>
+    </div>
+    @if (!string.IsNullOrEmpty(c.ContactEmail))
+    { <div class="client-email">@c.ContactEmail</div> }
+    <div class="client-actions">
+      <a href="/Client/Edit/@c.Id" class="btn btn-ghost btn-sm">Edit</a>
+      <form asp-action="Toggle" asp-controller="Client" method="post" style="display:inline"
+            onsubmit="return ccConfirmToggle(this)">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="id" value="@c.Id"/>
+        <button type="submit"
+                class="btn @(c.IsActive?"btn-danger":"btn-success") btn-sm"
+                data-action="@toggleAction"
+                data-name="@Html.Encode(c.Name)">
+          @toggleAction
+        </button>
+      </form>
+    </div>
+  </div>
+}
+</div>
+
+@section Scripts {
+<script>
+function ccConfirmToggle(form) {
+    var btn    = form.querySelector('button[data-action]');
+    var action = btn ? btn.dataset.action : 'Toggle';
+    var name   = btn ? btn.dataset.name   : '';
+    return confirm(action + ' client "' + name + '"?');
+}
+</script>
+}

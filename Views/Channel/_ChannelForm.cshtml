@@ -1,0 +1,476 @@
+@model ChannelVm
+@using CareConnect.Models
+@using Microsoft.AspNetCore.Mvc.Rendering
+@{
+    var clientList = new SelectList(
+        (List<Client>)(ViewBag.Clients ?? new List<Client>()),
+        "Id","Name", Model.ClientId);
+    // CH-04: removed "Epic EHR" (competitor product name); destinations are now generic
+    var destOptions = new[]{"FHIR Server","EHR System","CareConnect API","Audit DB","All destinations"};
+}
+
+<style>
+/* ── Tab shell ──────────────────────────────────────────────── */
+.chtab-bar{display:flex;background:var(--white);border:1px solid var(--border);border-radius:10px 10px 0 0;overflow:hidden}
+.chtab-btn{flex:1;padding:11px 4px;background:var(--bg);border:none;border-right:1px solid var(--border);border-bottom:2px solid transparent;font-size:.77rem;font-weight:500;color:var(--muted);cursor:pointer;transition:all .15s;font-family:var(--font);white-space:nowrap}
+.chtab-btn:last-child{border-right:none}
+.chtab-btn:hover{background:var(--bg2);color:var(--text)}
+.chtab-btn.on{background:var(--white);color:var(--blue);border-bottom-color:var(--orange);font-weight:700}
+.chtab-panel{display:none;background:var(--white);border:1px solid var(--border);border-top:none;border-radius:0 0 10px 10px;padding:18px}
+.chtab-panel.on{display:block}
+/* ── Sections / fields ──────────────────────────────────────── */
+.ch-sec{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px}
+.ch-sec:last-child{margin-bottom:0}
+.ch-sec-title{font-size:.87rem;font-weight:700;color:var(--blue);margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ch-2col{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ch-full{grid-column:1/-1}
+.chf{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.chf:last-child{margin-bottom:0}
+.chf>label{font-size:.7rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}
+.chf input,.chf select,.chf textarea{width:100%;background:var(--white);border:1.5px solid var(--border);border-radius:6px;padding:7px 10px;font-size:.84rem;color:var(--text);outline:none;transition:border .15s;font-family:var(--font);box-sizing:border-box}
+.chf input:focus,.chf select:focus,.chf textarea:focus{border-color:var(--orange)}
+.chf-err{font-size:.73rem;color:var(--red)}
+.chf-hint{font-size:.7rem;color:var(--muted);margin-top:2px}
+.ch-checks{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.ch-checks label{display:flex;align-items:center;gap:8px;font-size:.82rem;color:var(--text);cursor:pointer}
+.ch-checks input[type=checkbox]{width:15px;height:15px;accent-color:var(--orange);flex-shrink:0}
+/* ── Routing ─────────────────────────────────────────────────── */
+.ch-rhdr{display:grid;grid-template-columns:1.2fr .8fr .8fr 20px 1fr 26px;gap:5px;padding:6px 10px;background:var(--white);border:1px solid var(--border);border-radius:6px 6px 0 0;font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.ch-rrow{display:grid;grid-template-columns:1.2fr .8fr .8fr 20px 1fr 26px;gap:5px;padding:6px 10px;border:1px solid var(--border);border-top:none;align-items:center;background:var(--white)}
+.ch-rrow:last-child{border-radius:0 0 6px 6px}
+.ch-rrow:hover{background:var(--bg)}
+.ch-rrow select,.ch-rrow input{background:transparent;border:1px solid transparent;border-radius:4px;padding:4px 6px;font-size:.8rem;color:var(--text);outline:none;width:100%;font-family:var(--font)}
+.ch-rrow select:focus,.ch-rrow input:focus{background:var(--white);border-color:var(--orange)}
+.ch-rarr{color:var(--orange);font-weight:700;text-align:center}
+.ch-btn{background:var(--white);border:1.5px solid var(--border2);border-radius:6px;padding:5px 12px;font-size:.81rem;font-weight:500;color:var(--text);cursor:pointer;font-family:var(--font);transition:all .15s}
+.ch-btn:hover{border-color:var(--orange);color:var(--orange)}
+.ch-btn-del{background:none;border:none;color:var(--muted);font-size:16px;cursor:pointer;padding:2px 4px;line-height:1}
+.ch-btn-del:hover{color:var(--red)}
+/* ── Mapping table ───────────────────────────────────────────── */
+.ch-mhdr{display:grid;grid-template-columns:1.6fr 18px 1.1fr .8fr 24px;gap:5px;padding:5px 8px;background:var(--white);border:1px solid var(--border);border-radius:6px 6px 0 0;font-size:.64rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.ch-mrow{display:grid;grid-template-columns:1.6fr 18px 1.1fr .8fr 24px;gap:5px;padding:5px 8px;border:1px solid var(--border);border-top:none;align-items:center;background:var(--white)}
+.ch-mrow:last-child{border-radius:0 0 6px 6px}
+.ch-mrow:hover{background:var(--bg)}
+.ch-mrow input{background:transparent;border:1px solid transparent;border-radius:4px;padding:4px 6px;font-size:.76rem;outline:none;width:100%;font-family:var(--font)}
+.ch-mrow input:focus{background:var(--white);border:1px solid var(--orange)}
+.mono-in{font-family:var(--mono)!important;font-size:.77rem!important;color:var(--blue)!important}
+/* ── Compliance ──────────────────────────────────────────────── */
+.ch-citem{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ch-citem:last-of-type{border-bottom:none}
+.ch-cdot{width:26px;height:26px;border-radius:50%;font-size:.78rem;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.ch-cok{background:var(--green-light);color:var(--green)}
+.ch-coff{background:var(--bg2,#f1f5f9);color:var(--muted,#94a3b8)}
+.ch-cwarn{background:var(--amber-light);color:var(--amber)}
+.ch-tog{position:relative;width:36px;height:20px;flex-shrink:0;cursor:pointer;display:inline-block;margin-left:auto}
+.ch-tog input{opacity:0;width:0;height:0;position:absolute}
+.ch-tog-tr{position:absolute;inset:0;background:var(--border2);border-radius:10px;transition:background .2s}
+.ch-tog-tr::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;background:var(--white);border-radius:50%;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.ch-tog input:checked+.ch-tog-tr{background:var(--orange)}
+.ch-tog input:checked+.ch-tog-tr::after{transform:translateX(16px)}
+.ch-sc-row{font-size:.8rem;color:var(--muted);padding:2px 0}
+.ch-sc-row.done{color:var(--green)}
+/* ── Retry timeline ──────────────────────────────────────────── */
+.retry-timeline{display:flex;align-items:center;gap:0;flex-wrap:nowrap;overflow-x:auto;padding:4px 0}
+.rt-node{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.75rem;font-weight:700;flex-shrink:0}
+.rt-ok{background:var(--green-light);color:var(--green)}
+.rt-fail{background:var(--red-light);color:var(--red)}
+.rt-wait{background:var(--amber-light);color:var(--amber)}
+.rt-dead{background:var(--bg2);color:var(--muted);font-size:.6rem}
+.rt-line{flex:1;height:3px;background:var(--border2);position:relative;min-width:24px}
+.rt-lbl{position:absolute;top:-16px;left:50%;transform:translateX(-50%);font-size:.62rem;color:var(--muted);white-space:nowrap}
+/* ── Code textarea ────────────────────────────────────────────── */
+.ch-code{width:100%;background:#1a2332;color:#e2e8f0;border:1px solid #2d3f55;border-radius:8px;padding:10px 13px;font-family:var(--mono);font-size:.78rem;line-height:1.7;outline:none;resize:vertical;box-sizing:border-box}
+.ch-code:focus{border-color:var(--orange)}
+/* ── Transformation tab specific ─────────────────────────────── */
+.tf-dir-group,.tf-type-group{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.tf-dir-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:6px 16px;font-size:.82rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
+.tf-dir-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
+.tf-dir-btn.on{background:var(--blue);color:var(--white);border-color:var(--blue);font-weight:700}
+.tf-type-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:5px 14px;font-size:.81rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
+.tf-type-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
+.tf-type-btn.on{background:var(--orange);color:var(--white);border-color:var(--orange);font-weight:700}
+.tf-desc-box{background:var(--blue-light);border:1px solid #93C5FD;border-radius:7px;padding:9px 13px;font-size:.82rem;color:var(--text);line-height:1.55;margin-top:8px}
+.tf-seg-badge{font-size:.63rem;font-weight:700;padding:1px 7px;border-radius:3px;color:#fff;display:inline-block;margin-right:3px}
+.tf-preview-area{background:#1a2332;color:#e2e8f0;border:1px solid #2d3f55;border-radius:8px;padding:12px 14px;font-family:var(--mono);font-size:.77rem;line-height:1.7;white-space:pre-wrap;overflow:auto;min-height:120px;max-height:260px;box-sizing:border-box}
+.tf-upload-lbl{display:inline-flex;align-items:center;gap:5px;background:var(--white);border:1.5px solid var(--border2);border-radius:6px;padding:5px 12px;font-size:.81rem;font-weight:500;color:var(--muted);cursor:pointer;transition:all .15s}
+.tf-upload-lbl:hover{border-color:var(--orange);color:var(--orange)}
+.tf-action-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.tf-out-fmt-pills{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
+.tf-fmt-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s}
+.tf-fmt-pill:hover{border-color:var(--orange);color:var(--orange)}
+.tf-fmt-pill.on{background:var(--orange);color:var(--white);border-color:var(--orange)}
+.ch-bdg{font-size:.67rem;font-weight:700;padding:2px 8px;border-radius:4px}
+.ch-bdg-b{background:var(--blue-light);color:var(--blue)}
+.ch-bdg-o{background:rgba(246,128,38,.12);color:var(--orange)}
+.ch-note{background:var(--blue-light);border:1px solid #93C5FD;border-radius:6px;padding:8px 12px;font-size:.8rem;line-height:1.5;margin-top:8px}
+@@media(max-width:680px){.ch-2col{grid-template-columns:1fr}.chtab-btn{font-size:.68rem;padding:9px 2px}}
+.chtab-wrap{max-width:100%;overflow-x:hidden}
+.ch-tab-content{max-width:100%;overflow-x:hidden}
+</style>
+
+<div class="chtab-wrap">
+<div class="chtab-bar">
+    <button type="button" class="chtab-btn on" data-tab="transport">&#x1F50C; Transport</button>
+    <button type="button" class="chtab-btn"    data-tab="routing">&#x1F500; Routing</button>
+    <button type="button" class="chtab-btn"    data-tab="retry">&#x1F501; Retry</button>
+    <button type="button" class="chtab-btn"    data-tab="compliance">&#x1F6E1; Compliance</button>
+    <button type="button" class="chtab-btn"    data-tab="transform">&#x2699; Transformation</button>
+</div>
+
+<!-- ══ TAB 1 · TRANSPORT ══ -->
+<div class="chtab-panel on" id="tp-transport">
+    <div class="ch-sec">
+        <div class="ch-sec-title">Basic Information</div>
+        <div class="ch-2col">
+            <div class="chf ch-full">
+                <label asp-for="ClientId"></label>
+                <select asp-for="ClientId" asp-items="clientList"><option value="">— Select client —</option></select>
+                <span asp-validation-for="ClientId" class="chf-err"></span>
+            </div>
+            <div class="chf">
+                <label asp-for="Name"></label>
+                <input asp-for="Name" placeholder="e.g. ADT Ingest Channel"/>
+                <span asp-validation-for="Name" class="chf-err"></span>
+            </div>
+            <div class="chf">
+                <label asp-for="Status"></label>
+                @* CH-06: only allow user-settable states; Running/Processing/Error/Retry are set by the engine *@
+                <select asp-for="Status" id="status-sel">
+                    @foreach (ChannelStatus s in new[]{ChannelStatus.Draft, ChannelStatus.Active, ChannelStatus.Inactive, ChannelStatus.Disabled})
+                    {
+                        if (Model.Status == s) {<option value="@s" selected>@s</option>}
+                        else {<option value="@s">@s</option>}
+                    }
+                </select>
+                <div class="chf-hint" id="status-hint"></div>
+            </div>
+            <div class="chf ch-full">
+                <label asp-for="Description"></label>
+                <input asp-for="Description" placeholder="Optional description"/>
+            </div>
+        </div>
+    </div>
+    <div class="ch-2col">
+        <div class="ch-sec">
+            <div class="ch-sec-title">&#x1F4E5; Source Connector</div>
+            <div class="chf">
+                <label asp-for="SourceProtocol"></label>
+                <select asp-for="SourceProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()" id="srcProto" onchange="onSrcProto()"></select>
+            </div>
+            <div class="ch-2col">
+                @* CH-05: default to localhost (not 0.0.0.0) — binding all interfaces is insecure without VPN/firewall *@
+                <div class="chf"><label asp-for="SourceHost"></label><input asp-for="SourceHost" placeholder="127.0.0.1"/></div>
+                @* UAT-10: show port validation error (duplicate port, out-of-range) *@
+                <div class="chf"><label asp-for="SourcePort"></label><input asp-for="SourcePort" type="number" min="1" max="65535" id="srcPort"/><span asp-validation-for="SourcePort" class="chf-err"></span>
+                @* Bug 25 fix: warn that the listener binds all interfaces (http://+:port/) unless firewall restricts access *@
+                <small style="color:var(--muted);font-size:.72rem">⚠ The HTTP listener binds <strong>all network interfaces</strong> (0.0.0.0) on this port. Restrict access via firewall or VPN — do not expose directly to the internet.</small>
+                </div>
+            </div>
+            <div id="mllp-opts">
+                <div class="ch-2col">
+                    <div class="chf"><label>Start block</label><input type="text" value="0x0B" style="font-family:var(--mono)"/></div>
+                    <div class="chf"><label>End block</label><input type="text" value="0x1C 0x0D" style="font-family:var(--mono)"/></div>
+                </div>
+            </div>
+            <div id="file-opts" style="display:none">
+                <div class="chf"><label>Inbox directory</label><input type="text" placeholder="/hl7/inbox"/></div>
+                <div class="chf"><label>Poll interval (ms)</label><input type="number" value="5000"/></div>
+            </div>
+
+            <!-- ── Folder Watch (local testing) ── -->
+            <div id="folder-opts" style="display:none">
+                <div class="ch-note" style="margin-bottom:8px">
+                    &#x1F4C2; <strong>Local Folder Transport</strong> — drop <code>.hl7</code> / <code>.xml</code> files
+                    into the <em>Inbound</em> folder and the engine transforms them automatically.
+                    To go live, change <strong>Source Protocol</strong> to <em>MLLP</em> and set the port &mdash; no other change needed.
+                </div>
+                <div class="chf">
+                    <label asp-for="InboundFolderPath"></label>
+                    <input asp-for="InboundFolderPath" placeholder="C:\hl7\test\inbound  or  /opt/hl7/test/inbound"/>
+                    <div class="chf-hint">Engine polls this folder every <em>n</em> seconds (see below) for new files.</div>
+                </div>
+                <div class="chf">
+                    <label asp-for="OutboundFolderPath"></label>
+                    <input asp-for="OutboundFolderPath" placeholder="(default: ../outbound next to inbound)"/>
+                    <div class="chf-hint">Transformed output is written here.</div>
+                </div>
+                <div class="ch-2col">
+                    <div class="chf">
+                        <label asp-for="ProcessedFolderPath"></label>
+                        <input asp-for="ProcessedFolderPath" placeholder="(default: ../processed)"/>
+                        <div class="chf-hint">Successfully processed inputs are archived here.</div>
+                    </div>
+                    <div class="chf">
+                        <label asp-for="ErrorFolderPath"></label>
+                        <input asp-for="ErrorFolderPath" placeholder="(default: ../errors)"/>
+                        <div class="chf-hint">Failed inputs are moved here for inspection.</div>
+                    </div>
+                </div>
+                <div class="chf" style="max-width:200px">
+                    <label asp-for="FolderPollIntervalSeconds">Poll interval (seconds)</label>
+                    <input asp-for="FolderPollIntervalSeconds" type="number" min="1" max="3600" placeholder="5"/>
+                </div>
+                <div class="ch-note" style="margin-top:8px">
+                    &#x2139; Folders are created automatically if they do not exist.
+                    Leave <em>Outbound / Processed / Error</em> blank to use the default siblings of the inbound folder.
+                </div>
+            </div>
+            <!-- M-19: Sender Validation — optional MSH-3/MSH-4 whitelist -->
+            <div class="ch-sec" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+                <div class="ch-sec-title" style="font-size:.8rem">&#x1F512; M-19 Sender Validation (optional)</div>
+                <div class="ch-note" style="margin-bottom:8px">
+                    Leave blank to accept messages from any sender. Set to restrict to a specific MSH-3 (Sending Application) or MSH-4 (Sending Facility) value.
+                </div>
+                <div class="ch-2col">
+                    <div class="chf">
+                        <label asp-for="AllowedSendingApplication">Allowed MSH-3 (Sending Application)</label>
+                        <input asp-for="AllowedSendingApplication" placeholder="e.g. LAB_SYSTEM (blank = any)"/>
+                    </div>
+                    <div class="chf">
+                        <label asp-for="AllowedSendingFacility">Allowed MSH-4 (Sending Facility)</label>
+                        <input asp-for="AllowedSendingFacility" placeholder="e.g. MAIN_HOSPITAL (blank = any)"/>
+                    </div>
+                </div>
+            </div>
+            <div class="ch-checks">
+                <label><input type="checkbox" checked/> Send ACK on receive</label>
+                <label><input type="checkbox" checked/> Persistent connection</label>
+                <label><input type="checkbox"/> Require mutual TLS</label>
+            </div>
+        </div>
+        <div class="ch-sec">
+            <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
+            <div class="chf"><label asp-for="DestProtocol"></label><select asp-for="DestProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()"></select></div>
+            <div class="chf"><label asp-for="DestinationUrl"></label><input asp-for="DestinationUrl" placeholder="https://fhir.server.io/api"/><span asp-validation-for="DestinationUrl" class="chf-err"></span></div>
+            <div class="ch-2col">
+                <div class="chf"><label>TLS version</label><select><option>TLS 1.2</option><option selected="selected">TLS 1.3</option></select></div>
+                <div class="chf"><label>Encoding</label><select><option selected="selected">ISO-8859-1</option><option>UTF-8</option><option>ASCII</option></select></div>
+            </div>
+            <div style="margin-top:8px">
+                <button type="button" class="ch-btn" onclick="testConn()">&#x26A1; Ping destination</button>
+                <span id="conn-result" style="font-size:.78rem;margin-left:8px"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ══ TAB 2 · ROUTING ══ -->
+<div class="chtab-panel" id="tp-routing">
+    <div class="ch-sec">
+        <div class="ch-sec-title">Routing Rules <span style="font-size:.73rem;font-weight:400;color:var(--muted)">Top-to-bottom &middot; first match wins</span></div>
+        <div class="ch-rhdr"><span>Field</span><span>Operator</span><span>Value</span><span></span><span>Route to</span><span></span></div>
+        <div id="routing-rules">
+            <div class="ch-rrow"><select><option value="MSH.9.1" selected>MSH.9.1 (msg type)</option><option value="MSH.9.2">MSH.9.2 (event)</option><option value="PID.3">PID.3 (MRN)</option><option value="MSH.4">MSH.4 (facility)</option></select><select><option value="equals" selected>equals</option><option value="contains">contains</option></select><input type="text" value="ADT"/><span class="ch-rarr">&rarr;</span><select>@foreach(var d in destOptions){if(d=="FHIR Server"){<option value="@d" selected>@d</option>}else{<option value="@d">@d</option>}}</select><button type="button" class="ch-btn-del" onclick="this.closest('.ch-rrow').remove()">&times;</button></div>
+            <div class="ch-rrow"><select><option value="MSH.9.1" selected>MSH.9.1 (msg type)</option></select><select><option value="equals" selected>equals</option></select><input type="text" value="DFT"/><span class="ch-rarr">&rarr;</span><select>@foreach(var d in destOptions){if(d=="FHIR Server"){<option value="@d" selected>@d</option>}else{<option value="@d">@d</option>}}</select><button type="button" class="ch-btn-del" onclick="this.closest('.ch-rrow').remove()">&times;</button></div>
+        </div>
+        <button type="button" class="ch-btn" style="margin-top:8px" onclick="addRule()">+ Add rule</button>
+    </div>
+    <div class="ch-sec">
+        <div class="ch-sec-title">Pre-filter Script <span style="font-size:.73rem;font-weight:400;color:var(--muted)">return true = process &nbsp; false = discard</span></div>
+        <textarea asp-for="FilterScript" class="ch-code" rows="5"
+                  placeholder="// Pre-filter script: return true to process, false to discard&#10;var msgType = msg['MSH']['MSH.9']['MSH.9.1'].toString();&#10;var subType  = msg['MSH']['MSH.9']['MSH.9.2'].toString();&#10;return ['ADT','SIU','MFN','DFT','ORU'].indexOf(msgType) > -1;"></textarea>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
+            <button type="button" class="ch-btn" onclick="testFilter()">&#x25B6; Test ADT^A08</button>
+            <span id="filter-result" style="font-size:.8rem"></span>
+        </div>
+    </div>
+</div>
+
+<!-- ══ TAB 3 · RETRY ══ -->
+<div class="chtab-panel" id="tp-retry">
+    <div class="ch-2col">
+        <div>
+            <div class="ch-sec">
+                <div class="ch-sec-title">Retry Policy</div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="MaxRetries"></label><input asp-for="MaxRetries" type="number" min="1" max="20" id="max-retries" oninput="drawRetry()"/></div>
+                    <div class="chf"><label asp-for="RetryDelaySeconds"></label><input asp-for="RetryDelaySeconds" type="number" min="1" id="init-delay" oninput="drawRetry()"/></div>
+                    <div class="chf"><label asp-for="BackoffStrategy"></label><select asp-for="BackoffStrategy" asp-items="Html.GetEnumSelectList<BackoffStrategy>()" id="backoff" onchange="drawRetry()"></select></div>
+                    <div class="chf"><label asp-for="MaxRetryDelaySeconds"></label><input asp-for="MaxRetryDelaySeconds" type="number" min="1" id="max-delay" oninput="drawRetry()"/></div>
+                </div>
+                <div class="chf"><label>On max retries exceeded</label><select><option selected="selected">Move to dead-letter queue</option><option>Alert and drop</option><option>Hold for review</option></select></div>
+            </div>
+            <div class="ch-sec">
+                <div class="ch-sec-title">Dead-Letter Queue</div>
+                <div class="ch-2col">
+                    <div class="chf"><label>Storage</label><select><option selected="selected">SQL Server</option><option>File system</option></select></div>
+                    <div class="chf"><label>Retention (days)</label><input type="number" value="30" min="1"/></div>
+                </div>
+                <div class="chf"><label>Alert email / webhook</label><input type="text" placeholder="alerts@hospital.org"/></div>
+                <div class="ch-checks">
+                    <label><input type="checkbox" checked/> Alert on DLQ arrival</label>
+                    <label><input type="checkbox" checked/> Auto-replay on service recovery</label>
+                </div>
+            </div>
+        </div>
+        <div class="ch-sec">
+            <div class="ch-sec-title">Visual Timeline</div>
+            <div class="retry-timeline" id="retry-tl" style="padding:18px 0 8px"></div>
+            <div id="retry-labels" style="font-size:.72rem;color:var(--muted);font-family:var(--mono);margin-top:4px"></div>
+            <div style="margin-top:14px">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="simulateFailure()">&#x25B6; Simulate failure</button>
+                <div id="sim-log" style="display:none;background:#1a2332;border-radius:8px;padding:10px 12px;font-family:var(--mono);font-size:.72rem;line-height:1.8;max-height:160px;overflow-y:auto;margin-top:8px"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ══ TAB 4 · COMPLIANCE ══ -->
+<div class="chtab-panel" id="tp-compliance">
+    <div class="ch-2col">
+        <div>
+            <div class="ch-sec">
+                <div class="ch-sec-title">HIPAA Controls <span class="ch-bdg" style="background:var(--blue);color:var(--white)">&sect;164.312</span></div>
+                <div class="ch-citem"><div class="ch-cdot @(Model.EncryptAtRest?"ch-cok":"ch-coff")" id="dot-encrypt">@(Model.EncryptAtRest?"✓":"○")</div><div style="flex:1"><div style="font-size:.88rem;font-weight:600;color:var(--text)">Encrypt at rest (AES-256)</div><div style="font-size:.75rem;color:var(--muted)">&sect;164.312(a)(2)(iv)</div></div><label class="ch-tog"><input asp-for="EncryptAtRest" type="checkbox" onchange="updateScore();updateDot(this,'dot-encrypt')"/><span class="ch-tog-tr"></span></label></div>
+                <div class="ch-citem"><div class="ch-cdot @(Model.AuditAllMessages?"ch-cok":"ch-coff")" id="dot-audit">@(Model.AuditAllMessages?"✓":"○")</div><div style="flex:1"><div style="font-size:.88rem;font-weight:600;color:var(--text)">Audit all message access</div><div style="font-size:.75rem;color:var(--muted)">&sect;164.312(b)</div></div><label class="ch-tog"><input asp-for="AuditAllMessages" type="checkbox" onchange="updateScore();updateDot(this,'dot-audit')"/><span class="ch-tog-tr"></span></label></div>
+                <div class="ch-citem"><div class="ch-cdot @(Model.ValidateFhirProfile?"ch-cok":"ch-coff")" id="dot-fhir">@(Model.ValidateFhirProfile?"✓":"○")</div><div style="flex:1"><div style="font-size:.88rem;font-weight:600;color:var(--text)">Validate FHIR profile on output</div><div style="font-size:.75rem;color:var(--muted)">Reject non-conformant resources</div></div><label class="ch-tog"><input asp-for="ValidateFhirProfile" type="checkbox" onchange="updateScore();updateDot(this,'dot-fhir')"/><span class="ch-tog-tr"></span></label></div>
+                <div class="ch-citem"><div class="ch-cdot @(Model.MaskPhiInLogs?"ch-cok":"ch-cwarn")" id="dot-phi">@(Model.MaskPhiInLogs?"✓":"!")</div><div style="flex:1"><div style="font-size:.88rem;font-weight:600;color:var(--text)">Mask PHI in logs</div><div style="font-size:.75rem;color:var(--muted)">Redact PID.3 / PID.5 / PID.7 / PID.19 (SSN)</div></div><label class="ch-tog"><input asp-for="MaskPhiInLogs" type="checkbox" onchange="updateScore();updateDot(this,'dot-phi')"/><span class="ch-tog-tr"></span></label></div>
+                @* TRF-09: SSN suppression toggle — off by default to prevent accidental PHI disclosure *@
+                <div class="ch-citem"><div class="ch-cdot ch-cdanger">!</div><div style="flex:1"><div style="font-size:.88rem;font-weight:600;color:var(--text)">Include SSN in output</div><div style="font-size:.75rem;color:var(--muted)">Sends SSN in PID-19 / IN2-2 / GT1-12 — enable only when required by the destination system</div></div><label class="ch-tog"><input asp-for="SendSsn" type="checkbox" onchange="updateScore()"/><span class="ch-tog-tr"></span></label></div>
+                <div class="ch-note">&#x1F512; TLS 1.3 enforced on all connectors. Audit logs include MessageControlId, MRN, facility, template, latency.</div>
+            </div>
+            <div class="ch-sec">
+                <div class="ch-sec-title">Standards &amp; Versions</div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="HL7Version"></label><select asp-for="HL7Version" asp-items="Html.GetEnumSelectList<HL7Version>()"></select></div>
+                    <div class="chf"><label asp-for="FHIRVersion"></label><select asp-for="FHIRVersion" asp-items="Html.GetEnumSelectList<FHIRVersion>()"></select></div>
+                    @* CMP-02: corrected to 6 years (2,192 days) — HIPAA §164.530(j)(2) requires 6 years, not 7 *@
+                    <div class="chf"><label>Audit retention (days)</label><input type="number" value="2192" min="1"/><div class="chf-hint">6 years = 2,192 days &mdash; HIPAA &sect;164.530(j)(2)</div></div>
+                </div>
+            </div>
+        </div>
+        <div class="ch-sec" style="text-align:center;padding:22px">
+            <div class="ch-sec-title" style="text-align:left">Compliance Score</div>
+            <div style="position:relative;display:inline-flex;align-items:center;justify-content:center;margin:10px 0">
+                <svg viewBox="0 0 80 80" width="110" height="110">
+                    <circle cx="40" cy="40" r="32" fill="none" stroke="var(--bg2)" stroke-width="8"/>
+                    <circle id="score-arc" cx="40" cy="40" r="32" fill="none" stroke="var(--green)" stroke-width="8" stroke-dasharray="201" stroke-dashoffset="201" stroke-linecap="round" transform="rotate(-90 40 40)"/>
+                </svg>
+                <div id="score-val" style="position:absolute;font-size:1.2rem;font-weight:700;font-family:var(--mono);color:var(--text)">0%</div>
+            </div>
+            <div id="score-label" style="font-size:.82rem;color:var(--muted);margin-bottom:14px">Enable controls on the left</div>
+            <div style="text-align:left;display:flex;flex-direction:column;gap:4px">
+                <div class="ch-sc-row" id="sc-encrypt">&#x25CB; Encrypt at rest</div>
+                <div class="ch-sc-row" id="sc-audit">&#x25CB; Audit all messages</div>
+                <div class="ch-sc-row" id="sc-fhir">&#x25CB; FHIR profile validation</div>
+                <div class="ch-sc-row" id="sc-phi">&#x25CB; PHI masking in logs</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ══ TAB 5 · TRANSFORMATION ══ -->
+<div class="chtab-panel" id="tp-transform">
+
+    <!-- ① DIRECTION ─────────────────────────────────────────── -->
+    <div class="ch-sec">
+        <div class="ch-sec-title">&#x31; Direction</div>
+        <div class="tf-dir-group" id="dir-btns">
+            <button type="button" class="tf-dir-btn on" data-dir="xml2hl7"  onclick="setDir(this)">XML &#x2192; HL7 v2</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2fhir" onclick="setDir(this)">XML &#x2192; FHIR R4</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2json" onclick="setDir(this)">XML &#x2192; JSON</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2sql"  onclick="setDir(this)">XML &#x2192; SQL</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72xml"  onclick="setDir(this)">HL7 v2 &#x2192; XML</button>
+            <!-- CH-02: HL7 v2 → FHIR R4 direction added -->
+            <button type="button" class="tf-dir-btn"    data-dir="hl72fhir" onclick="setDir(this)">HL7 v2 &#x2192; FHIR R4</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72json" onclick="setDir(this)">HL7 v2 &#x2192; JSON</button>
+        </div>
+    </div>
+
+    <!-- ② MESSAGE TYPE ──────────────────────────────────────── -->
+    <div class="ch-sec">
+        <div class="ch-sec-title">&#x32; Message Type <span class="ch-bdg ch-bdg-b" id="ch-type-badge">ADT</span></div>
+        <div class="tf-type-group" id="type-btns">
+            <button type="button" class="tf-type-btn on" data-type="ADT" onclick="selectMsgType(this)">ADT A04/A08</button>
+            <button type="button" class="tf-type-btn"    data-type="SIU" onclick="selectMsgType(this)">SIU S12/S14/S15</button>
+            <button type="button" class="tf-type-btn"    data-type="MFN" onclick="selectMsgType(this)">MFN M02</button>
+            <button type="button" class="tf-type-btn"    data-type="DFT" onclick="selectMsgType(this)">DFT P03</button>
+            <button type="button" class="tf-type-btn"    data-type="ORU" onclick="selectMsgType(this)">ORU R01</button>
+        </div>
+        <div id="msgtype-desc" class="tf-desc-box">
+            <strong>ADT A04/A08</strong> &mdash; Patient registration and update.<br/>
+            Segments: <span class="tf-seg-badge" style="background:#0369A1">MSH</span><span class="tf-seg-badge" style="background:#7C3AED">EVN</span><span class="tf-seg-badge" style="background:#059669">PID</span><span class="tf-seg-badge" style="background:#D97706">PV1</span><span class="tf-seg-badge" style="background:#DC2626">IN1</span><span class="tf-seg-badge" style="background:#B91C1C">IN2</span><span class="tf-seg-badge" style="background:#0891B2">GT1</span>
+        </div>
+        @* BUG-033: Segment filter chips — rendered by JS renderSegChips(); clicking filters mapping rows *@
+        <div id="seg-chip-area" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+            <span style="font-size:.72rem;color:var(--muted);margin-right:4px">Filter by segment:</span>
+        </div>
+    </div>
+
+    <!-- ③ FIELD MAPPINGS ────────────────────────────────────── -->
+    <div class="ch-sec">
+        <div class="ch-sec-title">
+            &#x33; Field Mappings
+            <span class="ch-bdg ch-bdg-b" id="mapping-count">0 rows</span>
+            <div style="margin-left:auto;display:flex;gap:6px">
+                <button type="button" class="ch-btn" style="font-size:.76rem;padding:3px 10px" onclick="addMapping()">+ Row</button>
+                <button type="button" class="ch-btn" style="font-size:.76rem;padding:3px 10px" onclick="loadMsgTypeMappings()">&#x21BA; Reload</button>
+            </div>
+        </div>
+        <div class="ch-mhdr"><span id="ch-map-src-hdr">XML Source Path</span><span></span><span id="ch-map-tgt-hdr">HL7 / FHIR Target</span><span>Transform Rule</span><span></span></div>
+        <div id="mapping-list"><!-- populated by JS --></div>
+    </div>
+
+    <!-- TRANSFORMER SCRIPT ─────────────────────────────────── -->
+    <div class="ch-sec">
+        <div class="ch-sec-title">
+            Transformer Script
+            <span style="font-size:.72rem;font-weight:400;color:var(--muted)">Auto-loaded by message type &middot; editable</span>
+            <div style="margin-left:auto;display:flex;gap:5px">
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('MSH')">MSH</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('EVN')">EVN</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('PID')">PID</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('PV1')">PV1</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('IN1')">IN1</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('FT1')">FT1</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('SCH')">SCH</button>
+                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('STF')">STF</button>
+            </div>
+        </div>
+        <textarea asp-for="TransformerScript" id="tx-script" class="ch-code" rows="10"
+                  placeholder="// Transformer script — auto-loaded when you select a message type above."></textarea>
+    </div>
+
+    <!-- ④ LIVE PREVIEW ─────────────────────────────────────── -->
+    <div class="ch-sec">
+        <div class="ch-sec-title">&#x34; Live Preview</div>
+        <div class="ch-2col">
+            <div>
+                <!-- Input label -->
+                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px" id="ch-input-label">&#x1F4E5; Input &mdash; XML or HL7 v2</div>
+                <!-- Upload + Sample actions -->
+                <div class="tf-action-row">
+                    <label class="tf-upload-lbl">
+                        &#x1F4C2; Upload file
+                        <input type="file" id="ch-upload-file" accept=".xml,.json,.hl7,.txt" onchange="handleUpload(this)" style="display:none"/>
+                    </label>
+                    <button type="button" class="ch-btn" style="font-size:.8rem;padding:5px 12px" onclick="loadSampleInput()">&#x21BA; Sample</button>
+                    <button type="button" class="ch-btn" style="font-size:.8rem;padding:5px 12px" onclick="document.getElementById('preview-input').value=''">&#x2715; Clear</button>
+                </div>
+                <!-- Input textarea -->
+                <textarea id="preview-input" class="ch-code" rows="9" spellcheck="false"
+                          placeholder="Paste XML, HL7 v2, or JSON here — or upload a file above."></textarea>
+                <!-- Run button -->
+                <button type="button" class="btn btn-primary" style="width:100%;margin-top:8px;border-radius:7px;font-size:.88rem" onclick="runPreview()">&#x25B6; Run Transform</button>
+            </div>
+            <div>
+                <!-- Output format pills -->
+                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px">Output format</div>
+                <div class="tf-out-fmt-pills">
+                    <span class="tf-fmt-pill on" data-fmt="HL7v2"  onclick="swFmt(this)">HL7 v2</span>
+                    <span class="tf-fmt-pill"    data-fmt="FHIRR4" onclick="swFmt(this)">FHIR R4</span>
+                    <span class="tf-fmt-pill"    data-fmt="JSON"   onclick="swFmt(this)">JSON</span>
+                    <span class="tf-fmt-pill"    data-fmt="SQL"    onclick="swFmt(this)">SQL</span>
+                </div>
+                <!-- Hidden select for model binding -->
+                <select asp-for="OutputFormat" asp-items="Html.GetEnumSelectList<OutputFormat>()" id="out-fmt" style="display:none"></select>
+                <!-- Output label -->
+                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px" id="out-label">&#x1F4E4; Output &mdash; HL7 v2.x</div>
+                <!-- Output pre -->
+                <pre id="preview-output" class="tf-preview-area"><span style="color:#4B5563">// Output appears here after you click Run Transform</span></pre>
+            </div>
+        </div>
+    </div>
+
+</div>
+</div><!-- /chtab-wrap -->

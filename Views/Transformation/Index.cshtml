@@ -1,0 +1,456 @@
+@model CareConnect.Models.HL7Channel?
+@using CareConnect.Models
+@{
+    ViewData["Title"] = "Transformation";
+    var channels = (List<HL7Channel>?)ViewBag.Channels ?? new List<HL7Channel>();
+    var rt = ViewBag.Runtime as CareConnect.Models.ChannelRuntime;
+    var rtStatus = rt?.RuntimeStatus.ToString() ?? "Idle";
+    var rtColor = rtStatus switch {
+        "Processing" => "#06B6D4", "Running" => "var(--blue)",
+        "Error" => "var(--red)", "Retry" => "var(--amber)",
+        _ => "var(--green)"
+    };
+}
+
+@* Hidden antiforgery token for JS fetch calls *@
+<form id="__AntiForgeryForm" style="display:none">@Html.AntiForgeryToken()</form>
+
+<!-- Page header -->
+<div class="tf-page-hdr">
+    <div>
+        <div class="tf-title">Transformation Pipeline</div>
+        <div class="tf-sub">Direction &middot; Message Type &middot; Field Mappings &middot; Live Preview &middot; Upload</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="tf-engine-badge"><span class="tf-engine-dot"></span>Engine Running</span>
+        <select class="tf-sel" id="channelPicker"
+                onchange="if(this.value) location.href='/Transformation?channelId='+this.value">
+            @if (channels.Count > 1) {<option value="">&#x2014; Select channel &#x2014;</option>}
+            @foreach (var c in channels)
+            {
+                if (Model?.Id == c.Id || channels.Count == 1)
+                {<option value="@c.Id" selected>@c.Name</option>}
+                else
+                {<option value="@c.Id">@c.Name</option>}
+            }
+        </select>
+    </div>
+</div>
+
+<!-- ① DIRECTION -->
+<div class="tf-ctrl-bar">
+    <div class="tf-ctrl-group">
+        <span class="tf-ctrl-lbl">&#x31; Direction</span>
+        <div class="tf-dir-group" id="dir-btns">
+            <button type="button" class="tf-dir-btn on" data-dir="xml2hl7"  onclick="setDir(this)">XML &#x2192; HL7 v2</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72xml"  onclick="setDir(this)">HL7 v2 &#x2192; XML</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2fhir" onclick="setDir(this)">XML &#x2192; FHIR R4</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2json" onclick="setDir(this)">XML &#x2192; JSON</button>
+            <button type="button" class="tf-dir-btn"    data-dir="xml2sql"  onclick="setDir(this)">XML &#x2192; SQL</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72fhir" onclick="setDir(this)">HL7 v2 &#x2192; FHIR R4</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72json" onclick="setDir(this)">HL7 v2 &#x2192; JSON</button>
+            <button type="button" class="tf-dir-btn"    data-dir="hl72sql"  onclick="setDir(this)">HL7 v2 &#x2192; SQL</button>
+        </div>
+    </div>
+    <div class="tf-ctrl-group" style="margin-top:6px">
+        <span class="tf-ctrl-lbl">&#x32; Message Type</span>
+        <div class="tf-type-group" id="type-btns">
+            <button type="button" class="tf-type-btn on" data-type="ADT" onclick="selectMsgType(this)">ADT A04/A08</button>
+            <button type="button" class="tf-type-btn"    data-type="SIU" onclick="selectMsgType(this)">SIU S12/S14/S15</button>
+            <button type="button" class="tf-type-btn"    data-type="MFN" onclick="selectMsgType(this)">MFN M02</button>
+            <button type="button" class="tf-type-btn"    data-type="DFT" onclick="selectMsgType(this)">DFT P03</button>
+            <button type="button" class="tf-type-btn"    data-type="ORU" onclick="selectMsgType(this)">ORU R01</button>
+        </div>
+    </div>
+</div>
+
+<!-- Description banner (same as channel form msgtype-desc) -->
+<div id="msgtype-desc" class="tf-desc-box" style="margin-bottom:.85rem">
+    <strong>ADT A04 / A08</strong> &mdash; Patient registration and update.<br/>
+    <small style="color:var(--muted)">Segments: MSH &middot; EVN &middot; PID (name, DOB, gender, race, ethnicity, address, home/work phone, email, SSN) &middot; PV1 (attending, referring, PCP) &middot; IN1/IN2 (insurance loop) &middot; GT1 (guarantor)</small>
+</div>
+
+<!-- Channel action bar: Save + Run + Audit -->
+<div class="tf-action-bar">
+    <div class="tf-action-left">
+        @if (Model != null) {
+            <span class="tf-ch-name">@Model.Name</span>
+            <span class="tf-ch-client">@Model.Client?.Name</span>
+            <span class="tf-rt-dot" style="background:@rtColor"></span>
+            <span class="tf-rt-status" id="tf-rt-status">@rtStatus</span>
+            if (rt != null) {
+                <span class="tf-rt-stat">&#x2205; @rt.AvgLatencyMs.ToString("F0") ms</span>
+                <span class="tf-rt-stat">@rt.MessagesProcessed processed</span>
+            }
+            if (ViewBag.AuditCount != null && (int)ViewBag.AuditCount > 0) {
+                <span class="tf-rt-stat">@ViewBag.AuditCount audit entries</span>
+            }
+        } else {
+            <span class="tf-ch-name" style="color:var(--muted)">Select a channel above to save mappings and run</span>
+        }
+    </div>
+    <div class="tf-action-right">
+        <button type="button" class="tf-save-btn" onclick="saveMappings()" id="tf-save-btn"
+                @(Model==null?"disabled":"")>&#x1F4BE; Save Mappings</button>
+        <button type="button" class="tf-run-channel-btn" onclick="runOnChannel()" id="tf-run-channel-btn"
+                @(Model==null?"disabled":"")>&#x25B6; Run on Channel</button>
+        <button type="button" class="tf-log-btn" onclick="toggleAuditLog()" id="tf-log-btn"
+                @(Model==null?"disabled":"")>&#x1F4CB; Audit Log</button>
+    </div>
+</div>
+
+<!-- Save feedback toast -->
+<div class="tf-save-toast" id="tf-save-toast" style="display:none"></div>
+
+<!-- Audit log (collapsible) -->
+<div class="tf-audit-panel" id="tf-audit-panel" style="display:none">
+    <div class="tf-audit-head">
+        <span>Audit Log &mdash; <strong>@(Model?.Name ?? "—")</strong></span>
+        <button type="button" class="tf-icon-btn" onclick="refreshAuditLog()">&#x21BA; Refresh</button>
+        <button type="button" class="tf-icon-btn" onclick="toggleAuditLog()">&#x2715; Close</button>
+    </div>
+    <div class="tf-audit-table-wrap">
+        <table class="tf-audit-table">
+            <thead><tr>
+                <th>Time</th><th>Type</th><th>MRN</th><th>Facility</th>
+                <th>Format</th><th>Status</th><th>ms</th><th>Control ID</th>
+            </tr></thead>
+            <tbody id="tf-audit-rows">
+                <tr><td colspan="8" style="text-align:center;color:var(--muted);padding:14px">Click Refresh to load entries</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- ③ FIELD MAPPINGS header -->
+<div class="tf-maps-hdr">
+    <span class="tf-maps-title">&#x33; Field Mappings</span>
+    <span class="tf-badge" id="mapping-count">0 rows</span>
+    <button type="button" class="tf-icon-btn" onclick="addMapping()">+ Row</button>
+    <button type="button" class="tf-icon-btn" onclick="loadMsgTypeMappings()">&#x21BA; Reload</button>
+    <button type="button" class="tf-icon-btn" onclick="copyMappingsCSV()">&#x2B07; CSV</button>
+    <div style="margin-left:auto;display:flex;gap:5px">
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('MSH')">MSH</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('EVN')">EVN</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('PID')">PID</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('PV1')">PV1</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('IN1')">IN1</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('FT1')">FT1</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('SCH')">SCH</button>
+        <button type="button" class="tf-icon-btn" onclick="insertSeg('STF')">STF</button>
+    </div>
+</div>
+
+<!-- Main 3-panel layout -->
+<div class="tf-main">
+
+    <!-- LEFT: Mapping table -->
+    <div class="tf-panel tf-panel-maps">
+        <div class="tf-map-wrap">
+            <table class="tf-map-table">
+                <thead><tr>
+                    <th id="th-src">XML Node Path</th>
+                    <th></th>
+                    <th id="th-tgt">HL7 Segment.Field</th>
+                    <th>Rule</th>
+                </tr></thead>
+                <tbody id="map-rows"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- MIDDLE: Input -->
+    <div class="tf-panel tf-io-panel">
+        <div class="tf-panel-head">
+            <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; Input</span>
+            <button type="button" class="tf-icon-btn" onclick="loadSampleInput()">&#x21BA; Sample</button>
+            <button type="button" class="tf-icon-btn" onclick="clearInput()">&#x2715; Clear</button>
+        </div>
+
+        <!-- ② Input type selector -->
+        <div id="input-type-bar" style="padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">Input as</span>
+            <span class="tf-input-type-pill on" data-itype="paste"    onclick="setInputType(this)">&#x270F; Paste</span>
+            <span class="tf-input-type-pill"    data-itype="file"     onclick="setInputType(this)">&#x1F4C2; File Upload</span>
+            <span class="tf-input-type-pill"    data-itype="hl7v2"    onclick="setInputType(this)">HL7 v2</span>
+            <span class="tf-input-type-pill"    data-itype="fhir"     onclick="setInputType(this)">FHIR R4 JSON</span>
+            <span class="tf-input-type-pill"    data-itype="json"     onclick="setInputType(this)">JSON</span>
+            <span class="tf-input-type-pill"    data-itype="sql"      onclick="setInputType(this)">SQL</span>
+            <span class="tf-input-type-pill"    data-itype="apiurl"   onclick="setInputType(this)">&#x1F310; API URL</span>
+        </div>
+
+        <!-- PASTE / HL7v2 / FHIR / JSON / SQL — textarea -->
+        <div id="imode-paste" class="imode">
+            <textarea id="tf-input" class="tf-code" spellcheck="false"
+                      placeholder="Paste ProPM XML, HL7 v2, FHIR R4 JSON, CareConnect JSON, or SQL INSERT here."
+                      oninput="autoDetect()"></textarea>
+        </div>
+
+        <!-- FILE UPLOAD -->
+        <div id="imode-file" class="imode" style="display:none;flex-direction:column;flex:1;padding:14px;gap:10px">
+            <label class="tf-drop-zone" id="tf-drop-zone"
+                   ondragover="event.preventDefault();this.classList.add('drag-over')"
+                   ondragleave="this.classList.remove('drag-over')"
+                   ondrop="handleDrop(event)">
+                <span style="font-size:2rem">&#x1F4C4;</span>
+                <span style="font-weight:700;color:var(--blue)">Drop a file here</span>
+                <span style="font-size:.78rem;color:var(--muted)">or click to browse</span>
+                <span style="font-size:.72rem;color:var(--muted)">.xml &middot; .hl7 &middot; .json &middot; .sql &middot; .txt</span>
+                <input type="file" id="ch-upload-file" accept=".xml,.json,.hl7,.sql,.txt"
+                       onchange="handleUpload(this)" style="display:none"/>
+            </label>
+            <div id="tf-file-info" style="display:none;font-size:.8rem;color:var(--green);font-weight:600;padding:6px 10px;background:#dcfce7;border-radius:6px"></div>
+            <textarea id="tf-file-preview" class="tf-code" spellcheck="false" rows="8"
+                      style="flex:1;min-height:120px"
+                      placeholder="File contents will appear here after upload…"></textarea>
+        </div>
+
+        <!-- API URL fetch -->
+        <div id="imode-apiurl" class="imode" style="display:none;flex-direction:column;flex:1;padding:14px;gap:10px">
+            <div style="font-size:.8rem;font-weight:600;color:var(--muted)">Fetch message from an API endpoint</div>
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="tf-api-url" placeholder="https://your-system.com/api/message/12345"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:7px 11px;font-size:.82rem;font-family:var(--mono);outline:none;color:var(--text)"/>
+                <select id="tf-api-method" style="border:1.5px solid var(--border2);border-radius:7px;padding:7px 10px;font-size:.82rem;font-family:var(--font);outline:none;background:var(--white)">
+                    <option>GET</option><option>POST</option>
+                </select>
+            </div>
+            <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+                <input type="text" id="tf-api-header-name"  placeholder="Header name (e.g. Authorization)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+                <input type="text" id="tf-api-header-value" placeholder="Header value (e.g. Bearer token…)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+            </div>
+            <button type="button" class="tf-run-btn" style="border-radius:7px"
+                    onclick="fetchFromApi()">&#x1F310; Fetch &amp; Load</button>
+            <textarea id="tf-api-preview" class="tf-code" spellcheck="false" rows="8"
+                      style="flex:1;min-height:100px"
+                      placeholder="Fetched message will appear here…"></textarea>
+            <div id="tf-api-status" style="font-size:.78rem;color:var(--muted)"></div>
+        </div>
+
+        <!-- Detected badge -->
+        <div id="tf-detected" style="display:none" class="tf-detected">
+            <span class="tf-det-lbl">Detected:</span>
+            <span class="tf-det-val" id="tf-det-val"></span>
+        </div>
+        <button type="button" class="tf-run-btn" onclick="runSmartTransform()">&#x25B6; Transform (Preview)</button>
+    </div>
+
+    <!-- RIGHT: Output -->
+    <div class="tf-panel tf-io-panel">
+        <div class="tf-panel-head">
+            <span class="tf-panel-title" id="out-label">&#x1F4E4; Output</span>
+            <span class="tf-badge" id="tf-status" style="display:none">&#x2713; OK</span>
+            <button type="button" class="tf-icon-btn" id="copy-out-btn"
+                    onclick="copyOutput()" style="display:none">&#x2B07; Copy</button>
+            <button type="button" class="tf-icon-btn" id="download-out-btn"
+                    onclick="downloadOutput()" style="display:none">&#x1F4E5; Download</button>
+        </div>
+
+        <!-- Output type selector row -->
+        <div id="output-type-bar" style="padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">Output as</span>
+            <span class="tf-fmt-pill on"  data-fmt="HL7v2"  onclick="swFmt(this)">HL7 v2</span>
+            <span class="tf-fmt-pill"     data-fmt="FHIRR4" onclick="swFmt(this)">FHIR R4</span>
+            <span class="tf-fmt-pill"     data-fmt="JSON"   onclick="swFmt(this)">JSON</span>
+            <span class="tf-fmt-pill"     data-fmt="SQL"    onclick="swFmt(this)">SQL</span>
+            <span class="tf-fmt-pill"     data-fmt="XML"    onclick="swFmt(this)">ProPM XML</span>
+        </div>
+
+        <!-- Outbound delivery selector row -->
+        <div id="outbound-type-bar" style="padding:6px 12px;border-bottom:1px solid var(--border);background:var(--bg);display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">Deliver via</span>
+            <span class="tf-out-pill on"  data-out="preview"  onclick="setOutbound(this)">&#x1F4CB; Preview</span>
+            <span class="tf-out-pill"     data-out="download"  onclick="setOutbound(this)">&#x1F4E5; Download</span>
+            <span class="tf-out-pill"     data-out="api"       onclick="setOutbound(this)">&#x1F310; POST to API</span>
+            <span class="tf-out-pill"     data-out="mllp"      onclick="setOutbound(this)">&#x1F50C; MLLP</span>
+            <span class="tf-out-pill"     data-out="sftp"      onclick="setOutbound(this)">&#x1F5C2; SFTP</span>
+        </div>
+
+        <!-- Outbound API target (shown only when deliver=api) -->
+        <div id="omode-api" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg);flex-direction:column;gap:6px">
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="tf-out-api-url" placeholder="https://destination.com/api/intake"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 11px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+                <select id="tf-out-api-method" style="border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--font);outline:none;background:var(--white)">
+                    <option>POST</option><option>PUT</option>
+                </select>
+            </div>
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="tf-out-api-hname"  placeholder="Header name (e.g. Authorization)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:5px 10px;font-size:.78rem;font-family:var(--mono);outline:none"/>
+                <input type="text" id="tf-out-api-hvalue" placeholder="Header value"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:5px 10px;font-size:.78rem;font-family:var(--mono);outline:none"/>
+            </div>
+        </div>
+
+        <!-- Outbound MLLP target (shown only when deliver=mllp) -->
+        <div id="omode-mllp" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg);flex-direction:column;gap:6px">
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="tf-out-mllp-host" placeholder="Hostname / IP (e.g. ehr.hospital.org)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 11px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+                <input type="number" id="tf-out-mllp-port" placeholder="Port" value="2575"
+                       style="width:90px;border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+            </div>
+        </div>
+
+        <!-- Outbound SFTP target (shown only when deliver=sftp) -->
+        <div id="omode-sftp" style="display:none;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg);flex-direction:column;gap:6px">
+            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="tf-out-sftp-host" placeholder="SFTP host (e.g. sftp.partner.com)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 11px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+                <input type="text" id="tf-out-sftp-path" placeholder="Remote path (e.g. /inbox/hl7/)"
+                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 11px;font-size:.8rem;font-family:var(--mono);outline:none"/>
+            </div>
+        </div>
+
+        <!-- Transformer script (collapsible) -->
+        <div class="tf-script-bar">
+            <span style="font-size:.75rem;font-weight:600;color:var(--blue)">Transformer Script</span>
+            <span style="font-size:.71rem;color:var(--muted)">Auto-loaded by message type</span>
+            <button type="button" class="tf-icon-btn" style="margin-left:auto"
+                    onclick="toggleScript()">&#x2B07; Show Script</button>
+        </div>
+        <div id="tx-script-wrap" style="display:none;padding:0 0 0 0">
+            <textarea id="tx-script" class="tf-code" rows="8" style="border-radius:0;min-height:140px"
+                      placeholder="// Transformer script — auto-loaded by message type"></textarea>
+        </div>
+        <pre id="tf-output" class="tf-code tf-output-pre">
+<span style="color:#4B5563">// Output appears here after clicking Transform (Preview)
+// or Run on Channel to execute via the engine</span></pre>
+        <div class="tf-stats" id="tf-stats" style="display:none">
+            <span id="tf-stat-lines"></span>
+            <span id="tf-stat-ms"></span>
+        </div>
+    </div>
+</div>
+
+<style>
+/* Page header */
+.tf-page-hdr{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem}
+.tf-title{font-size:1.1rem;font-weight:700;color:var(--blue)}
+.tf-sub{font-size:.8rem;color:var(--muted);margin-top:2px}
+.tf-engine-badge{display:flex;align-items:center;gap:6px;background:var(--white);border:1px solid var(--border);border-radius:20px;padding:4px 14px;font-size:.8rem;font-weight:600;color:var(--green)}
+.tf-engine-dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:tfpulse 2s infinite}
+@@keyframes tfpulse{0%,100%{box-shadow:0 0 0 2px rgba(22,163,74,.25)}50%{box-shadow:0 0 0 5px rgba(22,163,74,.1)}}
+.tf-sel{background:var(--white);border:1.5px solid var(--border2);border-radius:6px;padding:6px 12px;font-size:.84rem;color:var(--text);outline:none;font-family:var(--font)}
+.tf-sel:focus{border-color:var(--orange)}
+/* Controls bar */
+.tf-ctrl-bar{background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-bottom:.85rem;box-shadow:var(--shadow-sm)}
+.tf-ctrl-group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tf-ctrl-lbl{font-size:.74rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;min-width:100px;white-space:nowrap}
+/* Direction buttons */
+.tf-dir-group,.tf-type-group{display:flex;gap:6px;flex-wrap:wrap}
+.tf-dir-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:6px 16px;font-size:.82rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
+.tf-dir-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
+.tf-dir-btn.on{background:var(--blue);color:var(--white);border-color:var(--blue);font-weight:700}
+/* Message type buttons */
+.tf-type-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:5px 14px;font-size:.81rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
+.tf-type-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
+.tf-type-btn.on{background:var(--orange);color:var(--white);border-color:var(--orange);font-weight:700}
+/* Description box */
+.tf-desc-box{background:var(--blue-light);border:1px solid #93C5FD;border-radius:8px;padding:10px 14px;font-size:.82rem;color:var(--text);line-height:1.55}
+.tf-seg-badge{font-size:.63rem;font-weight:700;padding:1px 7px;border-radius:3px;color:#fff;display:inline-block;margin-right:3px}
+/* Action bar */
+.tf-action-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:var(--white);border:1px solid var(--border);border-radius:10px;padding:11px 18px;margin-bottom:.85rem;box-shadow:var(--shadow-sm)}
+.tf-action-left{display:flex;align-items:center;gap:8px;flex:1;flex-wrap:wrap;min-width:0}
+.tf-action-right{display:flex;gap:7px;flex-wrap:wrap;flex-shrink:0}
+.tf-ch-name{font-size:.9rem;font-weight:700;color:var(--blue)}
+.tf-ch-client{font-size:.78rem;color:var(--muted)}
+.tf-rt-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+.tf-rt-status{font-size:.78rem;font-weight:700;color:var(--text)}
+.tf-rt-stat{font-size:.74rem;color:var(--muted);background:var(--bg2);padding:2px 8px;border-radius:4px}
+.tf-save-btn{background:var(--blue);border:none;border-radius:7px;padding:7px 16px;font-size:.83rem;font-weight:700;color:var(--white);cursor:pointer;font-family:var(--font);transition:background .15s}
+.tf-save-btn:hover:not(:disabled){background:var(--blue-dark)}
+.tf-save-btn:disabled{opacity:.45;cursor:not-allowed}
+.tf-run-channel-btn{background:var(--orange);border:none;border-radius:7px;padding:7px 16px;font-size:.83rem;font-weight:700;color:var(--white);cursor:pointer;font-family:var(--font);transition:background .15s}
+.tf-run-channel-btn:hover:not(:disabled){background:#e07020}
+.tf-run-channel-btn:disabled{opacity:.45;cursor:not-allowed}
+.tf-log-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:7px 14px;font-size:.83rem;font-weight:600;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s}
+.tf-log-btn:hover:not(:disabled){border-color:var(--orange);color:var(--orange)}
+.tf-log-btn:disabled{opacity:.45;cursor:not-allowed}
+/* Toast */
+.tf-save-toast{background:var(--green);color:var(--white);font-size:.85rem;font-weight:600;padding:9px 16px;border-radius:8px;margin-bottom:.7rem;display:flex;align-items:center;gap:8px}
+/* Audit */
+.tf-audit-panel{background:var(--white);border:1px solid var(--border);border-radius:10px;margin-bottom:.85rem;box-shadow:var(--shadow-sm);overflow:hidden}
+.tf-audit-head{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--border);background:var(--bg);font-size:.87rem;font-weight:700;color:var(--blue)}
+.tf-audit-head>span{flex:1}
+.tf-audit-table-wrap{overflow-x:auto;max-height:260px;overflow-y:auto}
+.tf-audit-table{width:100%;border-collapse:collapse;font-size:.78rem}
+.tf-audit-table th{position:sticky;top:0;background:var(--bg2);padding:7px 10px;text-align:left;font-size:.69rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--border);z-index:2}
+.tf-audit-table td{padding:6px 10px;border-bottom:1px solid var(--border)}
+.tf-audit-table tr:last-child td{border-bottom:none}
+.tf-audit-table tr:hover td{background:var(--bg)}
+.tf-audit-ok{color:var(--green);font-weight:700}
+.tf-audit-err{color:var(--red);font-weight:700}
+/* Mappings header */
+.tf-maps-hdr{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--white);border:1px solid var(--border);border-radius:10px 10px 0 0;border-bottom:none;padding:10px 14px;box-shadow:var(--shadow-sm)}
+.tf-maps-title{font-size:.87rem;font-weight:700;color:var(--blue)}
+/* Main 3-panel grid */
+.tf-main{display:grid;grid-template-columns:2fr 1fr 1fr;gap:.85rem;min-height:480px;margin-top:0}
+.tf-panel{background:var(--white);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow-sm)}
+.tf-panel-maps{border-radius:0 0 10px 10px;border-top:none;box-shadow:none}
+.tf-io-panel{min-width:0}
+.tf-panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--bg);flex-shrink:0}
+.tf-panel-title{font-size:.87rem;font-weight:700;color:var(--blue);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tf-badge{font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:5px;background:var(--blue-light);color:var(--blue);white-space:nowrap}
+.tf-badge-green{background:var(--green-light)!important;color:var(--green)!important}
+.tf-badge-red{background:var(--red-light)!important;color:var(--red)!important}
+.tf-icon-btn{background:none;border:1.5px solid var(--border2);border-radius:5px;padding:3px 9px;font-size:.76rem;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap;flex-shrink:0}
+.tf-icon-btn:hover{border-color:var(--orange);color:var(--orange)}
+/* Mapping table */
+.tf-map-wrap{flex:1;overflow:auto}
+.tf-map-table{width:100%;border-collapse:collapse}
+.tf-map-table thead th{position:sticky;top:0;background:var(--bg2);padding:8px 10px;text-align:left;font-size:.69rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border-bottom:1.5px solid var(--border);z-index:2}
+.tf-map-table tbody td{padding:5px 10px;border-bottom:1px solid var(--border);vertical-align:middle;font-size:.78rem}
+.tf-map-table tbody tr:hover td{background:var(--bg)}
+.tf-map-table tbody tr:last-child td{border-bottom:none}
+.tf-src{font-family:var(--mono);color:var(--blue);font-size:.74rem;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.tf-tgt{font-family:var(--mono);color:#16A34A;font-size:.74rem;font-weight:600;white-space:nowrap}
+.tf-rule{font-size:.72rem;color:var(--muted)}
+.tf-seg{font-size:.64rem;font-weight:700;padding:2px 7px;border-radius:3px;color:#fff;white-space:nowrap;display:inline-block}
+/* Code */
+.tf-code{flex:1;width:100%;background:#1A2332;color:#E2E8F0;border:none;padding:12px 14px;font-family:var(--mono);font-size:.77rem;line-height:1.75;outline:none;resize:none;box-sizing:border-box;min-height:0}
+.tf-output-pre{margin:0;overflow:auto;flex:1}
+/* Upload label */
+.tf-upload-lbl{display:inline-flex;align-items:center;gap:5px;background:var(--white);border:1.5px solid var(--border2);border-radius:6px;padding:4px 11px;font-size:.8rem;font-weight:500;color:var(--muted);cursor:pointer;transition:all .15s}
+.tf-upload-lbl:hover{border-color:var(--orange);color:var(--orange)}
+/* Run button */
+.tf-run-btn{background:var(--orange);border:none;padding:10px;font-size:.88rem;font-weight:700;color:#fff;cursor:pointer;font-family:var(--font);transition:background .15s;flex-shrink:0;width:100%}
+.tf-run-btn:hover{background:#e07020}
+/* Detected */
+.tf-detected{padding:5px 14px;display:flex;gap:8px;align-items:center;border-top:1px solid var(--border);background:var(--bg);flex-shrink:0}
+.tf-det-lbl{font-size:.74rem;color:var(--muted)}
+.tf-det-val{font-size:.8rem;font-weight:700;color:var(--blue);font-family:var(--mono)}
+/* Stats */
+.tf-stats{padding:6px 14px;display:flex;gap:14px;border-top:1px solid var(--border);background:var(--bg);font-size:.76rem;color:var(--muted);font-family:var(--mono);flex-shrink:0}
+/* Script bar */
+.tf-script-bar{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);flex-shrink:0;flex-wrap:wrap}
+/* Output format pills */
+.tf-fmt-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s}
+.tf-fmt-pill:hover{border-color:var(--orange);color:var(--orange)}
+.tf-fmt-pill.on{background:var(--orange);color:var(--white);border-color:var(--orange)}
+/* Input type pills */
+.tf-input-type-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s;white-space:nowrap}
+.tf-input-type-pill:hover{border-color:var(--blue);color:var(--blue)}
+.tf-input-type-pill.on{background:var(--blue);color:var(--white);border-color:var(--blue)}
+/* Outbound delivery pills */
+.tf-out-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s;white-space:nowrap}
+.tf-out-pill:hover{border-color:var(--green);color:var(--green)}
+.tf-out-pill.on{background:var(--green);color:var(--white);border-color:var(--green)}
+/* imode containers */
+.imode{display:flex;flex-direction:column;flex:1;min-height:0}
+/* Drop zone */
+.tf-drop-zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;border:2px dashed var(--border2);border-radius:10px;padding:28px 14px;cursor:pointer;transition:all .2s;min-height:160px;text-align:center}
+.tf-drop-zone:hover,.tf-drop-zone.drag-over{border-color:var(--blue);background:var(--blue-light)}
+/* Outbound config areas — flex column when visible */
+#omode-api,#omode-mllp,#omode-sftp{display:none;flex-direction:column;gap:6px}
+#omode-api.show,#omode-mllp.show,#omode-sftp.show{display:flex!important}
+@@media(max-width:960px){.tf-main{grid-template-columns:1fr}.tf-maps-hdr{border-radius:10px}.tf-panel-maps{border-radius:10px;border-top:1px solid var(--border)}}
+</style>
+
+@section Scripts {
+<script src="~/js/channel-form.js" asp-append-version="true"></script>
+<script src="~/js/transformation.js" asp-append-version="true"></script>
+}

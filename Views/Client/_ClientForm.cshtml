@@ -1,0 +1,35 @@
+@model ClientVm
+<div asp-validation-summary="ModelOnly" class="alert alert-danger" role="alert"></div>
+<div class="form-grid-2">
+  <div class="form-field">
+    <label asp-for="Name"></label>
+    <input asp-for="Name" placeholder="General Hospital"/>
+    <span asp-validation-for="Name" class="field-error"></span>
+  </div>
+  <div class="form-field">
+    <label asp-for="Code"></label>
+    <input asp-for="Code" placeholder="GH001" maxlength="20" style="text-transform:uppercase" title="Short code — max 20 characters"/>
+    <span asp-validation-for="Code" class="field-error"></span>
+    <div class="field-hint">Unique short code (max 20 chars)</div>
+  </div>
+  <div class="form-field form-field-full">
+    <label asp-for="Description"></label>
+    <textarea asp-for="Description" rows="2" placeholder="Optional description"></textarea>
+  </div>
+  <div class="form-field">
+    <label asp-for="ContactEmail"></label>
+    <input asp-for="ContactEmail" type="email" placeholder="it@hospital.com"/>
+    <span asp-validation-for="ContactEmail" class="field-error"></span>
+  </div>
+  <div class="form-field">
+    <label asp-for="Phone"></label>
+    <input asp-for="Phone" placeholder="+1 555 000 0000" pattern="[0-9+\-\(\) ]{0,30}" title="Phone number: digits, spaces, +, -, ( ) only"/>
+    <span asp-validation-for="Phone" class="field-error"></span>
+  </div>
+  <div class="form-field">
+    <label class="check-label">
+      <input asp-for="IsActive" type="checkbox"/>
+      <span>Active</span>
+    </label>
+  </div>
+</div>
