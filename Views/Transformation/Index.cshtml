@@ -553,41 +553,181 @@ function onInputPasted() {
     window._mapDebounce = setTimeout(autoMapFields, 600);
 }
 
-// STEP 2 — Auto-map fields from input content based on chosen format
+// ── ProPM Standard Field Lookup ───────────────────────────────────────────────
+// Maps common client field names (XML tags, JSON keys, SQL columns, HL7 fields)
+// → ProPM standard XML node path → HL7 segment/field
+// ProPM is the certified standard intermediate model used by CareConnect.
+// Left column = client's field name; Middle = ProPM path (HL7 target for XML→HL7)
+
+const PROPM = [
+    // ── MessageHeader / MSH ───────────────────────────────────────────────────
+    {keys:['SendingApplication','sendingApplication','sending_application','MSH.3','MSH.3.1'],
+     propm:'MessageHeader/SendingApplication', seg:'MSH', hl7:'MSH.3.1', rule:'if not empty'},
+    {keys:['SendingFacility','sendingFacility','sending_facility','MSH.4','MSH.4.1'],
+     propm:'MessageHeader/SendingFacility', seg:'MSH', hl7:'MSH.4.1', rule:'if not empty'},
+    {keys:['ReceivingApplication','receivingApplication','MSH.5','MSH.5.1'],
+     propm:'MessageHeader/ReceivingApplication', seg:'MSH', hl7:'MSH.5.1', rule:'if not empty'},
+    {keys:['ReceivingFacility','receivingFacility','MSH.6','MSH.6.1'],
+     propm:'MessageHeader/ReceivingFacility', seg:'MSH', hl7:'MSH.6.1', rule:'if not empty'},
+    {keys:['MessageType','messageType','MsgType','MSH.9','MSH.9.1'],
+     propm:'MessageHeader/MessageType/Message', seg:'MSH', hl7:'MSH.9.1', rule:'ADT/SIU/etc'},
+    {keys:['SubMessage','EventType','eventType','MSH.9.2'],
+     propm:'MessageHeader/MessageType/SubMessage', seg:'MSH', hl7:'MSH.9.2', rule:'A04/A08/etc'},
+    {keys:['MessageControlId','messageControlId','ControlId','MSH.10','MSH.10.1'],
+     propm:'MessageHeader/MessageControlId', seg:'MSH', hl7:'MSH.10.1', rule:'if not empty'},
+    {keys:['DateTimeofMessage','DateOfMessage','MessageDate','MSH.7','MSH.7.1'],
+     propm:'MessageHeader/DateTimeofMessage', seg:'EVN', hl7:'EVN.2.1', rule:'DateUtil convert'},
+
+    // ── Patient Identity / PID ────────────────────────────────────────────────
+    {keys:['MedicalRecordNumber','MRN','mrn','PatientId','patient_id','PID.3','PID.3.1'],
+     propm:'DemographicEntity/Patient/Person/MedicalRecordNumber', seg:'PID', hl7:'PID.3.1', rule:'MRN'},
+    {keys:['LastName','last_name','surname','FamilyName','PID.5.1'],
+     propm:'DemographicEntity/Patient/Person/PersonName/LastName', seg:'PID', hl7:'PID.5.1', rule:'if not empty'},
+    {keys:['FirstName','first_name','GivenName','PID.5.2'],
+     propm:'DemographicEntity/Patient/Person/PersonName/FirstName', seg:'PID', hl7:'PID.5.2', rule:'if not empty'},
+    {keys:['MiddleName','middle_name','MiddleInitial','PID.5.3'],
+     propm:'DemographicEntity/Patient/Person/PersonName/MiddleName', seg:'PID', hl7:'PID.5.3', rule:'if not empty'},
+    {keys:['DateOfBirth','DOB','dob','BirthDate','birthdate','PID.7','PID.7.1'],
+     propm:'DemographicEntity/Patient/Person/DateOfBirth', seg:'PID', hl7:'PID.7.1', rule:'yyyyMMdd'},
+    {keys:['Gender','Sex','gender','sex','PID.8','PID.8.1'],
+     propm:'DemographicEntity/Patient/Person/Gender', seg:'PID', hl7:'PID.8.1', rule:'if not empty'},
+    {keys:['Race','RaceCode','race','PID.10','PID.10.1'],
+     propm:'DemographicEntity/Patient/Race/Code', seg:'PID', hl7:'PID.10[0].1', rule:'if Race exists'},
+    {keys:['StreetAddress','Address','address','Street','StreetAddress1','PID.11.1'],
+     propm:'DemographicEntity/Patient/Person/PersonAddress/StreetAddress1', seg:'PID', hl7:'PID.11.1', rule:'if not empty'},
+    {keys:['City','city','PID.11.3'],
+     propm:'DemographicEntity/Patient/Person/PersonAddress/City', seg:'PID', hl7:'PID.11.3', rule:'if not empty'},
+    {keys:['State','state','PID.11.4'],
+     propm:'DemographicEntity/Patient/Person/PersonAddress/State', seg:'PID', hl7:'PID.11.4', rule:'if not empty'},
+    {keys:['PostalCode','ZipCode','Zip','zip','postal_code','PID.11.5'],
+     propm:'DemographicEntity/Patient/Person/PersonAddress/PostalCode', seg:'PID', hl7:'PID.11.5', rule:'if not empty'},
+    {keys:['Country','country','PID.11.6'],
+     propm:'DemographicEntity/Patient/Person/PersonAddress/Country', seg:'PID', hl7:'PID.11.6', rule:'if not empty'},
+    {keys:['HomePhone','Phone','phone','PhoneNumber','PersonPhoneNumber','PID.13'],
+     propm:'DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number', seg:'PID', hl7:'PID.13', rule:'home phone'},
+    {keys:['WorkPhone','work_phone','PID.14'],
+     propm:'DemographicEntity/Patient/Person/PersonPhoneNumber[2]/Number', seg:'PID', hl7:'PID.14', rule:'work phone'},
+    {keys:['Email','email','EmailAddress','PID.13.4'],
+     propm:'DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress', seg:'PID', hl7:'PID.13.4', rule:'email'},
+    {keys:['MaritalStatus','marital_status','PID.16','PID.16.1'],
+     propm:'DemographicEntity/Patient/MaritalStatus', seg:'PID', hl7:'PID.16.1', rule:'if not empty'},
+    {keys:['AccountNumber','account_number','PID.18','PID.18.1'],
+     propm:'DemographicEntity/Patient/Account/AccountNumber', seg:'PID', hl7:'PID.18.1', rule:'account'},
+    {keys:['SSN','SSNumber','ssn','SocialSecurityNumber','PID.19','PID.19.1'],
+     propm:'DemographicEntity/Patient/SSNumber', seg:'PID', hl7:'PID.19.1', rule:'if not empty'},
+    {keys:['Ethnicity','EthnicityCode','ethnicity','PID.22','PID.22.1'],
+     propm:'DemographicEntity/Patient/EthnicityCode', seg:'PID', hl7:'PID.22.1', rule:'if not empty'},
+
+    // ── Patient Visit / PV1 ───────────────────────────────────────────────────
+    {keys:['PatientClass','patient_class','PV1.2','PV1.2.1'],
+     propm:'DemographicEntity/Patient/PatientClass', seg:'PV1', hl7:'PV1.2.1', rule:'if not empty'},
+    {keys:['AttendingDoctor','AttendingPhysician','attending','ProviderCode','PV1.7','PV1.7.1'],
+     propm:'DemographicEntity/Provider/ProviderAccount/ProviderCode', seg:'PV1', hl7:'PV1.7.1', rule:'attending'},
+    {keys:['ReferringDoctor','ReferringProvider','referring','PV1.8','PV1.8.1'],
+     propm:'DemographicEntity/ReferringProvider/.../Code', seg:'PV1', hl7:'PV1.8.1', rule:'referring'},
+    {keys:['PCP','PCPCode','PV1.9','PV1.9.1'],
+     propm:'DemographicEntity/PCP/PCPAccount/PCPCode', seg:'PV1', hl7:'PV1.9.1', rule:'PCP'},
+
+    // ── Insurance / IN1 ───────────────────────────────────────────────────────
+    {keys:['InsuranceCompanyCode','InsurerId','InsuranceId','IN1.3','IN1.3.1'],
+     propm:'IN/Insurance[n]/InsuranceCompanyCode', seg:'IN1', hl7:'IN1[n].3.1', rule:'loop'},
+    {keys:['InsuranceCompanyName','InsuranceName','PlanName','IN1.4','IN1.4.1'],
+     propm:'IN/Insurance[n]/InsuranceCompanyName', seg:'IN1', hl7:'IN1[n].4.1', rule:'loop'},
+    {keys:['PlanType','plan_type','IN1.15','IN1.15.1'],
+     propm:'IN/Insurance[n]/PlanType', seg:'IN1', hl7:'IN1[n].15.1', rule:'G/D/F'},
+    {keys:['RelationshiptoPatient','Relationship','IN1.17','IN1.17.1'],
+     propm:'IN/Insurance[n]/RelationshiptoPatient', seg:'IN1', hl7:'IN1[n].17.1', rule:'SELF/SPOUSE'},
+
+    // ── Appointment / SCH ─────────────────────────────────────────────────────
+    {keys:['AppointmentDateTime','ApptDateTime','appt_datetime','SCH.11.4'],
+     propm:'Appointment/AppointmentDateTime', seg:'SCH', hl7:'SCH.11.4', rule:'DateUtil ISO8601'},
+    {keys:['AppointmentStatus','ApptStatus','SCH.25','SCH.25.1'],
+     propm:'Appointment/AppointmentStatus', seg:'SCH', hl7:'SCH.25.1', rule:'if not empty'},
+    {keys:['Duration','appt_duration','SCH.11.3'],
+     propm:'Appointment/Duration', seg:'SCH', hl7:'SCH.11.3', rule:'if not empty'},
+
+    // ── Billing / FT1 ─────────────────────────────────────────────────────────
+    {keys:['ChargeDate','charge_date','ServiceDate','FT1.4'],
+     propm:'FT1/ChargeDate', seg:'FT1', hl7:'FT1.4', rule:'if not empty'},
+    {keys:['ChargeCode','charge_code','ProcedureCode','FT1.7','FT1.7.1'],
+     propm:'FT1/ChargeCode', seg:'FT1', hl7:'FT1.7.1', rule:'if not empty'},
+
+    // ── Lab / OBX ─────────────────────────────────────────────────────────────
+    {keys:['ObservationValue','result_value','ResultValue','OBX.5','OBX.5.1'],
+     propm:'OBX/ObservationValue', seg:'OBX', hl7:'OBX.5.1', rule:'if not empty'},
+    {keys:['ObservationId','test_code','TestCode','OBX.3','OBX.3.1'],
+     propm:'OBX/ObservationId', seg:'OBX', hl7:'OBX.3.1', rule:'if not empty'},
+    {keys:['Units','units','OBX.6','OBX.6.1'],
+     propm:'OBX/Units', seg:'OBX', hl7:'OBX.6.1', rule:'if not empty'},
+    {keys:['AbnormalFlag','abnormal_flag','OBX.8'],
+     propm:'OBX/AbnormalFlag', seg:'OBX', hl7:'OBX.8', rule:'if not empty'},
+];
+
+// Lookup: given a client field name, find the matching ProPM entry
+function lookupPropm(fieldName) {
+    const name = (fieldName || '').trim();
+    const nameLower = name.toLowerCase();
+    for (const entry of PROPM) {
+        for (const k of entry.keys) {
+            if (k.toLowerCase() === nameLower) return entry;
+        }
+    }
+    // Partial match — last word of field name vs keys
+    const last = name.split(/[\/\.\s_]/).pop().toLowerCase();
+    for (const entry of PROPM) {
+        for (const k of entry.keys) {
+            if (k.toLowerCase() === last) return entry;
+        }
+    }
+    return null;
+}
+
+// STEP 2 — Auto-map fields from input content to ProPM standard
 function autoMapFields() {
     const content = getActiveInputContent();
     if (!content || !content.trim()) return;
 
     const fmt = _selectedInputFmt;
-    let paths = [];
+    let mappings = [];   // [{clientField, propmPath, seg, hl7, rule}]
 
     try {
-        if (fmt === 'xml') {
-            paths = extractXmlPaths(content);
-        } else if (fmt === 'hl7v2') {
-            paths = extractHl7Paths(content);
-        } else if (fmt === 'json') {
-            paths = extractJsonPaths(content);
-        } else if (fmt === 'sql') {
-            paths = extractSqlColumns(content);
-        }
-    } catch(e) { return; }
+        if (fmt === 'xml')   mappings = parseXmlToPropm(content);
+        else if (fmt === 'hl7v2') mappings = parseHl7ToPropm(content);
+        else if (fmt === 'json')  mappings = parseJsonToPropm(content);
+        else if (fmt === 'sql')   mappings = parseSqlToPropm(content);
+    } catch(e) { console.warn('AutoMap error:', e); return; }
 
-    if (!paths.length) return;
+    if (!mappings.length) return;
 
-    // Only auto-add rows if the mapping table is empty
+    // Only auto-add rows if the mapping table is empty (don't clobber manual work)
     const tbody = document.getElementById('map-rows');
     if (!tbody) return;
-    if (tbody.querySelectorAll('tr').length > 0) {
-        // Already has rows — just update count, don't clobber
+    const existingRows = tbody.querySelectorAll('tr:not([data-placeholder])');
+    if (existingRows.length > 0 && !tbody.querySelector('td[colspan]')) {
         checkOutputUnlock();
         return;
     }
 
-    paths.forEach(p => {
-        addMappingRow(p.path, p.segment, p.field, 'if not empty');
+    // Clear placeholder row if present
+    tbody.innerHTML = '';
+
+    // For XML/JSON/SQL: left col = client field, right col = ProPM path (which maps to HL7)
+    // For HL7: left col = HL7 field reference, right col = ProPM path
+    mappings.forEach(m => {
+        addMappingRow(m.clientField, m.seg, m.propmPath, m.rule);
     });
-    updateMappingCount();
+
+    // Update column headers to reflect what the columns mean
+    const thS = document.getElementById('th-src');
+    const thT = document.getElementById('th-tgt');
+    if (fmt === 'hl7v2') {
+        if (thS) thS.textContent = 'HL7 Field (Client)';
+        if (thT) thT.textContent = 'ProPM Standard Path';
+    } else {
+        if (thS) thS.textContent = 'Client Field Name';
+        if (thT) thT.textContent = 'ProPM Standard Path → ' + (fmt === 'xml' ? 'HL7' : 'HL7');
+    }
+
     checkOutputUnlock();
 }
 
@@ -596,108 +736,108 @@ function getActiveInputContent() {
     const activePill = document.querySelector('.tf-input-type-pill.on');
     if (!activePill) return '';
     const itype = activePill.dataset.itype;
-    if (itype === 'paste') return (document.getElementById('tf-input') || {}).value || '';
-    if (itype === 'file')  return (document.getElementById('tf-file-preview') || {}).value || '';
+    if (itype === 'paste')  return (document.getElementById('tf-input') || {}).value || '';
+    if (itype === 'file')   return (document.getElementById('tf-file-preview') || {}).value || '';
     if (itype === 'apiurl') return (document.getElementById('tf-api-preview') || {}).value || '';
     return '';
 }
 
-// Parse XML paths from content
-function extractXmlPaths(xml) {
-    const paths = [];
-    const re = /<([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>([^<\n]{1,120})</g;
+// ── XML → ProPM ──────────────────────────────────────────────────────────────
+// Extracts leaf XML tags from client's XML and maps them to ProPM paths
+function parseXmlToPropm(xml) {
+    const mappings = [];
     const seen = new Set();
-    let m, idx = 0;
-    // Build simple parent/child path
-    const tagStack = [];
-    const lineRe = /<\/?([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>/g;
-    const textRe = /<([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>\s*([^<\s][^<]*?)\s*<\/\1>/g;
+    // Match leaf elements: <Tag>value</Tag>
+    const textRe = /<([A-Za-z][A-Za-z0-9_]*)(?:\s[^>]*)?>([^<]{1,200})<\/\1>/g;
+    let m;
     while ((m = textRe.exec(xml)) !== null) {
         const tag = m[1];
         if (seen.has(tag)) continue;
         seen.add(tag);
-        const seg = hl7SegForTag(tag);
-        paths.push({ path: tag, segment: seg.seg, field: seg.field });
-        if (paths.length >= 30) break;
+        const entry = lookupPropm(tag);
+        if (entry) {
+            mappings.push({ clientField: tag, propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
+        } else {
+            // Unknown tag — still add it, map to generic PID.3.1 as placeholder
+            mappings.push({ clientField: tag, propmPath: tag + ' (map to ProPM)', seg: 'PID', rule: 'map required' });
+        }
+        if (mappings.length >= 40) break;
     }
-    return paths;
+    return mappings;
 }
 
-// Map common XML tag names to HL7 segments
-function hl7SegForTag(tag) {
-    const map = {
-        SendingApplication:{seg:'MSH',field:'MSH.3.1'}, SendingFacility:{seg:'MSH',field:'MSH.4.1'},
-        ReceivingApplication:{seg:'MSH',field:'MSH.5.1'}, ReceivingFacility:{seg:'MSH',field:'MSH.6.1'},
-        MessageType:{seg:'MSH',field:'MSH.9.1'}, MessageControlId:{seg:'MSH',field:'MSH.10'},
-        PatientId:{seg:'PID',field:'PID.3.1'}, MRN:{seg:'PID',field:'PID.3.1'},
-        FirstName:{seg:'PID',field:'PID.5.2'}, LastName:{seg:'PID',field:'PID.5.1'},
-        DateOfBirth:{seg:'PID',field:'PID.7'}, DOB:{seg:'PID',field:'PID.7'},
-        Gender:{seg:'PID',field:'PID.8'}, Sex:{seg:'PID',field:'PID.8'},
-        Address:{seg:'PID',field:'PID.11.1'}, City:{seg:'PID',field:'PID.11.3'},
-        State:{seg:'PID',field:'PID.11.4'}, Zip:{seg:'PID',field:'PID.11.5'},
-        Phone:{seg:'PID',field:'PID.13.1'}, Email:{seg:'PID',field:'PID.13.4'},
-        SSN:{seg:'PID',field:'PID.19'}, Race:{seg:'PID',field:'PID.10.1'},
-        AttendingDoctor:{seg:'PV1',field:'PV1.7.1'}, AdmitDate:{seg:'PV1',field:'PV1.44'},
-        DischargeDate:{seg:'PV1',field:'PV1.45'}, PatientClass:{seg:'PV1',field:'PV1.2'},
-        InsurancePlan:{seg:'IN1',field:'IN1.4'}, InsuranceId:{seg:'IN1',field:'IN1.2'},
-        ChargeDate:{seg:'FT1',field:'FT1.4'}, ChargeCode:{seg:'FT1',field:'FT1.7.1'},
-    };
-    return map[tag] || { seg:'PID', field:'PID.3.1' };
-}
-
-// Parse HL7 v2 segment/field paths
-function extractHl7Paths(msg) {
-    const paths = [];
-    const lines = msg.split(/\r?\n/).filter(l => l.trim().length > 2);
+// ── HL7 v2 → ProPM ───────────────────────────────────────────────────────────
+// Reads existing HL7 segment fields and maps them to ProPM equivalents
+function parseHl7ToPropm(msg) {
+    const mappings = [];
+    const seen = new Set();
+    const lines = msg.split(/\r?\n/).filter(l => /^[A-Z]{3}\|/.test(l.trim()));
     lines.forEach(line => {
-        const seg = line.substring(0,3);
-        if (!/^[A-Z]{3}$/.test(seg)) return;
+        const seg = line.substring(0, 3);
         const fields = line.split('|');
         fields.forEach((val, fi) => {
             if (!val || !val.trim() || fi === 0) return;
+            const fnum = seg === 'MSH' ? fi + 1 : fi;
             const components = val.split('^');
             components.forEach((comp, ci) => {
                 if (!comp || !comp.trim()) return;
-                const fnum = seg === 'MSH' ? fi + 1 : fi;
-                const path = ci > 0 ? `${seg}.${fnum}.${ci+1}` : `${seg}.${fnum}`;
-                paths.push({ path: seg + '/' + path, segment: seg, field: path });
-                if (paths.length >= 30) return;
+                const hl7ref = ci > 0 ? `${seg}.${fnum}.${ci+1}` : `${seg}.${fnum}`;
+                if (seen.has(hl7ref)) return;
+                seen.add(hl7ref);
+                const entry = lookupPropm(hl7ref);
+                if (entry) {
+                    mappings.push({ clientField: hl7ref + ' (' + comp.trim().substring(0,30) + ')',
+                        propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
+                } else {
+                    mappings.push({ clientField: hl7ref,
+                        propmPath: hl7ref + ' (ProPM map needed)', seg, rule: 'if not empty' });
+                }
+                if (mappings.length >= 40) return;
             });
         });
-        if (paths.length >= 30) return;
+        if (mappings.length >= 40) return;
     });
-    return paths.slice(0,30);
+    return mappings.slice(0, 40);
 }
 
-// Parse JSON keys as paths
-function extractJsonPaths(json) {
-    const paths = [];
+// ── JSON → ProPM ─────────────────────────────────────────────────────────────
+function parseJsonToPropm(json) {
+    const mappings = [];
+    const seen = new Set();
     let obj;
-    try { obj = JSON.parse(json); } catch(e) { return paths; }
+    try { obj = JSON.parse(json); } catch(e) { return mappings; }
     function walk(o, prefix) {
-        if (paths.length >= 30) return;
-        Object.keys(o).forEach(k => {
+        if (mappings.length >= 40) return;
+        Object.keys(o || {}).forEach(k => {
             const v = o[k];
-            const p = prefix ? prefix + '/' + k : k;
+            const path = prefix ? prefix + '.' + k : k;
             if (v && typeof v === 'object' && !Array.isArray(v)) {
-                walk(v, p);
-            } else if (typeof v === 'string' || typeof v === 'number') {
-                const seg = hl7SegForTag(k);
-                paths.push({ path: p, segment: seg.seg, field: seg.field });
+                walk(v, path);
+            } else {
+                const leaf = k;
+                if (seen.has(leaf)) return;
+                seen.add(leaf);
+                const entry = lookupPropm(leaf) || lookupPropm(path);
+                if (entry) {
+                    mappings.push({ clientField: path, propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
+                } else {
+                    mappings.push({ clientField: path, propmPath: path + ' (map to ProPM)', seg: 'PID', rule: 'map required' });
+                }
             }
         });
     }
     walk(obj, '');
-    return paths;
+    return mappings;
 }
 
-// Parse SQL INSERT columns
-function extractSqlColumns(sql) {
+// ── SQL → ProPM ──────────────────────────────────────────────────────────────
+function parseSqlToPropm(sql) {
     const m = sql.match(/INSERT\s+INTO\s+\w+\s*\(([^)]+)\)/i);
     if (!m) return [];
-    return m[1].split(',').map(c => c.trim().replace(/[`'"]/g,'')).map(c => {
-        const seg = hl7SegForTag(c);
-        return { path: c, segment: seg.seg, field: seg.field };
+    return m[1].split(',').map(c => c.trim().replace(/[`'"]/g, '')).map(col => {
+        const entry = lookupPropm(col);
+        if (entry) return { clientField: col, propmPath: entry.propm, seg: entry.seg, rule: entry.rule };
+        return { clientField: col, propmPath: col + ' (map to ProPM)', seg: 'PID', rule: 'map required' };
     });
 }
 
