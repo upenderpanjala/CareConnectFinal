@@ -252,10 +252,11 @@
     <!-- RIGHT: Output -->
     <div class="tf-panel tf-io-panel" id="output-panel" style="position:relative">
         <!-- Output lock overlay — hidden once mappings exist -->
-        <div id="output-locked-overlay" style="position:absolute;inset:0;z-index:10;background:rgba(248,250,252,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border-radius:10px;backdrop-filter:blur(2px)">
+        <div id="output-locked-overlay" style="position:absolute;inset:0;z-index:10;background:rgba(248,250,252,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border-radius:10px;backdrop-filter:blur(2px)">
             <span style="font-size:2.2rem">&#x1F512;</span>
-            <span style="font-weight:700;color:var(--muted);font-size:.88rem;text-align:center;padding:0 20px">③ Output unlocks after field mappings are set</span>
-            <span style="font-size:.76rem;color:var(--muted);text-align:center;padding:0 24px">Paste or upload your message, then map the fields on the left</span>
+            <span style="font-weight:700;color:var(--muted);font-size:.88rem;text-align:center;padding:0 20px">③ Output unlocks after all field mappings are confirmed</span>
+            <span data-lock-msg style="font-size:.76rem;color:#D97706;font-weight:600;text-align:center;padding:0 24px;max-width:340px">Paste or upload your message, then map the fields on the left</span>
+            <span style="font-size:.7rem;color:var(--muted);text-align:center;padding:0 24px;max-width:340px">Every field with <strong style="color:#D97706">⚠</strong> must have a ProPM path before the output is generated</span>
         </div>
         <div class="tf-panel-head">
             <span class="tf-panel-title" id="out-label">&#x1F4E4; ③ Output</span>
@@ -714,7 +715,7 @@ function autoMapFields() {
     // For XML/JSON/SQL: left col = client field, right col = ProPM path (which maps to HL7)
     // For HL7: left col = HL7 field reference, right col = ProPM path
     mappings.forEach(m => {
-        addMappingRow(m.clientField, m.seg, m.propmPath, m.rule);
+        addMappingRow(m.clientField, m.seg, m.propmPath, m.rule, m.unresolved);
     });
 
     // Update column headers to reflect what the columns mean
@@ -758,8 +759,8 @@ function parseXmlToPropm(xml) {
         if (entry) {
             mappings.push({ clientField: tag, propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
         } else {
-            // Unknown tag — still add it, map to generic PID.3.1 as placeholder
-            mappings.push({ clientField: tag, propmPath: tag + ' (map to ProPM)', seg: 'PID', rule: 'map required' });
+            // Unknown tag — user must map manually
+            mappings.push({ clientField: tag, propmPath: '', seg: '?', rule: 'map required', unresolved: true });
         }
         if (mappings.length >= 40) break;
     }
@@ -790,7 +791,7 @@ function parseHl7ToPropm(msg) {
                         propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
                 } else {
                     mappings.push({ clientField: hl7ref,
-                        propmPath: hl7ref + ' (ProPM map needed)', seg, rule: 'if not empty' });
+                        propmPath: '', seg: '?', rule: 'map required', unresolved: true });
                 }
                 if (mappings.length >= 40) return;
             });
@@ -821,7 +822,7 @@ function parseJsonToPropm(json) {
                 if (entry) {
                     mappings.push({ clientField: path, propmPath: entry.propm, seg: entry.seg, rule: entry.rule });
                 } else {
-                    mappings.push({ clientField: path, propmPath: path + ' (map to ProPM)', seg: 'PID', rule: 'map required' });
+                    mappings.push({ clientField: path, propmPath: '', seg: '?', rule: 'map required', unresolved: true });
                 }
             }
         });
@@ -837,7 +838,7 @@ function parseSqlToPropm(sql) {
     return m[1].split(',').map(c => c.trim().replace(/[`'"]/g, '')).map(col => {
         const entry = lookupPropm(col);
         if (entry) return { clientField: col, propmPath: entry.propm, seg: entry.seg, rule: entry.rule };
-        return { clientField: col, propmPath: col + ' (map to ProPM)', seg: 'PID', rule: 'map required' };
+        return { clientField: col, propmPath: '', seg: '?', rule: 'map required', unresolved: true };
     });
 }
 
@@ -849,29 +850,95 @@ const SEG_COL_AUTO = {
     STF:'#DC2626',OBR:'#7C3AED',OBX:'#0369A1'
 };
 function escH(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-function addMappingRow(src, segCode, tgt, rule) {
+
+// unresolved = true means client field could not be matched to ProPM — user must fix it
+function addMappingRow(src, segCode, tgt, rule, unresolved) {
     const tbody = document.getElementById('map-rows');
     if (!tbody) return;
     const col = SEG_COL_AUTO[segCode] || '#6B7280';
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td class="tf-src">' + escH(src) + '</td>'
-        + '<td style="text-align:center;padding:4px 6px"><span class="tf-seg" style="background:' + col + '">' + escH(segCode) + '</span></td>'
-        + '<td class="tf-tgt">' + escH(tgt) + '</td>'
-        + '<td class="tf-rule">' + escH(rule) + '</td>';
+    if (unresolved) {
+        tr.setAttribute('data-unresolved', '1');
+        tr.style.background = '#FFF7ED'; // amber tint
+        // Show a warning badge + editable tgt so user can type the ProPM path
+        tr.innerHTML =
+            '<td class="tf-src" title="' + escH(src) + '">'
+            + '<span style="color:#D97706;font-weight:700;margin-right:4px" title="Map required">⚠</span>'
+            + escH(src) + '</td>'
+            + '<td style="text-align:center;padding:4px 6px">'
+            +   '<span class="tf-seg" style="background:#9CA3AF">?</span></td>'
+            + '<td class="tf-tgt">'
+            +   '<input type="text" data-unresolved-input="1" value="" placeholder="type ProPM path…" '
+            +   'style="width:100%;border:1px solid #D97706;border-radius:4px;padding:2px 6px;font-family:var(--mono);font-size:.74rem;background:#FFF7ED;color:#92400E" '
+            +   'oninput="resolveRow(this)" /></td>'
+            + '<td class="tf-rule" style="color:#D97706;font-style:italic">map required</td>';
+    } else {
+        tr.innerHTML =
+            '<td class="tf-src" title="' + escH(src) + '">' + escH(src) + '</td>'
+            + '<td style="text-align:center;padding:4px 6px"><span class="tf-seg" style="background:' + col + '">' + escH(segCode) + '</span></td>'
+            + '<td class="tf-tgt">' + escH(tgt) + '</td>'
+            + '<td class="tf-rule">' + escH(rule) + '</td>';
+    }
     tbody.appendChild(tr);
 }
 
-// STEP 3 — unlock output when there are mapping rows
+// When user types into an unresolved row's input, mark it resolved if non-empty
+function resolveRow(input) {
+    const tr = input.closest('tr');
+    if (!tr) return;
+    if (input.value.trim()) {
+        tr.removeAttribute('data-unresolved');
+        tr.style.background = '';
+        // freeze the value as a plain cell
+        const tgtCell = input.closest('td');
+        tgtCell.innerHTML = '<span class="tf-tgt">' + escH(input.value.trim()) + '</span>';
+        // update seg badge — guess from typed value (e.g. "PID.3.1" → "PID")
+        const segGuess = (input.value.trim().match(/^([A-Z]{2,3})\./)||[])[1] || '?';
+        const segCell = tr.querySelector('td:nth-child(2)');
+        if (segCell) {
+            const col2 = SEG_COL_AUTO[segGuess] || '#6B7280';
+            segCell.innerHTML = '<span class="tf-seg" style="background:' + col2 + '">' + segGuess + '</span>';
+        }
+        // mark rule
+        const ruleCell = tr.querySelector('td:last-child');
+        if (ruleCell) { ruleCell.style.color=''; ruleCell.style.fontStyle=''; ruleCell.textContent = 'if not empty'; }
+    }
+    checkOutputUnlock();
+}
+
+// STEP 3 — unlock output ONLY when: rows exist AND zero unresolved rows remain
 function checkOutputUnlock() {
     const tbody = document.getElementById('map-rows');
     const overlay = document.getElementById('output-locked-overlay');
     if (!tbody || !overlay) return;
-    const rows = tbody.querySelectorAll('tr');
-    const hasRows = rows.length > 0 && !tbody.querySelector('td[colspan]'); // ignore "No mappings" placeholder
-    overlay.style.display = hasRows ? 'none' : 'flex';
-    // Also update count badge
+
+    const allRows = tbody.querySelectorAll('tr');
+    const hasAnyRow = allRows.length > 0 && !tbody.querySelector('td[colspan]');
+    const unresolvedRows = tbody.querySelectorAll('tr[data-unresolved]');
+    const unresolvedCount = unresolvedRows.length;
+
+    // Update overlay message based on state
+    const msgEl = overlay.querySelector('[data-lock-msg]');
+    if (msgEl) {
+        if (!hasAnyRow) {
+            msgEl.textContent = 'Paste or upload your message, then map the fields on the left';
+        } else if (unresolvedCount > 0) {
+            msgEl.textContent = unresolvedCount + ' field' + (unresolvedCount > 1 ? 's' : '') + ' still need a ProPM mapping — fill them in above to continue';
+        } else {
+            msgEl.textContent = 'All fields mapped ✓';
+        }
+    }
+
+    const isUnlocked = hasAnyRow && unresolvedCount === 0;
+    overlay.style.display = isUnlocked ? 'none' : 'flex';
+
+    // Update count badge
     const cnt = document.getElementById('mapping-count');
-    if (cnt && hasRows) cnt.textContent = rows.length + ' rows';
+    if (cnt) {
+        if (!hasAnyRow) { cnt.textContent = ''; }
+        else if (unresolvedCount > 0) { cnt.textContent = (allRows.length - unresolvedCount) + '/' + allRows.length + ' mapped'; cnt.style.color = '#D97706'; }
+        else { cnt.textContent = allRows.length + ' rows ✓'; cnt.style.color = '#16A34A'; }
+    }
 }
 
 // Also hook into file upload — trigger auto-map after file loads
