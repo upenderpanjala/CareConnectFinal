@@ -162,28 +162,40 @@
     <!-- MIDDLE: Input -->
     <div class="tf-panel tf-io-panel">
         <div class="tf-panel-head">
-            <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; Input</span>
-            <button type="button" class="tf-icon-btn" onclick="loadSampleInput()">&#x21BA; Sample</button>
-            <button type="button" class="tf-icon-btn" onclick="clearInput()">&#x2715; Clear</button>
+            <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; ① Input — Select Format</span>
+            <button type="button" class="tf-icon-btn" id="btn-sample" onclick="loadSampleInput()" style="display:none">&#x21BA; Sample</button>
+            <button type="button" class="tf-icon-btn" id="btn-clear"  onclick="clearInput()"      style="display:none">&#x2715; Clear</button>
         </div>
 
-        <!-- ② Input type selector -->
-        <div id="input-type-bar" style="padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">Input as</span>
-            <span class="tf-input-type-pill on" data-itype="paste"    onclick="setInputType(this)">&#x270F; Paste</span>
-            <span class="tf-input-type-pill"    data-itype="file"     onclick="setInputType(this)">&#x1F4C2; File Upload</span>
-            <span class="tf-input-type-pill"    data-itype="hl7v2"    onclick="setInputType(this)">HL7 v2</span>
-            <span class="tf-input-type-pill"    data-itype="fhir"     onclick="setInputType(this)">FHIR R4 JSON</span>
-            <span class="tf-input-type-pill"    data-itype="json"     onclick="setInputType(this)">JSON</span>
-            <span class="tf-input-type-pill"    data-itype="sql"      onclick="setInputType(this)">SQL</span>
-            <span class="tf-input-type-pill"    data-itype="apiurl"   onclick="setInputType(this)">&#x1F310; API URL</span>
+        <!-- STEP 1: Input FORMAT selector (must pick before anything else) -->
+        <div id="input-fmt-bar" style="padding:10px 12px;border-bottom:2px solid var(--blue);background:var(--blue-light);display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:.72rem;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">① Choose input format:</span>
+            <span class="tf-ifmt-pill" data-fmt="xml"    onclick="chooseInputFormat(this)">XML</span>
+            <span class="tf-ifmt-pill" data-fmt="hl7v2"  onclick="chooseInputFormat(this)">HL7 v2</span>
+            <span class="tf-ifmt-pill" data-fmt="json"   onclick="chooseInputFormat(this)">JSON</span>
+            <span class="tf-ifmt-pill" data-fmt="sql"    onclick="chooseInputFormat(this)">SQL</span>
+            <span class="tf-ifmt-pill" data-fmt="apiurl" onclick="chooseInputFormat(this)">&#x1F310; API URL</span>
+        </div>
+
+        <!-- Locked overlay — shown until format is chosen -->
+        <div id="input-locked-overlay" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:30px;background:var(--bg);opacity:.6;user-select:none;pointer-events:none">
+            <span style="font-size:2.2rem">&#x1F512;</span>
+            <span style="font-weight:700;color:var(--muted);font-size:.88rem">Select an input format above to continue</span>
+        </div>
+
+        <!-- Input method sub-selector (paste vs file vs api) — shown after format chosen -->
+        <div id="input-type-bar" style="display:none;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);gap:5px;flex-wrap:wrap;align-items:center">
+            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">② Load via</span>
+            <span class="tf-input-type-pill on" data-itype="paste" onclick="setInputType(this)">&#x270F; Paste</span>
+            <span class="tf-input-type-pill"    data-itype="file"  onclick="setInputType(this)">&#x1F4C2; File Upload</span>
+            <span class="tf-input-type-pill" id="itype-apiurl-pill" data-itype="apiurl" onclick="setInputType(this)" style="display:none">&#x1F310; API URL</span>
         </div>
 
         <!-- PASTE / HL7v2 / FHIR / JSON / SQL — textarea -->
-        <div id="imode-paste" class="imode">
+        <div id="imode-paste" class="imode" style="display:none">
             <textarea id="tf-input" class="tf-code" spellcheck="false"
-                      placeholder="Paste ProPM XML, HL7 v2, FHIR R4 JSON, CareConnect JSON, or SQL INSERT here."
-                      oninput="autoDetect()"></textarea>
+                      placeholder="Paste your message here…"
+                      oninput="onInputPasted()"></textarea>
         </div>
 
         <!-- FILE UPLOAD -->
@@ -238,9 +250,15 @@
     </div>
 
     <!-- RIGHT: Output -->
-    <div class="tf-panel tf-io-panel">
+    <div class="tf-panel tf-io-panel" id="output-panel" style="position:relative">
+        <!-- Output lock overlay — hidden once mappings exist -->
+        <div id="output-locked-overlay" style="position:absolute;inset:0;z-index:10;background:rgba(248,250,252,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border-radius:10px;backdrop-filter:blur(2px)">
+            <span style="font-size:2.2rem">&#x1F512;</span>
+            <span style="font-weight:700;color:var(--muted);font-size:.88rem;text-align:center;padding:0 20px">③ Output unlocks after field mappings are set</span>
+            <span style="font-size:.76rem;color:var(--muted);text-align:center;padding:0 24px">Paste or upload your message, then map the fields on the left</span>
+        </div>
         <div class="tf-panel-head">
-            <span class="tf-panel-title" id="out-label">&#x1F4E4; Output</span>
+            <span class="tf-panel-title" id="out-label">&#x1F4E4; ③ Output</span>
             <span class="tf-badge" id="tf-status" style="display:none">&#x2713; OK</span>
             <button type="button" class="tf-icon-btn" id="copy-out-btn"
                     onclick="copyOutput()" style="display:none">&#x2B07; Copy</button>
@@ -435,6 +453,10 @@
 .tf-input-type-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s;white-space:nowrap}
 .tf-input-type-pill:hover{border-color:var(--blue);color:var(--blue)}
 .tf-input-type-pill.on{background:var(--blue);color:var(--white);border-color:var(--blue)}
+/* Input format pills (step 1) */
+.tf-ifmt-pill{background:var(--white);border:2px solid var(--blue);border-radius:7px;padding:5px 16px;font-size:.82rem;font-weight:700;color:var(--blue);cursor:pointer;transition:all .15s;white-space:nowrap}
+.tf-ifmt-pill:hover{background:var(--blue);color:var(--white)}
+.tf-ifmt-pill.on{background:var(--blue);color:var(--white);box-shadow:0 0 0 3px rgba(37,99,235,.22)}
 /* Outbound delivery pills */
 .tf-out-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:5px;padding:3px 11px;font-size:.77rem;font-weight:600;color:var(--muted);cursor:pointer;transition:all .15s;white-space:nowrap}
 .tf-out-pill:hover{border-color:var(--green);color:var(--green)}
@@ -453,4 +475,296 @@
 @section Scripts {
 <script src="~/js/channel-form.js" asp-append-version="true"></script>
 <script src="~/js/transformation.js" asp-append-version="true"></script>
+<script>
+// ── 3-Step Transformation Flow ────────────────────────────────────────────────
+
+let _selectedInputFmt = null;  // null = no format chosen yet
+
+// STEP 1 — user picks input format
+function chooseInputFormat(pill) {
+    document.querySelectorAll('.tf-ifmt-pill').forEach(p => p.classList.remove('on'));
+    pill.classList.add('on');
+    _selectedInputFmt = pill.dataset.fmt;
+
+    // Update panel title
+    const labels = { xml:'XML', hl7v2:'HL7 v2', json:'JSON', sql:'SQL', apiurl:'API URL' };
+    document.getElementById('ch-input-label').textContent = '📥 ① Input — ' + labels[_selectedInputFmt];
+
+    // Hide lock overlay, show method bar + paste area
+    document.getElementById('input-locked-overlay').style.display = 'none';
+    const typeBar = document.getElementById('input-type-bar');
+    typeBar.style.display = 'flex';
+
+    // Show API URL method pill only when apiurl format is chosen
+    document.getElementById('itype-apiurl-pill').style.display =
+        (_selectedInputFmt === 'apiurl') ? '' : 'none';
+
+    // If apiurl format, auto-switch to apiurl method
+    if (_selectedInputFmt === 'apiurl') {
+        const apipill = document.getElementById('itype-apiurl-pill');
+        document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
+        apipill.classList.add('on');
+        showImode('apiurl');
+    } else {
+        // Default to paste
+        document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
+        document.querySelector('[data-itype="paste"]').classList.add('on');
+        showImode('paste');
+    }
+
+    // Show sample/clear buttons
+    document.getElementById('btn-sample').style.display = '';
+    document.getElementById('btn-clear').style.display  = '';
+
+    // Update placeholder to match format
+    const placeholders = {
+        xml:    'Paste your XML message here…\n\n<MessageHeader>\n  <SendingApplication>...</SendingApplication>\n</MessageHeader>',
+        hl7v2:  'Paste your HL7 v2 message here…\n\nMSH|^~\\&|SendApp|SendFac|RecApp|RecFac|20240101||ADT^A01|MSG001|P|2.5',
+        json:   'Paste your JSON message here…\n\n{\n  "resourceType": "Patient",\n  "id": "example"\n}',
+        sql:    'Paste your SQL INSERT statement here…\n\nINSERT INTO Patients (MRN, FirstName, LastName) VALUES (\'12345\', \'John\', \'Doe\')',
+        apiurl: 'API endpoint response will appear here after fetch…'
+    };
+    const ta = document.getElementById('tf-input');
+    if (ta) ta.placeholder = placeholders[_selectedInputFmt] || 'Paste your message here…';
+}
+
+function showImode(mode) {
+    ['paste','file','apiurl'].forEach(m => {
+        const el = document.getElementById('imode-' + m);
+        if (el) el.style.display = (m === mode) ? (m === 'paste' ? 'flex' : 'flex') : 'none';
+    });
+}
+
+// Override setInputType to also call showImode
+const _origSetInputType = typeof setInputType === 'function' ? setInputType : null;
+function setInputType(pill) {
+    if (!_selectedInputFmt) return; // format not chosen yet
+    document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
+    pill.classList.add('on');
+    showImode(pill.dataset.itype);
+    if (_origSetInputType) _origSetInputType(pill);
+}
+
+// Called when user pastes/types in input box
+function onInputPasted() {
+    autoDetect();
+    // After a short delay, try to auto-map fields
+    clearTimeout(window._mapDebounce);
+    window._mapDebounce = setTimeout(autoMapFields, 600);
+}
+
+// STEP 2 — Auto-map fields from input content based on chosen format
+function autoMapFields() {
+    const content = getActiveInputContent();
+    if (!content || !content.trim()) return;
+
+    const fmt = _selectedInputFmt;
+    let paths = [];
+
+    try {
+        if (fmt === 'xml') {
+            paths = extractXmlPaths(content);
+        } else if (fmt === 'hl7v2') {
+            paths = extractHl7Paths(content);
+        } else if (fmt === 'json') {
+            paths = extractJsonPaths(content);
+        } else if (fmt === 'sql') {
+            paths = extractSqlColumns(content);
+        }
+    } catch(e) { return; }
+
+    if (!paths.length) return;
+
+    // Only auto-add rows if the mapping table is empty
+    const tbody = document.getElementById('map-rows');
+    if (!tbody) return;
+    if (tbody.querySelectorAll('tr').length > 0) {
+        // Already has rows — just update count, don't clobber
+        checkOutputUnlock();
+        return;
+    }
+
+    paths.forEach(p => {
+        addMappingRow(p.path, p.segment, p.field, 'if not empty');
+    });
+    updateMappingCount();
+    checkOutputUnlock();
+}
+
+// Get content from whichever input method is active
+function getActiveInputContent() {
+    const activePill = document.querySelector('.tf-input-type-pill.on');
+    if (!activePill) return '';
+    const itype = activePill.dataset.itype;
+    if (itype === 'paste') return (document.getElementById('tf-input') || {}).value || '';
+    if (itype === 'file')  return (document.getElementById('tf-file-preview') || {}).value || '';
+    if (itype === 'apiurl') return (document.getElementById('tf-api-preview') || {}).value || '';
+    return '';
+}
+
+// Parse XML paths from content
+function extractXmlPaths(xml) {
+    const paths = [];
+    const re = /<([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>([^<\n]{1,120})</g;
+    const seen = new Set();
+    let m, idx = 0;
+    // Build simple parent/child path
+    const tagStack = [];
+    const lineRe = /<\/?([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>/g;
+    const textRe = /<([A-Za-z][A-Za-z0-9_:]*)(?:\s[^>]*)?>\s*([^<\s][^<]*?)\s*<\/\1>/g;
+    while ((m = textRe.exec(xml)) !== null) {
+        const tag = m[1];
+        if (seen.has(tag)) continue;
+        seen.add(tag);
+        const seg = hl7SegForTag(tag);
+        paths.push({ path: tag, segment: seg.seg, field: seg.field });
+        if (paths.length >= 30) break;
+    }
+    return paths;
+}
+
+// Map common XML tag names to HL7 segments
+function hl7SegForTag(tag) {
+    const map = {
+        SendingApplication:{seg:'MSH',field:'MSH.3.1'}, SendingFacility:{seg:'MSH',field:'MSH.4.1'},
+        ReceivingApplication:{seg:'MSH',field:'MSH.5.1'}, ReceivingFacility:{seg:'MSH',field:'MSH.6.1'},
+        MessageType:{seg:'MSH',field:'MSH.9.1'}, MessageControlId:{seg:'MSH',field:'MSH.10'},
+        PatientId:{seg:'PID',field:'PID.3.1'}, MRN:{seg:'PID',field:'PID.3.1'},
+        FirstName:{seg:'PID',field:'PID.5.2'}, LastName:{seg:'PID',field:'PID.5.1'},
+        DateOfBirth:{seg:'PID',field:'PID.7'}, DOB:{seg:'PID',field:'PID.7'},
+        Gender:{seg:'PID',field:'PID.8'}, Sex:{seg:'PID',field:'PID.8'},
+        Address:{seg:'PID',field:'PID.11.1'}, City:{seg:'PID',field:'PID.11.3'},
+        State:{seg:'PID',field:'PID.11.4'}, Zip:{seg:'PID',field:'PID.11.5'},
+        Phone:{seg:'PID',field:'PID.13.1'}, Email:{seg:'PID',field:'PID.13.4'},
+        SSN:{seg:'PID',field:'PID.19'}, Race:{seg:'PID',field:'PID.10.1'},
+        AttendingDoctor:{seg:'PV1',field:'PV1.7.1'}, AdmitDate:{seg:'PV1',field:'PV1.44'},
+        DischargeDate:{seg:'PV1',field:'PV1.45'}, PatientClass:{seg:'PV1',field:'PV1.2'},
+        InsurancePlan:{seg:'IN1',field:'IN1.4'}, InsuranceId:{seg:'IN1',field:'IN1.2'},
+        ChargeDate:{seg:'FT1',field:'FT1.4'}, ChargeCode:{seg:'FT1',field:'FT1.7.1'},
+    };
+    return map[tag] || { seg:'PID', field:'PID.3.1' };
+}
+
+// Parse HL7 v2 segment/field paths
+function extractHl7Paths(msg) {
+    const paths = [];
+    const lines = msg.split(/\r?\n/).filter(l => l.trim().length > 2);
+    lines.forEach(line => {
+        const seg = line.substring(0,3);
+        if (!/^[A-Z]{3}$/.test(seg)) return;
+        const fields = line.split('|');
+        fields.forEach((val, fi) => {
+            if (!val || !val.trim() || fi === 0) return;
+            const components = val.split('^');
+            components.forEach((comp, ci) => {
+                if (!comp || !comp.trim()) return;
+                const fnum = seg === 'MSH' ? fi + 1 : fi;
+                const path = ci > 0 ? `${seg}.${fnum}.${ci+1}` : `${seg}.${fnum}`;
+                paths.push({ path: seg + '/' + path, segment: seg, field: path });
+                if (paths.length >= 30) return;
+            });
+        });
+        if (paths.length >= 30) return;
+    });
+    return paths.slice(0,30);
+}
+
+// Parse JSON keys as paths
+function extractJsonPaths(json) {
+    const paths = [];
+    let obj;
+    try { obj = JSON.parse(json); } catch(e) { return paths; }
+    function walk(o, prefix) {
+        if (paths.length >= 30) return;
+        Object.keys(o).forEach(k => {
+            const v = o[k];
+            const p = prefix ? prefix + '/' + k : k;
+            if (v && typeof v === 'object' && !Array.isArray(v)) {
+                walk(v, p);
+            } else if (typeof v === 'string' || typeof v === 'number') {
+                const seg = hl7SegForTag(k);
+                paths.push({ path: p, segment: seg.seg, field: seg.field });
+            }
+        });
+    }
+    walk(obj, '');
+    return paths;
+}
+
+// Parse SQL INSERT columns
+function extractSqlColumns(sql) {
+    const m = sql.match(/INSERT\s+INTO\s+\w+\s*\(([^)]+)\)/i);
+    if (!m) return [];
+    return m[1].split(',').map(c => c.trim().replace(/[`'"]/g,'')).map(c => {
+        const seg = hl7SegForTag(c);
+        return { path: c, segment: seg.seg, field: seg.field };
+    });
+}
+
+// Add a single mapping row into #map-rows (matches loadMsgTypeMappings format)
+const SEG_COL_AUTO = {
+    MSH:'#0369A1',EVN:'#7C3AED',PID:'#059669',PV1:'#D97706',
+    IN1:'#DC2626',IN2:'#B91C1C',GT1:'#0891B2',FT1:'#16A34A',
+    SCH:'#7C3AED',AIG:'#0369A1',AIL:'#D97706',AIP:'#059669',
+    STF:'#DC2626',OBR:'#7C3AED',OBX:'#0369A1'
+};
+function escH(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function addMappingRow(src, segCode, tgt, rule) {
+    const tbody = document.getElementById('map-rows');
+    if (!tbody) return;
+    const col = SEG_COL_AUTO[segCode] || '#6B7280';
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td class="tf-src">' + escH(src) + '</td>'
+        + '<td style="text-align:center;padding:4px 6px"><span class="tf-seg" style="background:' + col + '">' + escH(segCode) + '</span></td>'
+        + '<td class="tf-tgt">' + escH(tgt) + '</td>'
+        + '<td class="tf-rule">' + escH(rule) + '</td>';
+    tbody.appendChild(tr);
+}
+
+// STEP 3 — unlock output when there are mapping rows
+function checkOutputUnlock() {
+    const tbody = document.getElementById('map-rows');
+    const overlay = document.getElementById('output-locked-overlay');
+    if (!tbody || !overlay) return;
+    const rows = tbody.querySelectorAll('tr');
+    const hasRows = rows.length > 0 && !tbody.querySelector('td[colspan]'); // ignore "No mappings" placeholder
+    overlay.style.display = hasRows ? 'none' : 'flex';
+    // Also update count badge
+    const cnt = document.getElementById('mapping-count');
+    if (cnt && hasRows) cnt.textContent = rows.length + ' rows';
+}
+
+// Also hook into file upload — trigger auto-map after file loads
+const _origHandleUpload = typeof handleUpload === 'function' ? handleUpload : null;
+document.addEventListener('DOMContentLoaded', () => {
+    // Start: check lock state
+    checkOutputUnlock();
+
+    // After loadMsgTypeMappings runs (called by initTransformPage), re-check unlock
+    setTimeout(checkOutputUnlock, 300);
+
+    // Patch handleUpload to trigger automapping
+    const fileInput = document.getElementById('ch-upload-file');
+    if (fileInput) {
+        fileInput.addEventListener('change', () => {
+            clearTimeout(window._mapDebounce);
+            window._mapDebounce = setTimeout(autoMapFields, 800);
+        });
+    }
+    // Patch API preview
+    const apiPreview = document.getElementById('tf-api-preview');
+    if (apiPreview) {
+        apiPreview.addEventListener('input', () => {
+            clearTimeout(window._mapDebounce);
+            window._mapDebounce = setTimeout(autoMapFields, 600);
+        });
+    }
+
+    // Watch map-rows for mutations so output lock is always in sync
+    const tbody = document.getElementById('map-rows');
+    if (tbody) {
+        new MutationObserver(checkOutputUnlock).observe(tbody, { childList: true, subtree: true });
+    }
+});
+</script>
 }
