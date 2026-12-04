@@ -603,7 +603,8 @@ namespace CareConnect.Controllers
                         var clientDoc  = System.Xml.Linq.XDocument.Parse(trimmedInput);
                         var propmDoc   = XmlTemplateParser.RewriteClientXmlToProPM(clientDoc, vm.ClientMappings);
                         trimmedInput   = propmDoc.ToString();
-                        vm = vm with { RawInput = trimmedInput, ClientMappings = new() };
+                        vm.RawInput    = trimmedInput;
+                        vm.ClientMappings.Clear();
                     }
                     catch (Exception mapEx)
                     {
