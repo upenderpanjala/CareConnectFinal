@@ -546,6 +546,8 @@ document.addEventListener('DOMContentLoaded', function() {
     };
     // Render initial segments for default type (ADT)
     renderSegButtons('ADT');
+    // Apply initial direction (hides the redundant input-fmt-bar immediately)
+    _applyDirection();
 });
 
 // STEP 1 — user picks input format
@@ -646,6 +648,13 @@ function _applyDirection() {
     // Sync Input panel format pill to match the FROM side
     const inputPill = document.querySelector('.tf-ifmt-pill[data-fmt="' + cfg.inputFmt + '"]');
     if (inputPill) chooseInputFormat(inputPill);
+
+    // Hide the input format bar — direction FROM already defines the input format.
+    // Show a clean locked label instead so the panel doesn't show redundant buttons.
+    const fmtBar = document.getElementById('input-fmt-bar');
+    if (fmtBar) fmtBar.style.display = 'none';
+    const lbl = document.getElementById('ch-input-label');
+    if (lbl) lbl.textContent = '📥 ① Input — ' + DIR_LABELS[_dirFrom];
 }
 
 function setDirFrom(pill) {
