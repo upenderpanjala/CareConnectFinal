@@ -119,8 +119,8 @@ namespace CareConnect.Data
             // ── Auto-migrate: #12 LogLevel column ────────────────────────────────
             await ApplyLogLevelMigrationAsync(db);
 
-            // ── Auto-migrate: seed default demo channels if none exist (Bug 1 fix) ─
-            await ApplyDemoChannelsMigrationAsync(db);
+            // Demo channel seeding disabled — production mode, no dummy channels
+            // await ApplyDemoChannelsMigrationAsync(db);
 
             // Roles
             string[] roles = { "SuperAdmin", "ClientAdmin", "ChannelManager", "ReadOnly" };
@@ -167,8 +167,8 @@ namespace CareConnect.Data
                     await userManager.AddToRoleAsync(existingAdmin, "SuperAdmin");
             }
 
-            // ── GEN-01: Seed demo clients, users, channels, and message history ──
-            await SeedDemoDataAsync(db, userManager);
+            // GEN-01: Demo data seeding disabled — production mode, no dummy data
+            // await SeedDemoDataAsync(db, userManager);
         }
 
         // ══════════════════════════════════════════════════════════════════════

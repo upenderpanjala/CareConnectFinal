@@ -16,7 +16,7 @@
   <div style="display:flex;align-items:center;gap:14px;position:relative;z-index:1;">
     <div style="text-align:right">
       <div style="font-size:.7rem;color:rgba(255,255,255,.45);text-transform:uppercase;letter-spacing:.08em;font-weight:700">Data as of</div>
-      <div style="font-size:1rem;font-weight:700;color:rgba(255,255,255,.9);font-family:var(--mono)">@Model.AsOf.ToString("HH:mm") UTC</div>
+      <div style="font-size:1rem;font-weight:700;color:rgba(255,255,255,.9);font-family:var(--mono)" id="dash-asof-time">@Model.AsOf.ToString("HH:mm") EST</div>
     </div>
     <a href="/Dashboard" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:#fff;border-radius:var(--r-md);padding:7px 14px;font-size:.8rem;font-weight:600;text-decoration:none;transition:all .15s;display:flex;align-items:center;gap:5px;">
       ↻ Refresh
@@ -81,8 +81,8 @@
         @foreach (var m in Model.RecentMessages)
         {
           <tr>
-            @* #21: append UTC label so dashboard times are unambiguous *@
-            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
+            @* #21: append EST label so dashboard times are unambiguous *@
+            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") EST">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">EST</span></td>
             <td><span class="mono">@m.MessageType^@m.TriggerEvent</span></td>
             <td>@m.SendingFacility</td>
             <td class="mono">@(m.PatientMRN ?? "—")</td>

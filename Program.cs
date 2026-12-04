@@ -145,6 +145,11 @@ app.UseHsts();
 // Issue-10: Security headers on every response
 app.Use(async (ctx, next) =>
 {
+    // HIPAA: prevent PHI/HL7 data from being stored in browser or proxy caches
+    ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private";
+    ctx.Response.Headers["Pragma"]        = "no-cache";
+    ctx.Response.Headers["Expires"]       = "0";
+
     ctx.Response.Headers["X-Content-Type-Options"]    = "nosniff";
     ctx.Response.Headers["X-Frame-Options"]           = "SAMEORIGIN";
     ctx.Response.Headers["X-XSS-Protection"]          = "1; mode=block";
