@@ -616,7 +616,7 @@ function loadMsgTypeMappings(){
         updCnt();
     }
 
-    // ── Transformation page: renders into #map-rows as table rows ────
+    // ── Transformation page: renders into #map-rows as 5-column table ───
     var tbody=document.getElementById('map-rows');
     if(tbody){
         var SEG_COL={MSH:'#0369A1',EVN:'#7C3AED',PID:'#059669',PV1:'#D97706',
@@ -625,25 +625,98 @@ function loadMsgTypeMappings(){
             STF:'#DC2626',MFI:'#0891B2',PRA:'#16A34A',OBR:'#7C3AED',OBX:'#0369A1'};
         var html='';
         maps.forEach(function(r){
-            var src=rev?r.tgt:r.src;
-            var tgt=rev?r.src:r.tgt;
-            var col=SEG_COL[r.seg]||'#6B7280';
-            html+='<tr>'
-                +'<td class="tf-src">'+esc(src)+'</td>'
+            var propm=rev?r.tgt:r.src;   // ProPM path — always locked
+            var tgt  =rev?r.src:r.tgt;   // HL7/FHIR target — always locked
+            var col  =SEG_COL[r.seg]||'#6B7280';
+            // Client path: look up auto-parsed value if available, else empty placeholder
+            var clientPath = (window._clientPathMap && window._clientPathMap[propm]) || '';
+            html+='<tr data-propm="'+esc(propm)+'">'
+                // Col 1: client's own XML path — editable input
+                +'<td class="tf-client-col"><input type="text" class="tf-client-input" '
+                    +'value="'+esc(clientPath)+'" '
+                    +'placeholder="e.g. Patient/MRN" '
+                    +'title="Enter your XML node path that maps to this ProPM field" '
+                    +'onchange="updateClientPath(this)"/>'
+                +'</td>'
+                // Col 2: ProPM path — locked, blue mono
+                +'<td class="tf-src tf-propm-locked" title="ProPM Standard — certified by CareConnect">'+esc(propm)+'</td>'
+                // Col 3: segment badge
                 +'<td style="text-align:center;padding:4px 6px"><span class="tf-seg" style="background:'+col+'">'+r.seg+'</span></td>'
+                // Col 4: HL7/FHIR target — locked, green mono
                 +'<td class="tf-tgt">'+esc(tgt)+'</td>'
+                // Col 5: rule
                 +'<td class="tf-rule">'+esc(r.rule)+'</td>'
                 +'</tr>';
         });
-        tbody.innerHTML=html||'<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:12px">No mappings</td></tr>';
-        // Update th-src/th-tgt column headers on transformation page
-        var thS=document.getElementById('th-src'),thT=document.getElementById('th-tgt');
-        if(thS)thS.textContent=rev?'HL7 Segment.Field':'XML Node Path';
+        tbody.innerHTML=html||'<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:12px">No mappings</td></tr>';
+        // Column headers
+        var thC=document.getElementById('th-client'),thS=document.getElementById('th-src'),thT=document.getElementById('th-tgt');
+        if(thC)thC.textContent='Your XML Node Path';
+        if(thS)thS.textContent='ProPM XML Node Path';
         if(thT)thT.textContent=rev?'XML Node Path':'HL7 / FHIR Target';
-        // Update count badge
+        // Count badge
         var cnt=document.getElementById('mapping-count');
-        if(cnt)cnt.textContent=maps.length+' rows';
+        if(cnt)cnt.textContent=maps.length+' rows ✓';
     }
+}
+
+// Store client path edits keyed by ProPM path
+window._clientPathMap = window._clientPathMap || {};
+function updateClientPath(input){
+    var row=input.closest('tr');
+    if(row&&row.dataset.propm) window._clientPathMap[row.dataset.propm]=input.value.trim();
+}
+
+// Auto-parse client XML and populate the client path column
+function autoFillClientPaths(xmlText){
+    try{
+        var parser=new DOMParser();
+        var doc=parser.parseFromString(xmlText,'application/xml');
+        if(doc.querySelector('parsererror')) return; // not valid XML
+        // Extract all unique node paths from the client's XML
+        var paths={};
+        function walk(node,path){
+            if(node.nodeType===1){
+                var p=path?path+'/'+node.tagName:node.tagName;
+                var text=(node.children.length===0)?node.textContent.trim():'';
+                if(text) paths[node.tagName.toLowerCase()]=p; // keyed by lowercase tag name
+                Array.from(node.children).forEach(function(c){walk(c,p);});
+            }
+        }
+        walk(doc.documentElement,'');
+        window._clientXmlPaths=paths; // store for matching
+        // Now match against ProPM paths in the table
+        document.querySelectorAll('#map-rows tr[data-propm]').forEach(function(row){
+            var propm=row.dataset.propm;
+            // Last segment of ProPM path is the field name e.g. "MedicalRecordNumber"
+            var field=propm.split('/').pop().toLowerCase();
+            // Try exact match, then partial match
+            var match=paths[field];
+            if(!match){
+                // Try matching common aliases
+                var aliases={
+                    medicalrecordnumber:['mrn','patientid','patient_id','id'],
+                    lastname:['last_name','surname','familyname','lname'],
+                    firstname:['first_name','givenname','fname'],
+                    dateofbirth:['dob','birthdate','birth_date'],
+                    gender:['sex','gender'],
+                    streetaddress1:['address','street','address1'],
+                    city:['city'],state:['state'],postalcode:['zip','zipcode','postalcode'],
+                    sendingapplication:['sendingapp','sourceapp'],
+                    sendingfacility:['facility','sendingfacility','source']
+                };
+                var alts=aliases[field]||[];
+                for(var i=0;i<alts.length;i++){if(paths[alts[i]]){match=paths[alts[i]];break;}}
+            }
+            if(match){
+                var input=row.querySelector('.tf-client-input');
+                if(input&&!input.value){
+                    input.value=match;
+                    window._clientPathMap[propm]=match;
+                }
+            }
+        });
+    }catch(e){}
 }
 function addMapping(){var list=document.getElementById('mapping-list');if(!list)return;var row=document.createElement('div');row.className='ch-mrow';row.innerHTML='<input type="text" class="mono-in" placeholder="XML source path"/><span style="color:var(--orange);font-weight:700;text-align:center">&rarr;</span><input type="text" placeholder="HL7/FHIR target" class="mono-in"/><input type="text" placeholder="Transform rule" style="font-size:.73rem"/><button type="button" class="ch-btn-del" onclick="this.closest(\'.ch-mrow\').remove();updCnt()">&times;</button>';list.appendChild(row);updCnt();}
 function updCnt(){var c=document.getElementById('mapping-list'),b=document.getElementById('mapping-count');if(c&&b)b.textContent=c.querySelectorAll('.ch-mrow').length+' rows';}

@@ -242,12 +242,21 @@
 
     <!-- MIDDLE: Mapping table -->
     <div class="tf-panel tf-panel-maps">
+        <!-- Column legend -->
+        <div class="tf-map-legend">
+            <span class="tf-legend-client">Your XML Path <span class="tf-legend-hint">(editable — from your file)</span></span>
+            <span class="tf-legend-arrow">&#x2192;</span>
+            <span class="tf-legend-propm">ProPM Standard Path <span class="tf-legend-hint">(CareConnect certified)</span></span>
+            <span class="tf-legend-arrow">&#x2192;</span>
+            <span class="tf-legend-hl7">HL7 / FHIR Target</span>
+        </div>
         <div class="tf-map-wrap">
             <table class="tf-map-table">
                 <thead><tr>
-                    <th id="th-src">XML Node Path</th>
+                    <th id="th-client">Your XML Node Path</th>
+                    <th id="th-src">ProPM XML Node Path</th>
                     <th></th>
-                    <th id="th-tgt">HL7 Segment.Field</th>
+                    <th id="th-tgt">HL7 / FHIR Target</th>
                     <th>Rule</th>
                 </tr></thead>
                 <tbody id="map-rows"></tbody>
@@ -431,14 +440,30 @@
 .tf-badge-red{background:var(--red-light)!important;color:var(--red)!important}
 .tf-icon-btn{background:none;border:1.5px solid var(--border2);border-radius:5px;padding:3px 9px;font-size:.76rem;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap;flex-shrink:0}
 .tf-icon-btn:hover{border-color:var(--orange);color:var(--orange)}
+/* Mapping table legend */
+.tf-map-legend{display:flex;align-items:center;gap:8px;padding:7px 14px;background:linear-gradient(90deg,#EFF6FF,#F0FDF4);border-bottom:1.5px solid var(--border);font-size:.72rem;font-weight:700;flex-wrap:wrap;flex-shrink:0}
+.tf-legend-client{color:#B45309;background:#FEF3C7;border:1px solid #FCD34D;border-radius:5px;padding:2px 9px}
+.tf-legend-propm{color:var(--blue);background:var(--blue-light);border:1px solid #93C5FD;border-radius:5px;padding:2px 9px}
+.tf-legend-hl7{color:#16A34A;background:#F0FDF4;border:1px solid #86EFAC;border-radius:5px;padding:2px 9px}
+.tf-legend-arrow{color:var(--muted);font-size:.9rem}
+.tf-legend-hint{font-weight:400;color:var(--muted);font-size:.68rem}
 /* Mapping table */
 .tf-map-wrap{flex:1;overflow:auto}
 .tf-map-table{width:100%;border-collapse:collapse}
 .tf-map-table thead th{position:sticky;top:0;background:var(--bg2);padding:8px 10px;text-align:left;font-size:.69rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border-bottom:1.5px solid var(--border);z-index:2}
+.tf-map-table thead th:first-child{background:#FFFBEB;color:#B45309}
+.tf-map-table thead th:nth-child(2){background:#EFF6FF;color:var(--blue)}
 .tf-map-table tbody td{padding:5px 10px;border-bottom:1px solid var(--border);vertical-align:middle;font-size:.78rem}
 .tf-map-table tbody tr:hover td{background:var(--bg)}
 .tf-map-table tbody tr:last-child td{border-bottom:none}
-.tf-src{font-family:var(--mono);color:var(--blue);font-size:.74rem;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+/* Client path column — editable, amber tint */
+.tf-client-col{background:#FFFBEB;padding:4px 8px!important;min-width:140px}
+.tf-client-input{width:100%;border:1.5px solid #FCD34D;border-radius:5px;padding:3px 7px;font-family:var(--mono);font-size:.72rem;color:#92400E;background:#FFFBEB;outline:none;box-sizing:border-box}
+.tf-client-input:focus{border-color:#F59E0B;background:#fff}
+.tf-client-input::placeholder{color:#D97706;opacity:.6}
+/* ProPM column — locked, blue */
+.tf-src{font-family:var(--mono);color:var(--blue);font-size:.74rem;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.tf-propm-locked{background:#EFF6FF;cursor:default;user-select:all}
 .tf-tgt{font-family:var(--mono);color:#16A34A;font-size:.74rem;font-weight:600;white-space:nowrap}
 .tf-rule{font-size:.72rem;color:var(--muted)}
 .tf-seg{font-size:.64rem;font-weight:700;padding:2px 7px;border-radius:3px;color:#fff;white-space:nowrap;display:inline-block}
@@ -650,7 +675,15 @@ function onInputPasted() {
     autoDetect();
     // After a short delay, try to auto-map fields
     clearTimeout(window._mapDebounce);
-    window._mapDebounce = setTimeout(autoMapFields, 600);
+    window._mapDebounce = setTimeout(function(){
+        autoMapFields();
+        // If XML input, also auto-fill client path column
+        if (_selectedInputFmt === 'xml') {
+            var ta = document.getElementById('tf-input');
+            if (ta && ta.value.trim() && typeof autoFillClientPaths === 'function')
+                autoFillClientPaths(ta.value.trim());
+        }
+    }, 600);
 }
 
 // ── ProPM Standard Field Lookup ───────────────────────────────────────────────
