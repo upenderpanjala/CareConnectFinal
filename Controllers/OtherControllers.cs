@@ -557,7 +557,7 @@ namespace CareConnect.Controllers
             try
             {
                 if (string.IsNullOrWhiteSpace(vm?.RawInput))
-                    return Json(new RunTransformationResult { Success = false, ErrorMessage = "Input is empty — paste XML or HL7 v2, or click Sample." });
+                    return Json(new RunTransformationResult { Success = false, ErrorMessage = "Input is empty — paste your HL7 v2 or XML message to begin." });
 
                 // DEF-08: channelId=0 is a valid Preview-mode call — no channel required.
                 // Any other negative value is an error.
