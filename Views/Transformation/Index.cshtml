@@ -141,29 +141,13 @@
     </div>
 </div>
 
-<!-- Main 3-panel layout -->
+<!-- Main 3-panel layout: Input | Mapping | Output -->
 <div class="tf-main">
 
-    <!-- LEFT: Mapping table -->
-    <div class="tf-panel tf-panel-maps">
-        <div class="tf-map-wrap">
-            <table class="tf-map-table">
-                <thead><tr>
-                    <th id="th-src">XML Node Path</th>
-                    <th></th>
-                    <th id="th-tgt">HL7 Segment.Field</th>
-                    <th>Rule</th>
-                </tr></thead>
-                <tbody id="map-rows"></tbody>
-            </table>
-        </div>
-    </div>
-
-    <!-- MIDDLE: Input -->
+    <!-- LEFT: Input -->
     <div class="tf-panel tf-io-panel">
         <div class="tf-panel-head">
             <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; ① Input — Select Format</span>
-            <button type="button" class="tf-icon-btn" id="btn-sample" onclick="loadSampleInput()" style="display:none">&#x21BA; Sample</button>
             <button type="button" class="tf-icon-btn" id="btn-clear"  onclick="clearInput()"      style="display:none">&#x2715; Clear</button>
         </div>
 
@@ -247,6 +231,21 @@
             <span class="tf-det-val" id="tf-det-val"></span>
         </div>
         <button type="button" class="tf-run-btn" onclick="runSmartTransform()">&#x25B6; Transform (Preview)</button>
+    </div>
+
+    <!-- MIDDLE: Mapping table -->
+    <div class="tf-panel tf-panel-maps">
+        <div class="tf-map-wrap">
+            <table class="tf-map-table">
+                <thead><tr>
+                    <th id="th-src">XML Node Path</th>
+                    <th></th>
+                    <th id="th-tgt">HL7 Segment.Field</th>
+                    <th>Rule</th>
+                </tr></thead>
+                <tbody id="map-rows"></tbody>
+            </table>
+        </div>
     </div>
 
     <!-- RIGHT: Output -->
@@ -407,7 +406,7 @@
 .tf-maps-hdr{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--white);border:1px solid var(--border);border-radius:10px 10px 0 0;border-bottom:none;padding:10px 14px;box-shadow:var(--shadow-sm)}
 .tf-maps-title{font-size:.87rem;font-weight:700;color:var(--blue)}
 /* Main 3-panel grid */
-.tf-main{display:grid;grid-template-columns:2fr 1fr 1fr;gap:.85rem;min-height:480px;margin-top:0}
+.tf-main{display:grid;grid-template-columns:1fr 2fr 1fr;gap:.85rem;min-height:480px;margin-top:0}
 .tf-panel{background:var(--white);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow-sm)}
 .tf-panel-maps{border-radius:0 0 10px 10px;border-top:none;box-shadow:none}
 .tf-io-panel{min-width:0}
@@ -519,10 +518,10 @@ function chooseInputFormat(pill) {
 
     // Update placeholder to match format
     const placeholders = {
-        xml:    'Paste your XML message here…\n\n<MessageHeader>\n  <SendingApplication>...</SendingApplication>\n</MessageHeader>',
-        hl7v2:  'Paste your HL7 v2 message here…\n\nMSH|^~\\&|SendApp|SendFac|RecApp|RecFac|20240101||ADT^A01|MSG001|P|2.5',
-        json:   'Paste your JSON message here…\n\n{\n  "resourceType": "Patient",\n  "id": "example"\n}',
-        sql:    'Paste your SQL INSERT statement here…\n\nINSERT INTO Patients (MRN, FirstName, LastName) VALUES (\'12345\', \'John\', \'Doe\')',
+        xml:    'Paste your XML message here…',
+        hl7v2:  'Paste your HL7 v2 message here…',
+        json:   'Paste your JSON message here…',
+        sql:    'Paste your SQL INSERT statement here…',
         apiurl: 'API endpoint response will appear here after fetch…'
     };
     const ta = document.getElementById('tf-input');

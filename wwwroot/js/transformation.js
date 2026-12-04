@@ -957,33 +957,5 @@ var _tfSampleBase = (typeof loadSampleInput === 'function') ? loadSampleInput : 
 // Reassign as a var expression — expressions are NOT hoisted, so _tfSampleBase
 // was safely captured above before this assignment runs.
 loadSampleInput = function() {
-    var TF_SAMPLES = {
-        hl7v2: 'MSH|^~\\&|CARECONNECT|CCTEST_HOSP|DEST|DEST|20240615120000||ADT^A04|CC-20240615-001|P|2.5.1\r\nEVN|A04|20240615120000\r\nPID|1||ZZ200002^^^CCTEST_HOSP^MR||Smith^John^A||19801215|M|||123 Main St^^Austin^TX^78701||5125559876\r\nPV1|1|O|||||||7801^Williams^Sarah^^^Dr.',
-        fhir: JSON.stringify({ resourceType:'Bundle', type:'transaction', timestamp: new Date().toISOString(), entry:[{ resource:{ resourceType:'Patient', id:'ZZ200002', name:[{ use:'official', family:'Smith', given:['John'] }], gender:'male', birthDate:'1980-12-15' }, request:{ method:'PUT', url:'Patient/ZZ200002' } }] }, null, 2),
-        json: JSON.stringify({ messageType:'ADT', subMessage:'A04', sendingFacility:'CCTEST_HOSP', patient:{ mrn:'ZZ200002', lastName:'Smith', firstName:'John', dob:'19801215', gender:'M' } }, null, 2),
-        sql: "INSERT INTO hl7_messages (MessageType, SubMessage, SendingFacility, MRN, LastName, FirstName)\nVALUES ('ADT', 'A04', 'CCTEST_HOSP', 'ZZ200002', 'Smith', 'John');"
-    };
-
-    var ta = document.getElementById('tf-input');
-    var curType = (typeof _curInputType !== 'undefined') ? _curInputType : 'hl7v2';
-
-    if (curType === 'file') {
-        var fp = document.getElementById('tf-file-preview');
-        if (fp) fp.value = TF_SAMPLES['hl7v2'];
-        return;
-    }
-
-    var sample = TF_SAMPLES[curType];
-    if (!sample) {
-        // For 'paste' / 'apiurl' modes fall back to the channel-form version
-        // via the saved reference — never via the global name (which now points
-        // here, not channel-form).
-        if (_tfSampleBase) { _tfSampleBase(); return; }
-        sample = TF_SAMPLES['hl7v2'];
-    }
-
-    if (ta) {
-        ta.value = sample;
-        if (typeof autoDetect === 'function') autoDetect();
-    }
+    // Sample data removed — paste your own message
 }

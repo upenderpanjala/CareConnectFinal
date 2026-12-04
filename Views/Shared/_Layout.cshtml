@@ -108,7 +108,7 @@
           <span class="engine-dot"></span>
           Engine Live
         </div>
-        <div class="topbar-clock" id="topbar-clock">--:-- UTC</div>
+        <div class="topbar-clock" id="topbar-clock">--:-- EST</div>
       </div>
     </header>
 
@@ -135,15 +135,20 @@ else
 <script src="~/js/site.js" asp-append-version="true"></script>
 @RenderSection("Scripts", required: false)
 @* Build stamp *@
-<div class="version-stamp">v41 · CareConnect · @DateTime.UtcNow.ToString("yyyy-MM-dd") UTC</div>
+<div class="version-stamp">v41 · CareConnect · @DateTime.UtcNow.ToString("yyyy-MM-dd")</div>
 <script>
 (function(){
   function tick(){
     var n=new Date();
     var pad=function(x){return x<10?'0'+x:x};
-    var s=pad(n.getUTCHours())+':'+pad(n.getUTCMinutes())+':'+pad(n.getUTCSeconds())+' UTC';
+    // Eastern Time: UTC-5 (EST) or UTC-4 (EDT) — use Intl for automatic DST handling
+    var est=new Date(n.toLocaleString('en-US',{timeZone:'America/New_York'}));
+    var h=est.getHours(),m=est.getMinutes(),s=est.getSeconds();
+    // Determine EST vs EDT label
+    var tzLabel=n.toLocaleString('en-US',{timeZone:'America/New_York',timeZoneName:'short'}).split(' ').pop();
+    var str=pad(h)+':'+pad(m)+':'+pad(s)+' '+tzLabel;
     var el=document.getElementById('topbar-clock');
-    if(el)el.textContent=s;
+    if(el)el.textContent=str;
   }
   tick();
   setInterval(tick,1000);
