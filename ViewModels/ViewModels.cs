@@ -325,6 +325,15 @@ namespace CareConnect.ViewModels
         public string MessageType  { get; set; } = "ADT";
         public string Direction    { get; set; } = "xml2hl7";
         public string OutputFormat { get; set; } = "HL7v2";
+
+        /// <summary>
+        /// Client-to-ProPM path mappings from the mapping table.
+        /// Key = ProPM XML node path (e.g. "DemographicEntity/Patient/Person/MedicalRecordNumber")
+        /// Value = client's own XML node path (e.g. "Patient/MRN")
+        /// When provided and InputType=XML, the engine rewrites the client XML into ProPM format
+        /// before transformation. ProPM is always the certified intermediate model.
+        /// </summary>
+        public Dictionary<string, string> ClientMappings { get; set; } = new();
     }
 
     // ── Run result returned to client ─────────────────────────────────────────

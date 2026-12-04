@@ -589,6 +589,29 @@ namespace CareConnect.Controllers
                     { return Json(new RunTransformationResult { Success = false, ErrorMessage = "Invalid XML: " + xe.Message }); }
                 }
 
+                // CLIENT-MAPPING: If the client provided their own XML path mappings, rewrite their XML
+                // to ProPM format before the engine runs. This applies to ALL output formats (HL7, FHIR, JSON, SQL)
+                // because ProPM is always the certified intermediate — client XML is just the input bridge.
+                // Auto-match is maximised server-side; any path the client left blank is skipped (engine uses
+                // whatever ProPM structure is already present). Client must manually fix any unmatched paths.
+                if (trimmedInput.StartsWith("<")
+                    && vm.ClientMappings != null
+                    && vm.ClientMappings.Count > 0)
+                {
+                    try
+                    {
+                        var clientDoc  = System.Xml.Linq.XDocument.Parse(trimmedInput);
+                        var propmDoc   = XmlTemplateParser.RewriteClientXmlToProPM(clientDoc, vm.ClientMappings);
+                        trimmedInput   = propmDoc.ToString();
+                        vm = vm with { RawInput = trimmedInput, ClientMappings = new() };
+                    }
+                    catch (Exception mapEx)
+                    {
+                        return Json(new RunTransformationResult { Success = false,
+                            ErrorMessage = "Client XML path mapping failed: " + mapEx.Message });
+                    }
+                }
+
                 // H8: Validate direction parameter
             var validDirs = new[]{"xml2hl7","xml2fhir","xml2json","xml2sql","hl72xml","hl72fhir","hl72json","hl72sql"};
             if (!string.IsNullOrEmpty(vm!.Direction) && !validDirs.Contains(vm.Direction))

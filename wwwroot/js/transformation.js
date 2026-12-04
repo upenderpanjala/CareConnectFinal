@@ -427,12 +427,13 @@ function runOnChannel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': getAntiForgeryToken() },
         body: JSON.stringify({
-            channelId:    channelId,
-            rawInput:     input,
-            inputType:    (input.trimStart().startsWith('MSH') ? 'HL7v2' : 'XML'),
-            messageType:  curType,
-            direction:    curDir,
-            outputFormat: curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2'
+            channelId:      channelId,
+            rawInput:       input,
+            inputType:      (input.trimStart().startsWith('MSH') ? 'HL7v2' : 'XML'),
+            messageType:    curType,
+            direction:      curDir,
+            outputFormat:   curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2',
+            clientMappings: window._clientPathMap || {}
         })
     })
     .then(function(r){ return r.json(); })
@@ -576,12 +577,13 @@ function runSmartTransform() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': getAntiForgeryToken() },
         body: JSON.stringify({
-            channelId:    0,
-            rawInput:     input,
-            inputType:    previewInputType,
-            messageType:  curType,
-            direction:    curDir,
-            outputFormat: previewOutputFmt
+            channelId:      0,
+            rawInput:       input,
+            inputType:      previewInputType,
+            messageType:    curType,
+            direction:      curDir,
+            outputFormat:   previewOutputFmt,
+            clientMappings: window._clientPathMap || {}
         })
     })
     .then(function(r){ return r.json(); })
@@ -852,12 +854,13 @@ function runOnChannel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': getAntiForgeryToken() },
         body: JSON.stringify({
-            channelId:    channelId,
-            rawInput:     input,
-            inputType:    getInputFormatForServer(),
-            messageType:  curType,
-            direction:    curDir,
-            outputFormat: outputFmt
+            channelId:      channelId,
+            rawInput:       input,
+            inputType:      getInputFormatForServer(),
+            messageType:    curType,
+            direction:      curDir,
+            outputFormat:   outputFmt,
+            clientMappings: window._clientPathMap || {}
         })
     })
     .then(function(r){ return r.json(); })

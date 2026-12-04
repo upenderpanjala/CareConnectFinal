@@ -65,6 +65,42 @@ namespace CareConnect.Services
             catch { return new(); }
         }
 
+        /// <summary>
+        /// Rewrite a client's own XML into ProPM Standard format using the mapping table.
+        /// Key = ProPM path, Value = client's XML path.
+        /// Only mapped fields are written; unmapped fields are omitted.
+        /// The result is a valid ProPM <Mainroot> document the engine can process directly.
+        /// </summary>
+        public static XDocument RewriteClientXmlToProPM(XDocument clientDoc, Dictionary<string, string> mappings)
+        {
+            var root = new XElement("Mainroot");
+            foreach (var kv in mappings)
+            {
+                var propmPath  = kv.Key.Trim();    // e.g. DemographicEntity/Patient/Person/MedicalRecordNumber
+                var clientPath = kv.Value.Trim();  // e.g. Patient/MRN
+                if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
+
+                // Read value from client XML using their path
+                var value = GetValue(clientDoc, clientPath);
+                if (string.IsNullOrEmpty(value)) continue;
+
+                // Write into ProPM structure, creating intermediate elements as needed
+                var parts = propmPath.Split('/');
+                XElement cur = root;
+                for (int i = 0; i < parts.Length - 1; i++)
+                {
+                    var existing = cur.Element(parts[i]);
+                    if (existing == null) { existing = new XElement(parts[i]); cur.Add(existing); }
+                    cur = existing;
+                }
+                // Set leaf value — if element exists, overwrite; otherwise create
+                var leaf = cur.Element(parts[^1]);
+                if (leaf == null) cur.Add(new XElement(parts[^1], value));
+                else leaf.Value = value;
+            }
+            return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        }
+
         /// <summary>Detect ADT/SIU/MFN/DFT from MessageHeader or MSH segment.</summary>
         public static (string msgType, string subType) DetectMessageType(XDocument doc)
         {
