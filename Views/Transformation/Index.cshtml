@@ -37,23 +37,37 @@
     </div>
 </div>
 
-<!-- ① DIRECTION -->
+<!-- ① DIRECTION + ② MESSAGE TYPE — unified config card -->
 <div class="tf-ctrl-bar">
+    <!-- Row 1: Direction as FROM → TO dropdowns -->
     <div class="tf-ctrl-group">
         <span class="tf-ctrl-lbl">&#x31; Direction</span>
-        <div class="tf-dir-group" id="dir-btns">
-            <button type="button" class="tf-dir-btn on" data-dir="xml2hl7"  onclick="setDir(this)">XML &#x2192; HL7 v2</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72xml"  onclick="setDir(this)">HL7 v2 &#x2192; XML</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2fhir" onclick="setDir(this)">XML &#x2192; FHIR R4</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2json" onclick="setDir(this)">XML &#x2192; JSON</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2sql"  onclick="setDir(this)">XML &#x2192; SQL</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72fhir" onclick="setDir(this)">HL7 v2 &#x2192; FHIR R4</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72json" onclick="setDir(this)">HL7 v2 &#x2192; JSON</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72sql"  onclick="setDir(this)">HL7 v2 &#x2192; SQL</button>
+        <div class="tf-dir-flow">
+            <div class="tf-dir-col">
+                <div class="tf-dir-col-lbl">FROM</div>
+                <div class="tf-dir-pill-group" id="dir-from-btns">
+                    <button type="button" class="tf-dir-pill on" data-from="xml"   onclick="setDirFrom(this)">XML</button>
+                    <button type="button" class="tf-dir-pill"   data-from="hl7v2"  onclick="setDirFrom(this)">HL7 v2</button>
+                </div>
+            </div>
+            <div class="tf-dir-arrow">&#x2192;</div>
+            <div class="tf-dir-col">
+                <div class="tf-dir-col-lbl">TO</div>
+                <div class="tf-dir-pill-group" id="dir-to-btns">
+                    <button type="button" class="tf-dir-pill on" data-to="hl7v2"  onclick="setDirTo(this)">HL7 v2</button>
+                    <button type="button" class="tf-dir-pill"    data-to="xml"    onclick="setDirTo(this)">XML</button>
+                    <button type="button" class="tf-dir-pill"    data-to="fhir"   onclick="setDirTo(this)">FHIR R4</button>
+                    <button type="button" class="tf-dir-pill"    data-to="json"   onclick="setDirTo(this)">JSON</button>
+                    <button type="button" class="tf-dir-pill"    data-to="sql"    onclick="setDirTo(this)">SQL</button>
+                </div>
+            </div>
+            <!-- Active direction badge -->
+            <div class="tf-dir-badge" id="tf-dir-badge">XML &#x2192; HL7 v2</div>
         </div>
     </div>
-    <div class="tf-ctrl-group" style="margin-top:6px">
-        <span class="tf-ctrl-lbl">&#x32; Message Type</span>
+    <!-- Row 2: Message type -->
+    <div class="tf-ctrl-group" style="margin-top:8px">
+        <span class="tf-ctrl-lbl">&#x32; Msg Type</span>
         <div class="tf-type-group" id="type-btns">
             <button type="button" class="tf-type-btn on" data-type="ADT" onclick="selectMsgType(this)">ADT A04/A08</button>
             <button type="button" class="tf-type-btn"    data-type="SIU" onclick="selectMsgType(this)">SIU S12/S14/S15</button>
@@ -129,15 +143,8 @@
     <button type="button" class="tf-icon-btn" onclick="addMapping()">+ Row</button>
     <button type="button" class="tf-icon-btn" onclick="loadMsgTypeMappings()">&#x21BA; Reload</button>
     <button type="button" class="tf-icon-btn" onclick="copyMappingsCSV()">&#x2B07; CSV</button>
-    <div style="margin-left:auto;display:flex;gap:5px">
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('MSH')">MSH</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('EVN')">EVN</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('PID')">PID</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('PV1')">PV1</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('IN1')">IN1</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('FT1')">FT1</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('SCH')">SCH</button>
-        <button type="button" class="tf-icon-btn" onclick="insertSeg('STF')">STF</button>
+    <div style="margin-left:auto;display:flex;gap:5px" id="seg-btn-group">
+        <!-- Segment buttons are injected by renderSegButtons() when message type changes -->
     </div>
 </div>
 
@@ -358,11 +365,18 @@
 .tf-ctrl-bar{background:var(--white);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin-bottom:.85rem;box-shadow:var(--shadow-sm)}
 .tf-ctrl-group{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .tf-ctrl-lbl{font-size:.74rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;min-width:100px;white-space:nowrap}
-/* Direction buttons */
-.tf-dir-group,.tf-type-group{display:flex;gap:6px;flex-wrap:wrap}
-.tf-dir-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:6px 16px;font-size:.82rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
-.tf-dir-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
-.tf-dir-btn.on{background:var(--blue);color:var(--white);border-color:var(--blue);font-weight:700}
+/* Direction FROM → TO layout */
+.tf-dir-flow{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.tf-dir-col{display:flex;flex-direction:column;gap:5px}
+.tf-dir-col-lbl{font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.tf-dir-pill-group{display:flex;gap:5px;flex-wrap:wrap}
+.tf-dir-pill{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:6px 18px;font-size:.83rem;font-weight:600;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
+.tf-dir-pill:hover{border-color:var(--blue);color:var(--blue);background:var(--white)}
+.tf-dir-pill.on{background:var(--blue);color:var(--white);border-color:var(--blue)}
+.tf-dir-arrow{font-size:1.4rem;color:var(--blue);font-weight:700;padding:0 4px;margin-top:14px}
+.tf-dir-badge{background:var(--blue);color:#fff;border-radius:8px;padding:5px 16px;font-size:.82rem;font-weight:700;white-space:nowrap;margin-top:14px;letter-spacing:.01em}
+/* Message type buttons */
+.tf-type-group{display:flex;gap:6px;flex-wrap:wrap}
 /* Message type buttons */
 .tf-type-btn{background:var(--bg2);border:1.5px solid var(--border2);border-radius:7px;padding:5px 14px;font-size:.81rem;font-weight:500;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap}
 .tf-type-btn:hover{border-color:var(--orange);color:var(--orange);background:var(--white)}
@@ -480,6 +494,35 @@
 
 let _selectedInputFmt = null;  // null = no format chosen yet
 
+// ── Segments per message type ─────────────────────────────────────────────────
+const SEG_BY_TYPE = {
+    ADT: ['MSH','EVN','PID','PV1','IN1','IN2','GT1','NK1'],
+    SIU: ['MSH','SCH','PID','PV1','RGS','AIS','AIG','AIL'],
+    MFN: ['MSH','MFI','MFE','STF','PRA','LDP'],
+    DFT: ['MSH','EVN','PID','PV1','FT1','PR1','DG1'],
+    ORU: ['MSH','PID','PV1','OBR','OBX','NTE','SPM'],
+};
+
+function renderSegButtons(type) {
+    const grp = document.getElementById('seg-btn-group');
+    if (!grp) return;
+    const segs = SEG_BY_TYPE[type] || ['MSH','EVN','PID','PV1'];
+    grp.innerHTML = segs.map(s =>
+        `<button type="button" class="tf-icon-btn" onclick="insertSeg('${s}')">${s}</button>`
+    ).join('');
+}
+
+// Hook into selectMsgType — wrap it after channel-form.js defines it
+document.addEventListener('DOMContentLoaded', function() {
+    const _origSelectMsgType = window.selectMsgType;
+    window.selectMsgType = function(btn) {
+        if (_origSelectMsgType) _origSelectMsgType(btn);
+        renderSegButtons(btn.dataset.type);
+    };
+    // Render initial segments for default type (ADT)
+    renderSegButtons('ADT');
+});
+
 // STEP 1 — user picks input format
 function chooseInputFormat(pill) {
     document.querySelectorAll('.tf-ifmt-pill').forEach(p => p.classList.remove('on'));
@@ -542,6 +585,64 @@ function setInputType(pill) {
     pill.classList.add('on');
     showImode(pill.dataset.itype);
     if (_origSetInputType) _origSetInputType(pill);
+}
+
+// ── Direction FROM / TO handlers ─────────────────────────────────────────────
+// Maps from+to → { dir (passed to setDir), inputFmt for Input panel }
+const DIR_MAP = {
+    'xml+hl7v2':  { dir:'xml2hl7',  inputFmt:'xml'   },
+    'xml+xml':    { dir:'xml2hl7',  inputFmt:'xml'   },
+    'xml+fhir':   { dir:'xml2fhir', inputFmt:'xml'   },
+    'xml+json':   { dir:'xml2json', inputFmt:'xml'   },
+    'xml+sql':    { dir:'xml2sql',  inputFmt:'xml'   },
+    'hl7v2+xml':  { dir:'hl72xml',  inputFmt:'hl7v2' },
+    'hl7v2+fhir': { dir:'hl72fhir', inputFmt:'hl7v2' },
+    'hl7v2+json': { dir:'hl72json', inputFmt:'hl7v2' },
+    'hl7v2+sql':  { dir:'hl72sql',  inputFmt:'hl7v2' },
+    'hl7v2+hl7v2':{ dir:'hl72xml',  inputFmt:'hl7v2' },
+};
+const DIR_LABELS = {
+    xml:'XML', hl7v2:'HL7 v2', fhir:'FHIR R4', json:'JSON', sql:'SQL'
+};
+let _dirFrom = 'xml', _dirTo = 'hl7v2';
+
+function _applyDirection() {
+    const key = _dirFrom + '+' + _dirTo;
+    const cfg = DIR_MAP[key] || { dir:'xml2hl7', inputFmt:'xml' };
+
+    // Update direction badge
+    const badge = document.getElementById('tf-dir-badge');
+    if (badge) badge.innerHTML = DIR_LABELS[_dirFrom] + ' &#x2192; ' + DIR_LABELS[_dirTo];
+
+    // Sync underlying setDir (channel-form.js)
+    const dirBtn = document.querySelector('.tf-dir-btn[data-dir="' + cfg.dir + '"]');
+    if (dirBtn && typeof setDir === 'function') setDir(dirBtn);
+
+    // Sync Input panel format pill to match the FROM side
+    const inputPill = document.querySelector('.tf-ifmt-pill[data-fmt="' + cfg.inputFmt + '"]');
+    if (inputPill) chooseInputFormat(inputPill);
+}
+
+function setDirFrom(pill) {
+    document.querySelectorAll('#dir-from-btns .tf-dir-pill').forEach(p => p.classList.remove('on'));
+    pill.classList.add('on');
+    _dirFrom = pill.dataset.from;
+
+    // If TO is same as FROM, auto-pick a sensible default
+    if (_dirTo === _dirFrom) {
+        _dirTo = _dirFrom === 'xml' ? 'hl7v2' : 'xml';
+        document.querySelectorAll('#dir-to-btns .tf-dir-pill').forEach(p => {
+            p.classList.toggle('on', p.dataset.to === _dirTo);
+        });
+    }
+    _applyDirection();
+}
+
+function setDirTo(pill) {
+    document.querySelectorAll('#dir-to-btns .tf-dir-pill').forEach(p => p.classList.remove('on'));
+    pill.classList.add('on');
+    _dirTo = pill.dataset.to;
+    _applyDirection();
 }
 
 // Called when user pastes/types in input box
