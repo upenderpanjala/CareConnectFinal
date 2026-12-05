@@ -35,18 +35,32 @@ function autoDetect() {
     var dval = document.getElementById('tf-det-val');
     if (!val || !det || !dval) return;
     var label = '';
+    var inputKind = 'xml'; // 'xml' | 'json' | 'hl7'
     if (val.trimStart().startsWith('MSH')) {
         var m = val.match(/MSH\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|([A-Z]+)\^([A-Z0-9]+)/);
         label = m ? 'HL7 v2  ' + m[1] + '^' + m[2] : 'HL7 v2';
+        inputKind = 'hl7';
     } else if (val.startsWith('<')) {
         var mm = val.match(/<Message>([^<]+)<\/Message>/);
         var sm = val.match(/<SubMessage>([^<]+)<\/SubMessage>/);
         label = mm ? 'XML  ' + mm[1] + (sm ? '^' + sm[1] : '') : 'XML';
+        inputKind = 'xml';
     } else if (val.startsWith('{')) {
         label = 'JSON / FHIR';
+        inputKind = 'json';
     }
     if (label) { dval.textContent = label; det.style.display = 'flex'; }
     else { det.style.display = 'none'; }
+
+    // Update column header to match input type
+    var thClient = document.getElementById('th-client');
+    if (thClient) {
+        if (inputKind === 'json') thClient.textContent = 'Your JSON Path';
+        else if (inputKind === 'hl7') thClient.textContent = 'Your HL7 Segment.Field';
+        else thClient.textContent = 'Your XML Node Path';
+    }
+    // Store for validateMappings toast
+    window._inputKind = inputKind;
 }
 
 /* ── loadSampleInput uses tf-input ──────────────────────── */
@@ -399,7 +413,8 @@ function validateMappings() {
     });
     if (empty.length > 0) {
         var sample = empty.slice(0, 3).join(', ') + (empty.length > 3 ? ' \u2026 (' + empty.length + ' total)' : '');
-        showToast('\u26A0 Fill all "Your XML Path" fields before continuing. Missing: ' + sample, 'error');
+        var pathLabel = window._inputKind === 'json' ? 'Your JSON Path' : window._inputKind === 'hl7' ? 'Your HL7 Segment.Field' : 'Your XML Path';
+        showToast('\u26A0 Fill all "' + pathLabel + '" fields before continuing. Missing: ' + sample, 'error');
         // Highlight empty fields in red
         rows.forEach(function(row) {
             var inp = row.querySelector('.tf-client-input');
