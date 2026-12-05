@@ -726,7 +726,8 @@ function autoFillClientPaths(text){
             'messagecontrolid':  ['messageid','controlid','msgid','messagectrlid'],
             'versionid':         ['version','hl7version','versionid','ver'],
             'accountnumber':     ['accountno','accountnumber','account','acctno','acct'],
-            'ssnnumber':         ['ssn','socialsecurity','ssnumber','ss_number','ssnnumber','ssno'],
+            'ssnumber':          ['ssn','socialsecurity','ssnnumber','ssnumber','ss_number','ssno','socialsecuritynumber'],
+            'ssnnumber':         ['ssn','socialsecurity','ssnumber','ss_number','ssno'],
             'patientclass':      ['patientclass','class','visittype','encountertype'],
             'attendingdoctor':   ['attendingdoctor','attending','physician','doctor','primarydoctor','provider'],
             'suffix':            ['suffix','namesuffix','jr','sr'],
@@ -884,7 +885,8 @@ function autoFillClientPaths(text){
             'workphone':['workphone','businessphone','officephone','phone2'],
             'emailaddress':['email','emailaddress','email_address'],
             'accountnumber':['accountno','accountnumber','account','acctno'],
-            'ssnnumber':['ssn','socialsecurity'],
+            'ssnumber':['ssn','socialsecurity','ssnnumber','ss_number','ssno'],
+            'ssnnumber':['ssn','socialsecurity','ssnumber','ss_number'],
             'attendingdoctor':['attendingdoctor','attending','physician','doctor','provider']
         };
 
