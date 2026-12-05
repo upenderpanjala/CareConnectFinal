@@ -1,0 +1,79 @@
+{
+  "messageHeader": {
+    "sendingApp": "GENERIC_EHR",
+    "sendingFacility": "COMMUNITY_HOSPITAL",
+    "receivingApp": "CARECONNECT",
+    "receivingFacility": "DEST_SYSTEM",
+    "msgDateTime": "20241201140000",
+    "msgType": "ADT_A08",
+    "msgId": "JSON20241201001",
+    "version": "2.5"
+  },
+  "patient": {
+    "mrn": "MRN556677",
+    "fname": "Michael",
+    "lname": "Thompson",
+    "mi": "D",
+    "suffix": "Sr",
+    "prefix": "Mr",
+    "dob": "19821115",
+    "sex": "M",
+    "race": "2106-3",
+    "address": {
+      "addr1": "321 Pine Road",
+      "addr2": "Suite 100",
+      "city": "Phoenix",
+      "state": "AZ",
+      "zip": "85001",
+      "country": "USA",
+      "county": "Maricopa"
+    },
+    "phone": "6025551111",
+    "workphone": "6025552222",
+    "email": "michael.thompson@email.com",
+    "marital": "M",
+    "accountno": "ACC20241003",
+    "ssn": "333-22-1111",
+    "ethnicity": "2135-2",
+    "patientclass": "E"
+  },
+  "attendingDoctor": {
+    "id": "DR005",
+    "lname": "Kim",
+    "fname": "Jennifer"
+  },
+  "referringDoctor": {
+    "id": "DR006"
+  },
+  "insurance": [
+    {
+      "setId": 1,
+      "planId": "HUMANA001",
+      "planName": "Humana Gold Plus",
+      "groupNo": "HGP123",
+      "relationship": "SELF",
+      "insuredDob": "19821115",
+      "insuredSex": "M"
+    },
+    {
+      "setId": 2,
+      "planId": "KAISER002",
+      "planName": "Kaiser Permanente",
+      "groupNo": "KP456",
+      "relationship": "CHILD",
+      "insuredDob": "20100301",
+      "insuredSex": "F"
+    }
+  ],
+  "guarantor": {
+    "id": "GT003",
+    "lname": "Thompson",
+    "fname": "Michael",
+    "city": "Phoenix",
+    "state": "AZ",
+    "zip": "85001",
+    "dob": "19821115",
+    "sex": "M",
+    "ssn": "333-22-1111"
+  }
+}

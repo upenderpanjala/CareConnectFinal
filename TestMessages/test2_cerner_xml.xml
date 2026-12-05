@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cerner-style XML: uses Cerner tag names (GivenName, FamilyName, BirthDate, PatientIdentifier, etc.) -->
+<!-- Auto-fill alias matching should map these to ProPM fields -->
+<CernerMessage>
+  <MessageHeader>
+    <SendingApp>CERNER_POWERCHART</SendingApp>
+    <SendingFacility>ST_MARYS_HOSPITAL</SendingFacility>
+    <ReceivingApp>CARECONNECT</ReceivingApp>
+    <ReceivingFacility>DEST_SYSTEM</ReceivingFacility>
+    <MsgDateTime>20241201130000</MsgDateTime>
+    <MsgType>ADT_A08</MsgType>
+    <MsgControlId>CERN20241201001</MsgControlId>
+    <ProcessingId>P</ProcessingId>
+    <VersionId>2.5</VersionId>
+  </MessageHeader>
+  <Patient>
+    <PatientIdentifier>MRN112233</PatientIdentifier>
+    <PersonName>
+      <FamilyName>Johnson</FamilyName>
+      <GivenName>Patricia</GivenName>
+      <MiddleName>Anne</MiddleName>
+      <NameSuffix>MD</NameSuffix>
+      <Salutation>Dr</Salutation>
+    </PersonName>
+    <BirthDate>19650310</BirthDate>
+    <AdministrativeSex>F</AdministrativeSex>
+    <RaceCode>2054-5</RaceCode>
+    <PersonAddress>
+      <AddressLine1>789 Maple Street</AddressLine1>
+      <AddressLine2>Apt 4B</AddressLine2>
+      <Municipality>Houston</Municipality>
+      <Region>TX</Region>
+      <PostCode>77001</PostCode>
+      <Nation>USA</Nation>
+      <District>Harris</District>
+    </PersonAddress>
+    <HomePhone>7135551234</HomePhone>
+    <BusinessPhone>7135555678</BusinessPhone>
+    <EmailAddr>patricia.johnson@email.com</EmailAddr>
+    <MaritalStatus>D</MaritalStatus>
+    <AccountNo>ACC20241002</AccountNo>
+    <SsnNumber>444-33-2222</SsnNumber>
+    <EthnicGroup>2186-5</EthnicGroup>
+    <PatientClass>O</PatientClass>
+  </Patient>
+  <AttendingPhysician>
+    <PhysicianId>DR004</PhysicianId>
+    <FamilyName>Rodriguez</FamilyName>
+    <GivenName>Carlos</GivenName>
+  </AttendingPhysician>
+  <Insurance>
+    <SetId>1</SetId>
+    <InsurancePlanId>UNITED001</InsurancePlanId>
+    <InsurancePlanName>UnitedHealth Group</InsurancePlanName>
+    <GroupNumber>GRP789</GroupNumber>
+    <RelationshipCode>SELF</RelationshipCode>
+    <InsuredBirthDate>19650310</InsuredBirthDate>
+    <InsuredSex>F</InsuredSex>
+  </Insurance>
+  <Insurance>
+    <SetId>2</SetId>
+    <InsurancePlanId>CIGNA002</InsurancePlanId>
+    <InsurancePlanName>Cigna Healthcare</InsurancePlanName>
+    <GroupNumber>GRP456</GroupNumber>
+    <RelationshipCode>SPOUSE</RelationshipCode>
+    <InsuredBirthDate>19620520</InsuredBirthDate>
+    <InsuredSex>M</InsuredSex>
+  </Insurance>
+  <Guarantor>
+    <GuarantorId>GT002</GuarantorId>
+    <FamilyName>Johnson</FamilyName>
+    <GivenName>Patricia</GivenName>
+    <Municipality>Houston</Municipality>
+    <Region>TX</Region>
+    <PostCode>77001</PostCode>
+    <BirthDate>19650310</BirthDate>
+    <AdministrativeSex>F</AdministrativeSex>
+    <SsnNumber>444-33-2222</SsnNumber>
+  </Guarantor>
+</CernerMessage>
