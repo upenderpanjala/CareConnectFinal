@@ -101,6 +101,76 @@ namespace CareConnect.Services
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         }
 
+        /// <summary>
+        /// Rewrite a client's JSON payload into ProPM XML using the mapping table.
+        /// mappings: key = ProPM path (e.g. DemographicEntity/Patient/Person/FirstName)
+        ///           value = JSON dot-path auto-filled by JS (e.g. patient.fname)
+        /// Builds a flat dotPath→value map from the JSON, then uses it to populate ProPM XML.
+        /// </summary>
+        public static XDocument RewriteClientJsonToProPM(string json, Dictionary<string, string> mappings)
+        {
+            // Build flat dotPath→leafValue map from JSON
+            var flatJson = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using var jdoc = System.Text.Json.JsonDocument.Parse(json);
+            FlattenJsonLeaves(jdoc.RootElement, "", flatJson);
+
+            var root = new XElement("Mainroot");
+            foreach (var kv in mappings)
+            {
+                var propmPath  = kv.Key.Trim();
+                var clientPath = kv.Value.Trim();
+                if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
+
+                // Look up value by exact dot-path
+                if (!flatJson.TryGetValue(clientPath, out var value) || string.IsNullOrEmpty(value))
+                    continue;
+
+                // Write into ProPM XML structure
+                var parts = propmPath.Split('/');
+                XElement cur = root;
+                for (int i = 0; i < parts.Length - 1; i++)
+                {
+                    var existing = cur.Element(parts[i]);
+                    if (existing == null) { existing = new XElement(parts[i]); cur.Add(existing); }
+                    cur = existing;
+                }
+                var leaf = cur.Element(parts[^1]);
+                if (leaf == null) cur.Add(new XElement(parts[^1], value));
+                else leaf.Value = value;
+            }
+            return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        }
+
+        /// <summary>Recursively flatten a JSON element into dotPath→value entries (leaves only).</summary>
+        private static void FlattenJsonLeaves(System.Text.Json.JsonElement el, string prefix, Dictionary<string, string> map)
+        {
+            switch (el.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.Object:
+                    foreach (var prop in el.EnumerateObject())
+                    {
+                        var key = string.IsNullOrEmpty(prefix) ? prop.Name : prefix + "." + prop.Name;
+                        FlattenJsonLeaves(prop.Value, key, map);
+                    }
+                    break;
+                case System.Text.Json.JsonValueKind.Array:
+                    // Take first array element for mapping (index 0)
+                    foreach (var item in el.EnumerateArray())
+                    {
+                        FlattenJsonLeaves(item, prefix + "[0]", map);
+                        break;
+                    }
+                    break;
+                default:
+                    // Scalar leaf — store value
+                    if (!string.IsNullOrEmpty(prefix))
+                        map[prefix] = el.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? el.GetString() ?? ""
+                            : el.ToString();
+                    break;
+            }
+        }
+
         /// <summary>Detect ADT/SIU/MFN/DFT from MessageHeader or MSH segment.</summary>
         public static (string msgType, string subType) DetectMessageType(XDocument doc)
         {

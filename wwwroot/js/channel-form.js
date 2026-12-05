@@ -688,14 +688,17 @@ function autoFillClientPaths(text){
             if(xmlDoc.querySelector('parsererror')) return;
         }catch(e){return;}
 
-        // tagMap: lowercase tagName → full path in client XML
+        // tagMap: lowercase tagName → path WITHOUT the root element
+        // GetValue(doc, path) starts at doc.Root, so paths must NOT include the root tag
         var tagMap={};
+        var xmlRoot=xmlDoc.documentElement;
         (function walk(node,path){
             if(node.nodeType!==1) return;
-            var p=path?path+'/'+node.tagName:node.tagName;
-            tagMap[node.tagName.toLowerCase()]=p;
+            // Skip the root element itself — start paths from its children
+            var p=path?path+'/'+node.tagName:(node===xmlRoot?'':node.tagName);
+            if(p) tagMap[node.tagName.toLowerCase()]=p;
             Array.from(node.children).forEach(function(c){walk(c,p);});
-        })(xmlDoc.documentElement,'');
+        })(xmlRoot,'');
 
         // ── Alias table: ProPM leaf (lowercase) → common vendor tag names ──
         // Covers Epic, Cerner, Allscripts, athenahealth, generic flat XML

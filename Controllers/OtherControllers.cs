@@ -598,31 +598,46 @@ namespace CareConnect.Controllers
                     { return Json(new RunTransformationResult { Success = false, ErrorMessage = "Invalid XML: " + xe.Message }); }
                 }
 
-                // MAPPING GUARD: XML input requires client path mappings.
-                // If none provided, reject — transformation would produce empty/wrong output.
-                if (trimmedInput.StartsWith("<")
+                // MAPPING GUARD: XML/JSON input requires client path mappings.
+                bool isXmlInput  = trimmedInput.StartsWith("<");
+                bool isJsonInput = !isXmlInput && trimmedInput.StartsWith("{");
+
+                if ((isXmlInput || isJsonInput)
                     && (vm.ClientMappings == null || vm.ClientMappings.Count == 0))
                     return Json(new RunTransformationResult { Success = false,
-                        ErrorMessage = "No field mappings found. Fill in 'Your XML Path' for each row in the mapping table, then transform." });
+                        ErrorMessage = "No field mappings found. Fill in 'Your XML/JSON Path' for each row in the mapping table, then transform." });
 
-                // CLIENT-MAPPING: Rewrite client XML to ProPM format before the engine runs.
-                // Applies to ALL output formats (HL7, FHIR, JSON, SQL) — ProPM is the certified intermediate.
-                if (trimmedInput.StartsWith("<")
-                    && vm.ClientMappings != null
-                    && vm.ClientMappings.Count > 0)
+                // CLIENT-MAPPING: Rewrite client XML/JSON to ProPM XML before the engine runs.
+                // ProPM is the certified intermediate for all output formats.
+                if (vm.ClientMappings != null && vm.ClientMappings.Count > 0)
                 {
                     try
                     {
-                        var clientDoc  = System.Xml.Linq.XDocument.Parse(trimmedInput);
-                        var propmDoc   = XmlTemplateParser.RewriteClientXmlToProPM(clientDoc, vm.ClientMappings);
-                        trimmedInput   = propmDoc.ToString();
-                        vm.RawInput    = trimmedInput;
-                        vm.ClientMappings.Clear();
+                        System.Xml.Linq.XDocument propmDoc;
+                        if (isXmlInput)
+                        {
+                            var clientDoc = System.Xml.Linq.XDocument.Parse(trimmedInput);
+                            propmDoc = XmlTemplateParser.RewriteClientXmlToProPM(clientDoc, vm.ClientMappings);
+                        }
+                        else if (isJsonInput)
+                        {
+                            propmDoc = XmlTemplateParser.RewriteClientJsonToProPM(trimmedInput, vm.ClientMappings);
+                        }
+                        else
+                        {
+                            propmDoc = null;
+                        }
+                        if (propmDoc != null)
+                        {
+                            trimmedInput = propmDoc.ToString();
+                            vm.RawInput  = trimmedInput;
+                            vm.ClientMappings.Clear();
+                        }
                     }
                     catch (Exception mapEx)
                     {
                         return Json(new RunTransformationResult { Success = false,
-                            ErrorMessage = "Client XML path mapping failed: " + mapEx.Message });
+                            ErrorMessage = "Client mapping failed: " + mapEx.Message });
                     }
                 }
 
