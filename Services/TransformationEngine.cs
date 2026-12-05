@@ -79,6 +79,8 @@ namespace CareConnect.Services
                 var propmPath  = kv.Key.Trim();    // e.g. DemographicEntity/Patient/Person/MedicalRecordNumber
                 var clientPath = kv.Value.Trim();  // e.g. Patient/MRN
                 if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
+                // Skip loop-path placeholders — these contain '[' and are not real source paths
+                if (clientPath.Contains('[') || propmPath.Contains('[')) continue;
 
                 // Read value from client XML using their path
                 var value = GetValue(clientDoc, clientPath);

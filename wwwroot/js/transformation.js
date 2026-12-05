@@ -498,7 +498,7 @@ function runOnChannel() {
             messageType:    curType,
             direction:      curDir,
             outputFormat:   curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2',
-            clientMappings: window._clientPathMap || {}
+            clientMappings: getCleanClientMappings()
         })
     })
     .then(function(r){ return r.json(); })
@@ -649,7 +649,7 @@ function runSmartTransform() {
             messageType:    curType,
             direction:      curDir,
             outputFormat:   previewOutputFmt,
-            clientMappings: window._clientPathMap || {}
+            clientMappings: getCleanClientMappings()
         })
     })
     .then(function(r){ return r.json(); })
@@ -733,6 +733,19 @@ function getActiveInputText() {
 }
 
 /* Get the input format string to send to the server */
+// Filter out loop-path placeholders (contain [n]/[j]/[i]) — these are ProPM paths
+// used as their own client path by the auto-fill for repeating segments; they are
+// not real source paths and must not be sent to the XML/JSON rewriter.
+function getCleanClientMappings() {
+    var raw = window._clientPathMap || {};
+    var clean = {};
+    Object.keys(raw).forEach(function(k) {
+        var v = raw[k];
+        if (v && !v.includes('[') && v.trim()) clean[k] = v;
+    });
+    return clean;
+}
+
 function getInputFormatForServer() {
     switch (_curInputType) {
         case 'hl7v2':  return 'HL7v2';
@@ -927,7 +940,7 @@ function runOnChannel() {
             messageType:    curType,
             direction:      curDir,
             outputFormat:   outputFmt,
-            clientMappings: window._clientPathMap || {}
+            clientMappings: getCleanClientMappings()
         })
     })
     .then(function(r){ return r.json(); })
