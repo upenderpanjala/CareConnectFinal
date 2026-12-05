@@ -382,9 +382,49 @@ function getCurrentMappings() {
 }
 
 /* ── Save Mappings ──────────────────────────────────────── */
+/* \u2500\u2500 Validate all client paths are filled before save or transform \u2500\u2500 */
+function validateMappings() {
+    var rows = document.querySelectorAll('#map-rows tr[data-propm]');
+    if (!rows || !rows.length) {
+        showToast('\u26A0 No mapping rows loaded. Select a channel and message type first.', 'error');
+        return false;
+    }
+    var empty = [];
+    rows.forEach(function(row) {
+        var inp = row.querySelector('.tf-client-input');
+        var propm = row.dataset.propm || '';
+        if (inp && !inp.value.trim()) {
+            empty.push(propm.split('/').pop()); // show just leaf name
+        }
+    });
+    if (empty.length > 0) {
+        var sample = empty.slice(0, 3).join(', ') + (empty.length > 3 ? ' \u2026 (' + empty.length + ' total)' : '');
+        showToast('\u26A0 Fill all "Your XML Path" fields before continuing. Missing: ' + sample, 'error');
+        // Highlight empty fields in red
+        rows.forEach(function(row) {
+            var inp = row.querySelector('.tf-client-input');
+            if (inp && !inp.value.trim()) {
+                inp.style.borderColor = '#EF4444';
+                inp.style.background = '#FEF2F2';
+            } else if (inp) {
+                inp.style.borderColor = '';
+                inp.style.background = '';
+            }
+        });
+        return false;
+    }
+    // Clear any red highlights
+    rows.forEach(function(row) {
+        var inp = row.querySelector('.tf-client-input');
+        if (inp) { inp.style.borderColor = ''; inp.style.background = ''; }
+    });
+    return true;
+}
+
 function saveMappings() {
     var channelId = getChannelId();
     if (!channelId) { showToast('Select a channel from the dropdown first.', 'error'); return; }
+    if (!validateMappings()) return;   // \u2190 BLOCK save if any client path is empty
     var btn = document.getElementById('tf-save-btn');
     if (btn) { btn.textContent = '\u23F3 Saving\u2026'; btn.disabled = true; }
 
@@ -418,6 +458,7 @@ function runOnChannel() {
     if (!channelId) { showToast('Select a channel first.', 'error'); return; }
     var input = (document.getElementById('tf-input')||{value:''}).value.trim();
     if (!input) { showToast('Paste input or upload a file first.', 'error'); return; }
+    if (!validateMappings()) return;   // ← BLOCK run if any client path is empty
 
     var runBtn = document.getElementById('tf-run-channel-btn');
     if (runBtn) { runBtn.textContent = '\u23F3 Running\u2026'; runBtn.disabled = true; }
@@ -558,6 +599,7 @@ function runSmartTransform() {
         if (outEl) { outEl.textContent = 'Paste XML or upload a file first, then click Transform.'; outEl.style.color = '#FCA5A5'; }
         return;
     }
+    if (!validateMappings()) return;   // ← BLOCK transform if any client path is empty
 
     var previewBtn = document.getElementById('tf-preview-btn');
     if (previewBtn) { previewBtn.textContent = '⏳ Previewing…'; previewBtn.disabled = true; }

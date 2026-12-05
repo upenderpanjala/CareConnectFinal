@@ -497,6 +497,15 @@ namespace CareConnect.Controllers
                 if (vm == null || vm.ChannelId <= 0)
                     return Json(new { ok = false, error = "Invalid request" });
 
+                // MAPPING GUARD: reject save if no mappings provided
+                if (vm.Mappings == null || vm.Mappings.Count == 0)
+                    return Json(new { ok = false, error = "No mappings to save. Fill in all field mappings before saving." });
+
+                // MAPPING GUARD: reject if any mapping has an empty source (client path)
+                var emptyPaths = vm.Mappings.Where(m => string.IsNullOrWhiteSpace(m.SourceField)).ToList();
+                if (emptyPaths.Count > 0)
+                    return Json(new { ok = false, error = $"{emptyPaths.Count} mapping(s) have empty client paths. Fill all 'Your XML Path' fields before saving." });
+
                 // R4: Only load channels the caller is allowed to see
                 var caller = await _users.GetUserAsync(User);
                 var callerClientId = caller?.ClientId;
@@ -589,11 +598,15 @@ namespace CareConnect.Controllers
                     { return Json(new RunTransformationResult { Success = false, ErrorMessage = "Invalid XML: " + xe.Message }); }
                 }
 
-                // CLIENT-MAPPING: If the client provided their own XML path mappings, rewrite their XML
-                // to ProPM format before the engine runs. This applies to ALL output formats (HL7, FHIR, JSON, SQL)
-                // because ProPM is always the certified intermediate — client XML is just the input bridge.
-                // Auto-match is maximised server-side; any path the client left blank is skipped (engine uses
-                // whatever ProPM structure is already present). Client must manually fix any unmatched paths.
+                // MAPPING GUARD: XML input requires client path mappings.
+                // If none provided, reject — transformation would produce empty/wrong output.
+                if (trimmedInput.StartsWith("<")
+                    && (vm.ClientMappings == null || vm.ClientMappings.Count == 0))
+                    return Json(new RunTransformationResult { Success = false,
+                        ErrorMessage = "No field mappings found. Fill in 'Your XML Path' for each row in the mapping table, then transform." });
+
+                // CLIENT-MAPPING: Rewrite client XML to ProPM format before the engine runs.
+                // Applies to ALL output formats (HL7, FHIR, JSON, SQL) — ProPM is the certified intermediate.
                 if (trimmedInput.StartsWith("<")
                     && vm.ClientMappings != null
                     && vm.ClientMappings.Count > 0)
