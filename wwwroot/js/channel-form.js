@@ -701,7 +701,7 @@ function autoFillClientPaths(text){
 
         rows.forEach(function(row){
             var inp=row.querySelector('.tf-client-input');
-            if(!inp||inp.value) return;  // skip already filled
+            if(!inp) return;
             var propm=row.dataset.propm; // e.g. "MessageHeader/SendingApplication"
             // Try every segment of the ProPM path as a tag name (most specific first)
             var parts=propm.replace(/\[.*?\]/g,'').split('/');
@@ -719,9 +719,11 @@ function autoFillClientPaths(text){
                 if(match) break;
             }
             if(match){
-                console.log('[autoFill] XML match: '+propm+' → '+match);
-                inp.value=match;
+                console.log('[autoFill] XML match: '+propm+' → '+match+' (current val: "'+inp.value+'")');
+                inp.value=match;  // always overwrite — don't skip if already has placeholder
                 window._clientPathMap[propm]=match;
+            } else {
+                console.log('[autoFill] no match for propm='+propm+' field='+propm.split('/').pop().toLowerCase());
             }
         });
 
@@ -758,7 +760,7 @@ function autoFillClientPaths(text){
 
         rows.forEach(function(row){
             var inp=row.querySelector('.tf-client-input');
-            if(!inp||inp.value) return;
+            if(!inp) return;
             var propm=row.dataset.propm;
             var leaf=propm.split('/').pop().replace(/\[.*?\]/g,'');
             var ref=propm2hl7[leaf];
