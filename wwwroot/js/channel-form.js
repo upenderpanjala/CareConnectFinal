@@ -678,18 +678,17 @@ function updateClientPath(input){
 function autoFillClientPaths(text){
     if(!text||!text.trim()) return;
     var rows=document.querySelectorAll('#map-rows tr[data-propm]');
-    console.log('[autoFill] called, rows='+rows.length+', text starts with: '+text.trim().substring(0,30));
     if(!rows||!rows.length) return;
 
     if(text.trimStart().startsWith('<')){
-        // ── XML input: build a flat map of tagName→fullPath from client XML ──
+        // ── XML input: build tagName→fullPath map from client XML ──────────
         var xmlDoc;
         try{
             xmlDoc=new DOMParser().parseFromString(text,'application/xml');
             if(xmlDoc.querySelector('parsererror')) return;
         }catch(e){return;}
 
-        // Build: tagLower → fullPath (every element, not just leaves)
+        // tagMap: lowercase tagName → full path in client XML
         var tagMap={};
         (function walk(node,path){
             if(node.nodeType!==1) return;
@@ -697,33 +696,33 @@ function autoFillClientPaths(text){
             tagMap[node.tagName.toLowerCase()]=p;
             Array.from(node.children).forEach(function(c){walk(c,p);});
         })(xmlDoc.documentElement,'');
-        console.log('[autoFill] XML tagMap keys:', Object.keys(tagMap).join(', '));
 
         rows.forEach(function(row){
             var inp=row.querySelector('.tf-client-input');
             if(!inp) return;
-            var propm=row.dataset.propm; // e.g. "MessageHeader/SendingApplication"
-            // Try every segment of the ProPM path as a tag name (most specific first)
+            var propm=row.dataset.propm;
+            // Try each part of ProPM path as a tag name, most-specific (last) first
             var parts=propm.replace(/\[.*?\]/g,'').split('/');
             var match=null;
             for(var i=parts.length-1;i>=0;i--){
-                var t=parts[i].toLowerCase();
-                if(tagMap[t]){match=tagMap[t];break;}
-                // fuzzy: any tag that contains this part
+                if(tagMap[parts[i].toLowerCase()]){
+                    match=tagMap[parts[i].toLowerCase()];
+                    break;
+                }
+            }
+            // If still no match, try fuzzy: client tag contains propm leaf or vice versa
+            if(!match){
+                var leaf=parts[parts.length-1].toLowerCase();
                 var keys=Object.keys(tagMap);
                 for(var k=0;k<keys.length;k++){
-                    if(keys[k].indexOf(t)!==-1||t.indexOf(keys[k])!==-1){
+                    if(keys[k].indexOf(leaf)!==-1||leaf.indexOf(keys[k])!==-1){
                         match=tagMap[keys[k]];break;
                     }
                 }
-                if(match) break;
             }
             if(match){
-                console.log('[autoFill] XML match: '+propm+' → '+match+' (current val: "'+inp.value+'")');
-                inp.value=match;  // always overwrite — don't skip if already has placeholder
+                inp.value=match;
                 window._clientPathMap[propm]=match;
-            } else {
-                console.log('[autoFill] no match for propm='+propm+' field='+propm.split('/').pop().toLowerCase());
             }
         });
 
