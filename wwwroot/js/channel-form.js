@@ -657,6 +657,10 @@ function loadMsgTypeMappings(){
         // Count badge
         var cnt=document.getElementById('mapping-count');
         if(cnt)cnt.textContent=maps.length+' rows ✓';
+        // Auto-fill client paths from whatever is currently in the input textarea
+        var ta=document.getElementById('tf-input');
+        var txt=ta?ta.value.trim():'';
+        if(txt && typeof autoFillClientPaths==='function') autoFillClientPaths(txt);
     }
 }
 
