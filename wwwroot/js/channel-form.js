@@ -796,18 +796,35 @@ function autoFillClientPaths(text){
 
         // ProPM-to-HL7-ref table (ProPM leaf → HL7 field ref to use as client path)
         var propm2hl7={
+            // MSH — message header
             'SendingApplication':'MSH.3','SendingFacility':'MSH.4',
             'ReceivingApplication':'MSH.5','ReceivingFacility':'MSH.6',
-            'DateTime':'MSH.7','MessageType':'MSH.9','MessageControlId':'MSH.10',
+            'DateTimeofMessage':'MSH.7','DateTime':'MSH.7',
+            'Message':'MSH.9','SubMessage':'MSH.9','MessageType':'MSH.9',
+            'MessageControlId':'MSH.10','ProcessingId':'MSH.11',
             'VersionId':'MSH.12',
-            'MedicalRecordNumber':'PID.3','LastName':'PID.5','FirstName':'PID.5',
-            'DateOfBirth':'PID.7','Gender':'PID.8','StreetAddress1':'PID.11',
-            'City':'PID.11','State':'PID.11','PostalCode':'PID.11',
-            'HomePhone':'PID.13','WorkPhone':'PID.14',
-            'AccountNumber':'PID.18','SSN':'PID.19',
+            // PID — patient demographics
+            'MedicalRecordNumber':'PID.3',
+            'LastName':'PID.5','FirstName':'PID.5','MiddleName':'PID.5',
+            'suffix':'PID.5','Prefix':'PID.5','Degree':'PID.5',
+            'DateOfBirth':'PID.7','Gender':'PID.8','Sex':'PID.8',
+            'StreetAddress1':'PID.11','City':'PID.11','State':'PID.11',
+            'PostalCode':'PID.11','Country':'PID.11','County':'PID.11',
+            'Number':'PID.13','HomePhone':'PID.13','WorkPhone':'PID.14',
+            'EmailAddress':'PID.13','MaritalStatus':'PID.16',
+            'AccountNumber':'PID.18','SSNumber':'PID.19','SSN':'PID.19',
+            'EthnicityCode':'PID.22','EthnicityDesc':'PID.22',
+            // PV1 — visit
             'PatientClass':'PV1.2','AssignedPatientLocation':'PV1.3',
             'AttendingDoctor':'PV1.7','ReferringDoctor':'PV1.8',
-            'AdmitDateTime':'PV1.44','EventDateTime':'EVN.2'
+            'PCPCode':'PV1.9','AdmitDateTime':'PV1.44',
+            // EVN
+            'EventDateTime':'EVN.2',
+            // Insurance IN1
+            'PlanType':'IN1.15','DateofBirth':'IN1.26',
+            'BillingStatus':'IN1.22','InsuredsSSNumber':'IN2.2',
+            // Guarantor GT1
+            'GuarantorCode':'GT1.2'
         };
 
         rows.forEach(function(row){
