@@ -668,55 +668,114 @@ function updateClientPath(input){
 }
 
 // Auto-parse client XML and populate the client path column
-function autoFillClientPaths(xmlText){
-    try{
-        var parser=new DOMParser();
-        var doc=parser.parseFromString(xmlText,'application/xml');
-        if(doc.querySelector('parsererror')) return; // not valid XML
-        // Extract all unique node paths from the client's XML
-        var paths={};
-        function walk(node,path){
-            if(node.nodeType===1){
+// Auto-fill "Your XML Node Path" column from uploaded/pasted XML or HL7 v2.
+// For XML: extracts real node paths from the DOM.
+// For HL7 v2: maps known segment fields (PID.3.1 → MedicalRecordNumber etc).
+function autoFillClientPaths(text){
+    if(!text) return;
+    var paths={};
+
+    if(text.trimStart().startsWith('<')){
+        // ── XML: walk DOM, build tag→path map ──────────────────────────────
+        try{
+            var doc=new DOMParser().parseFromString(text,'application/xml');
+            if(doc.querySelector('parsererror')) return;
+            (function walk(node,path){
+                if(node.nodeType!==1) return;
                 var p=path?path+'/'+node.tagName:node.tagName;
-                var text=(node.children.length===0)?node.textContent.trim():'';
-                if(text) paths[node.tagName.toLowerCase()]=p; // keyed by lowercase tag name
+                if(node.children.length===0&&node.textContent.trim())
+                    paths[node.tagName.toLowerCase()]=p;
                 Array.from(node.children).forEach(function(c){walk(c,p);});
-            }
-        }
-        walk(doc.documentElement,'');
-        window._clientXmlPaths=paths; // store for matching
-        // Now match against ProPM paths in the table
-        document.querySelectorAll('#map-rows tr[data-propm]').forEach(function(row){
-            var propm=row.dataset.propm;
-            // Last segment of ProPM path is the field name e.g. "MedicalRecordNumber"
-            var field=propm.split('/').pop().toLowerCase();
-            // Try exact match, then partial match
-            var match=paths[field];
-            if(!match){
-                // Try matching common aliases
-                var aliases={
-                    medicalrecordnumber:['mrn','patientid','patient_id','id'],
-                    lastname:['last_name','surname','familyname','lname'],
-                    firstname:['first_name','givenname','fname'],
-                    dateofbirth:['dob','birthdate','birth_date'],
-                    gender:['sex','gender'],
-                    streetaddress1:['address','street','address1'],
-                    city:['city'],state:['state'],postalcode:['zip','zipcode','postalcode'],
-                    sendingapplication:['sendingapp','sourceapp'],
-                    sendingfacility:['facility','sendingfacility','source']
-                };
-                var alts=aliases[field]||[];
-                for(var i=0;i<alts.length;i++){if(paths[alts[i]]){match=paths[alts[i]];break;}}
-            }
-            if(match){
-                var input=row.querySelector('.tf-client-input');
-                if(input&&!input.value){
-                    input.value=match;
-                    window._clientPathMap[propm]=match;
-                }
+            })(doc.documentElement,'');
+        }catch(e){return;}
+    } else if(text.trimStart().startsWith('MSH')){
+        // ── HL7 v2: map well-known field positions to alias keys ───────────
+        // Client path will be shown as "SegName.FieldIndex" so the user
+        // understands exactly where their data lives in the HL7 message.
+        var lines=text.split(/\r?\n/);
+        var sep='|';
+        lines.forEach(function(line){
+            if(!line.trim()) return;
+            var seg=line.substring(0,3);
+            var fields=line.split(sep);
+            if(seg==='MSH'){
+                if(fields[2]) paths['sendingapplication']='MSH.3';
+                if(fields[3]) paths['sendingfacility']='MSH.4';
+                if(fields[4]) paths['receivingapplication']='MSH.5';
+                if(fields[5]) paths['receivingfacility']='MSH.6';
+                if(fields[6]) paths['datetime']='MSH.7';
+                if(fields[8]) paths['messagetype']='MSH.9.1';
+                if(fields[9]) paths['messagecode']='MSH.10';
+                if(fields[11]) paths['versionid']='MSH.12';
+            } else if(seg==='PID'){
+                if(fields[3]) paths['medicalrecordnumber']='PID.3.1';
+                if(fields[5]){paths['lastname']='PID.5.1';paths['firstname']='PID.5.2';}
+                if(fields[7]) paths['dateofbirth']='PID.7';
+                if(fields[8]) paths['gender']='PID.8';
+                if(fields[11]){paths['streetaddress1']='PID.11.1';paths['city']='PID.11.3';paths['state']='PID.11.4';paths['postalcode']='PID.11.5';}
+                if(fields[13]) paths['homephone']='PID.13';
+                if(fields[14]) paths['workphone']='PID.14';
+                if(fields[18]) paths['accountnumber']='PID.18';
+                if(fields[19]) paths['ssn']='PID.19';
+            } else if(seg==='PV1'){
+                if(fields[2]) paths['patientclass']='PV1.2';
+                if(fields[3]) paths['assignedpatientlocation']='PV1.3';
+                if(fields[7]) paths['attendingdoctor']='PV1.7.1';
+                if(fields[8]) paths['referringdoctor']='PV1.8.1';
+                if(fields[44]) paths['admitdatetime']='PV1.44';
+            } else if(seg==='EVN'){
+                if(fields[2]) paths['eventdatetime']='EVN.2';
             }
         });
-    }catch(e){}
+    } else {
+        return; // unknown format
+    }
+
+    // ── Alias table: ProPM leaf name → possible client tag/key names ───────
+    var aliases={
+        medicalrecordnumber: ['mrn','patientid','patient_id','id','pid3'],
+        lastname:            ['last_name','surname','familyname','lname','pid5_1'],
+        firstname:           ['first_name','givenname','fname','pid5_2'],
+        middlename:          ['middle_name','middlename','pid5_3'],
+        dateofbirth:         ['dob','birthdate','birth_date','pid7'],
+        gender:              ['sex','gender','administrativesex','pid8'],
+        streetaddress1:      ['address','street','address1','streetaddress'],
+        city:                ['city'],
+        state:               ['state','province'],
+        postalcode:          ['zip','zipcode','postalcode','postal_code'],
+        sendingapplication:  ['sendingapp','sourceapp','msh3'],
+        sendingfacility:     ['facility','sendingfacility','source','msh4'],
+        receivingapplication:['receivingapp','msh5'],
+        receivingfacility:   ['receivingfacility','msh6'],
+        messagetype:         ['messagetype','msgtype','msh9','msh9_1'],
+        datetime:            ['datetime','timestamp','msh7'],
+        versionid:           ['version','versionid','msh12'],
+        accountnumber:       ['accountno','account','pid18'],
+        homephone:           ['homephone','phone','phone1','pid13'],
+        workphone:           ['workphone','businessphone','pid14'],
+        attendingdoctor:     ['attendingdoctor','doctor','physician','pv1_7'],
+        patientclass:        ['patientclass','pv1_2'],
+        admitdatetime:       ['admitdate','admitdatetime','pv1_44'],
+        eventdatetime:       ['eventdate','evn2']
+    };
+
+    // ── Match each mapping table row ───────────────────────────────────────
+    document.querySelectorAll('#map-rows tr[data-propm]').forEach(function(row){
+        var propm=row.dataset.propm;
+        var field=propm.split('/').pop().toLowerCase();
+        var match=paths[field];
+        if(!match){
+            var alts=aliases[field]||[];
+            for(var i=0;i<alts.length;i++){if(paths[alts[i]]){match=paths[alts[i]];break;}}
+        }
+        if(match){
+            var inp=row.querySelector('.tf-client-input');
+            if(inp&&!inp.value){
+                inp.value=match;
+                window._clientPathMap[propm]=match;
+            }
+        }
+    });
 }
 function addMapping(){var list=document.getElementById('mapping-list');if(!list)return;var row=document.createElement('div');row.className='ch-mrow';row.innerHTML='<input type="text" class="mono-in" placeholder="XML source path"/><span style="color:var(--orange);font-weight:700;text-align:center">&rarr;</span><input type="text" placeholder="HL7/FHIR target" class="mono-in"/><input type="text" placeholder="Transform rule" style="font-size:.73rem"/><button type="button" class="ch-btn-del" onclick="this.closest(\'.ch-mrow\').remove();updCnt()">&times;</button>';list.appendChild(row);updCnt();}
 function updCnt(){var c=document.getElementById('mapping-list'),b=document.getElementById('mapping-count');if(c&&b)b.textContent=c.querySelectorAll('.ch-mrow').length+' rows';}
@@ -764,13 +823,20 @@ function loadSampleInput(){
 /* 4b. File upload — accepts XML, HL7 v2, JSON */
 function handleUpload(input){
     if(!input.files||!input.files[0])return;
+    var fileName=input.files[0].name;
     var reader=new FileReader();
     reader.onload=function(e){
         var content=e.target.result.trim();
-        var inp=document.getElementById('tf-input')||document.getElementById('preview-input');if(inp)inp.value=content;
+        // Load into the main textarea
+        var inp=document.getElementById('tf-input')||document.getElementById('preview-input');
+        if(inp) inp.value=content;
+        // Show file info bar
+        var info=document.getElementById('tf-file-info');
+        if(info){info.textContent='✓ Loaded: '+fileName;info.style.display='';}
+        // Show clear button
+        var clr=document.getElementById('btn-clear');if(clr)clr.style.display='';
+        // Auto-detect message type
         if(content.startsWith('MSH|')){
-            var btn=document.querySelector('[data-dir="hl72xml"]');
-            if(btn){document.querySelectorAll('#dir-btns .tf-dir-btn').forEach(function(b){b.classList.remove('on');});btn.classList.add('on');curDir='hl72xml';}
             var m=content.match(/MSH\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|([A-Z]+)\^/);
             if(m){var tb=document.querySelector('[data-type="'+m[1]+'"]');if(tb)selectMsgType(tb);}
         } else if(content.startsWith('<')){
@@ -778,6 +844,11 @@ function handleUpload(input){
             if(mm){var tb=document.querySelector('[data-type="'+mm[1].trim()+'"]');if(tb)selectMsgType(tb);}
         }
         updateInputLabel();
+        // Auto-fill "Your XML Node Path" column from uploaded content
+        setTimeout(function(){
+            autoMapFields();
+            if(typeof autoFillClientPaths==='function') autoFillClientPaths(content);
+        }, 300);
     };
     reader.readAsText(input.files[0]);input.value='';
 }

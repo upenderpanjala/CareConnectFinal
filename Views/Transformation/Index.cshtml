@@ -154,87 +154,29 @@
     <!-- LEFT: Input -->
     <div class="tf-panel tf-io-panel">
         <div class="tf-panel-head">
-            <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; ① Input — Select Format</span>
-            <button type="button" class="tf-icon-btn" id="btn-clear"  onclick="clearInput()"      style="display:none">&#x2715; Clear</button>
-        </div>
-
-        <!-- STEP 1: Input FORMAT selector (must pick before anything else) -->
-        <div id="input-fmt-bar" style="padding:10px 12px;border-bottom:2px solid var(--blue);background:var(--blue-light);display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-            <span style="font-size:.72rem;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">① Choose input format:</span>
-            <span class="tf-ifmt-pill" data-fmt="xml"    onclick="chooseInputFormat(this)">XML</span>
-            <span class="tf-ifmt-pill" data-fmt="hl7v2"  onclick="chooseInputFormat(this)">HL7 v2</span>
-            <span class="tf-ifmt-pill" data-fmt="json"   onclick="chooseInputFormat(this)">JSON</span>
-            <span class="tf-ifmt-pill" data-fmt="sql"    onclick="chooseInputFormat(this)">SQL</span>
-            <span class="tf-ifmt-pill" data-fmt="apiurl" onclick="chooseInputFormat(this)">&#x1F310; API URL</span>
-        </div>
-
-        <!-- Locked overlay — shown until format is chosen -->
-        <div id="input-locked-overlay" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:30px;background:var(--bg);opacity:.6;user-select:none;pointer-events:none">
-            <span style="font-size:2.2rem">&#x1F512;</span>
-            <span style="font-weight:700;color:var(--muted);font-size:.88rem">Select an input format above to continue</span>
-        </div>
-
-        <!-- Input method sub-selector (paste vs file vs api) — shown after format chosen -->
-        <div id="input-type-bar" style="display:none;padding:7px 12px;border-bottom:1px solid var(--border);background:var(--bg);gap:5px;flex-wrap:wrap;align-items:center">
-            <span style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:4px">② Load via</span>
-            <span class="tf-input-type-pill on" data-itype="paste" onclick="setInputType(this)">&#x270F; Paste</span>
-            <span class="tf-input-type-pill"    data-itype="file"  onclick="setInputType(this)">&#x1F4C2; File Upload</span>
-            <span class="tf-input-type-pill" id="itype-apiurl-pill" data-itype="apiurl" onclick="setInputType(this)" style="display:none">&#x1F310; API URL</span>
-        </div>
-
-        <!-- PASTE / HL7v2 / FHIR / JSON / SQL — textarea -->
-        <div id="imode-paste" class="imode" style="display:none">
-            <textarea id="tf-input" class="tf-code" spellcheck="false"
-                      placeholder="Paste your message here…"
-                      oninput="onInputPasted()"></textarea>
-        </div>
-
-        <!-- FILE UPLOAD -->
-        <div id="imode-file" class="imode" style="display:none;flex-direction:column;flex:1;padding:14px;gap:10px">
-            <label class="tf-drop-zone" id="tf-drop-zone"
-                   ondragover="event.preventDefault();this.classList.add('drag-over')"
-                   ondragleave="this.classList.remove('drag-over')"
-                   ondrop="handleDrop(event)">
-                <span style="font-size:2rem">&#x1F4C4;</span>
-                <span style="font-weight:700;color:var(--blue)">Drop a file here</span>
-                <span style="font-size:.78rem;color:var(--muted)">or click to browse</span>
-                <span style="font-size:.72rem;color:var(--muted)">.xml &middot; .hl7 &middot; .json &middot; .sql &middot; .txt</span>
+            <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; Input</span>
+            <label class="tf-upload-btn" title="Upload file">
+                &#x1F4C2;
                 <input type="file" id="ch-upload-file" accept=".xml,.json,.hl7,.sql,.txt"
                        onchange="handleUpload(this)" style="display:none"/>
             </label>
-            <div id="tf-file-info" style="display:none;font-size:.8rem;color:var(--green);font-weight:600;padding:6px 10px;background:#dcfce7;border-radius:6px"></div>
-            <textarea id="tf-file-preview" class="tf-code" spellcheck="false" rows="8"
-                      style="flex:1;min-height:120px"
-                      placeholder="File contents will appear here after upload…"></textarea>
+            <button type="button" class="tf-icon-btn" id="btn-clear" onclick="clearInput()" style="display:none">&#x2715;</button>
         </div>
 
-        <!-- API URL fetch -->
-        <div id="imode-apiurl" class="imode" style="display:none;flex-direction:column;flex:1;padding:14px;gap:10px">
-            <div style="font-size:.8rem;font-weight:600;color:var(--muted)">Fetch message from an API endpoint</div>
-            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
-                <input type="text" id="tf-api-url" placeholder="https://your-system.com/api/message/12345"
-                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:7px 11px;font-size:.82rem;font-family:var(--mono);outline:none;color:var(--text)"/>
-                <select id="tf-api-method" style="border:1.5px solid var(--border2);border-radius:7px;padding:7px 10px;font-size:.82rem;font-family:var(--font);outline:none;background:var(--white)">
-                    <option>GET</option><option>POST</option>
-                </select>
-            </div>
-            <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
-                <input type="text" id="tf-api-header-name"  placeholder="Header name (e.g. Authorization)"
-                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--mono);outline:none"/>
-                <input type="text" id="tf-api-header-value" placeholder="Header value (e.g. Bearer token…)"
-                       style="flex:1;min-width:0;border:1.5px solid var(--border2);border-radius:7px;padding:6px 10px;font-size:.8rem;font-family:var(--mono);outline:none"/>
-            </div>
-            <button type="button" class="tf-run-btn" style="border-radius:7px"
-                    onclick="fetchFromApi()">&#x1F310; Fetch &amp; Load</button>
-            <textarea id="tf-api-preview" class="tf-code" spellcheck="false" rows="8"
-                      style="flex:1;min-height:100px"
-                      placeholder="Fetched message will appear here…"></textarea>
-            <div id="tf-api-status" style="font-size:.78rem;color:var(--muted)"></div>
-        </div>
+        <!-- Single unified textarea — always visible, format set by FROM direction -->
+        <textarea id="tf-input" class="tf-code" spellcheck="false"
+                  id="tf-input"
+                  placeholder="Paste or upload your message here…"
+                  oninput="onInputPasted()"
+                  ondragover="event.preventDefault()"
+                  ondrop="handleDropOnTextarea(event)"></textarea>
+
+        <!-- File info bar — shown after upload -->
+        <div id="tf-file-info" style="display:none;font-size:.78rem;color:var(--green);font-weight:600;padding:5px 12px;background:#dcfce7;border-top:1px solid #bbf7d0;flex-shrink:0"></div>
 
         <!-- Detected badge -->
         <div id="tf-detected" style="display:none" class="tf-detected">
-            <span class="tf-det-lbl">Detected:</span>
+            <span class="tf-det-lbl">Auto-detected:</span>
             <span class="tf-det-val" id="tf-det-val"></span>
         </div>
         <button type="button" class="tf-run-btn" onclick="runSmartTransform()">&#x25B6; Transform (Preview)</button>
@@ -432,7 +374,9 @@
 .tf-main{display:grid;grid-template-columns:1fr 2fr 1fr;gap:.85rem;min-height:480px;margin-top:0}
 .tf-panel{background:var(--white);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow-sm)}
 .tf-panel-maps{border-radius:0 0 10px 10px;border-top:none;box-shadow:none}
-.tf-io-panel{min-width:0}
+.tf-io-panel{min-width:0;display:flex;flex-direction:column}
+.tf-upload-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;background:var(--bg2);border:1.5px solid var(--border2);color:var(--blue);cursor:pointer;font-size:1rem;transition:all .15s}
+.tf-upload-btn:hover{background:var(--blue);color:#fff;border-color:var(--blue)}
 .tf-panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--bg);flex-shrink:0}
 .tf-panel-title{font-size:.87rem;font-weight:700;color:var(--blue);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tf-badge{font-size:.7rem;font-weight:700;padding:2px 9px;border-radius:5px;background:var(--blue-light);color:var(--blue);white-space:nowrap}
@@ -550,69 +494,12 @@ document.addEventListener('DOMContentLoaded', function() {
     _applyDirection();
 });
 
-// STEP 1 — user picks input format
+// chooseInputFormat — kept for compatibility with channel-form.js calls
 function chooseInputFormat(pill) {
-    document.querySelectorAll('.tf-ifmt-pill').forEach(p => p.classList.remove('on'));
-    pill.classList.add('on');
-    _selectedInputFmt = pill.dataset.fmt;
-
-    // Update panel title
-    const labels = { xml:'XML', hl7v2:'HL7 v2', json:'JSON', sql:'SQL', apiurl:'API URL' };
-    document.getElementById('ch-input-label').textContent = '📥 ① Input — ' + labels[_selectedInputFmt];
-
-    // Hide lock overlay, show method bar + paste area
-    document.getElementById('input-locked-overlay').style.display = 'none';
-    const typeBar = document.getElementById('input-type-bar');
-    typeBar.style.display = 'flex';
-
-    // Show API URL method pill only when apiurl format is chosen
-    document.getElementById('itype-apiurl-pill').style.display =
-        (_selectedInputFmt === 'apiurl') ? '' : 'none';
-
-    // If apiurl format, auto-switch to apiurl method
-    if (_selectedInputFmt === 'apiurl') {
-        const apipill = document.getElementById('itype-apiurl-pill');
-        document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
-        apipill.classList.add('on');
-        showImode('apiurl');
-    } else {
-        // Default to paste
-        document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
-        document.querySelector('[data-itype="paste"]').classList.add('on');
-        showImode('paste');
-    }
-
-    // Show clear button
-    document.getElementById('btn-clear').style.display  = '';
-
-    // Update placeholder to match format
-    const placeholders = {
-        xml:    'Paste your XML message here…',
-        hl7v2:  'Paste your HL7 v2 message here…',
-        json:   'Paste your JSON message here…',
-        sql:    'Paste your SQL INSERT statement here…',
-        apiurl: 'API endpoint response will appear here after fetch…'
-    };
-    const ta = document.getElementById('tf-input');
-    if (ta) ta.placeholder = placeholders[_selectedInputFmt] || 'Paste your message here…';
+    if (pill && pill.dataset) _selectedInputFmt = pill.dataset.fmt || _selectedInputFmt;
 }
-
-function showImode(mode) {
-    ['paste','file','apiurl'].forEach(m => {
-        const el = document.getElementById('imode-' + m);
-        if (el) el.style.display = (m === mode) ? (m === 'paste' ? 'flex' : 'flex') : 'none';
-    });
-}
-
-// Override setInputType to also call showImode
-const _origSetInputType = typeof setInputType === 'function' ? setInputType : null;
-function setInputType(pill) {
-    if (!_selectedInputFmt) return; // format not chosen yet
-    document.querySelectorAll('.tf-input-type-pill').forEach(p => p.classList.remove('on'));
-    pill.classList.add('on');
-    showImode(pill.dataset.itype);
-    if (_origSetInputType) _origSetInputType(pill);
-}
+function showImode() {} // no-op — single textarea UI, nothing to toggle
+function setInputType() {} // no-op
 
 // ── Direction FROM / TO handlers ─────────────────────────────────────────────
 // Maps from+to → { dir (passed to setDir), inputFmt for Input panel }
@@ -645,16 +532,18 @@ function _applyDirection() {
     const dirBtn = document.querySelector('.tf-dir-btn[data-dir="' + cfg.dir + '"]');
     if (dirBtn && typeof setDir === 'function') setDir(dirBtn);
 
-    // Sync Input panel format pill to match the FROM side
-    const inputPill = document.querySelector('.tf-ifmt-pill[data-fmt="' + cfg.inputFmt + '"]');
-    if (inputPill) chooseInputFormat(inputPill);
+    // Update _selectedInputFmt so transforms use the right type
+    _selectedInputFmt = cfg.inputFmt;
 
-    // Hide the input format bar — direction FROM already defines the input format.
-    // Show a clean locked label instead so the panel doesn't show redundant buttons.
-    const fmtBar = document.getElementById('input-fmt-bar');
-    if (fmtBar) fmtBar.style.display = 'none';
+    // Update input panel header label
     const lbl = document.getElementById('ch-input-label');
-    if (lbl) lbl.textContent = '📥 ① Input — ' + DIR_LABELS[_dirFrom];
+    if (lbl) lbl.textContent = '📥 Input — ' + DIR_LABELS[_dirFrom];
+
+    // Update textarea placeholder
+    const ta = document.getElementById('tf-input');
+    if (ta) ta.placeholder = (_dirFrom === 'xml')
+        ? 'Paste or drop your XML here… (auto-maps to ProPM)'
+        : 'Paste or drop your HL7 v2 message here…';
 }
 
 function setDirFrom(pill) {
@@ -682,17 +571,34 @@ function setDirTo(pill) {
 // Called when user pastes/types in input box
 function onInputPasted() {
     autoDetect();
-    // After a short delay, try to auto-map fields
+    var ta = document.getElementById('tf-input');
+    var txt = ta ? ta.value.trim() : '';
+    if (!txt) return;
+    // Show clear button
+    var clr = document.getElementById('btn-clear');
+    if (clr) clr.style.display = '';
+    // After short delay: auto-map ProPM fields + auto-fill client XML paths
     clearTimeout(window._mapDebounce);
     window._mapDebounce = setTimeout(function(){
         autoMapFields();
-        // If XML input, also auto-fill client path column
-        if (_selectedInputFmt === 'xml') {
-            var ta = document.getElementById('tf-input');
-            if (ta && ta.value.trim() && typeof autoFillClientPaths === 'function')
-                autoFillClientPaths(ta.value.trim());
-        }
-    }, 600);
+        // Auto-fill "Your XML Node Path" column from uploaded/pasted content
+        if (typeof autoFillClientPaths === 'function') autoFillClientPaths(txt);
+    }, 500);
+}
+
+// Drop file directly onto textarea
+function handleDropOnTextarea(e) {
+    e.preventDefault();
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function(ev) {
+        var ta = document.getElementById('tf-input');
+        if (ta) { ta.value = ev.target.result; onInputPasted(); }
+        var info = document.getElementById('tf-file-info');
+        if (info) { info.textContent = '✓ Loaded: ' + file.name; info.style.display = ''; }
+    };
+    reader.readAsText(file);
 }
 
 // ── ProPM Standard Field Lookup ───────────────────────────────────────────────

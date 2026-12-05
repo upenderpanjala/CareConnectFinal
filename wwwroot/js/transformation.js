@@ -714,15 +714,16 @@ function handleDrop(event) {
 
 function clearInput() {
     var ta = document.getElementById('tf-input');
-    if (ta) ta.value = '';
-    var fp = document.getElementById('tf-file-preview');
-    if (fp) fp.value = '';
-    var ap = document.getElementById('tf-api-preview');
-    if (ap) ap.value = '';
+    if (ta) { ta.value = ''; }
     var fi = document.getElementById('tf-file-info');
     if (fi) fi.style.display = 'none';
     var det = document.getElementById('tf-detected');
     if (det) det.style.display = 'none';
+    var clr = document.getElementById('btn-clear');
+    if (clr) clr.style.display = 'none';
+    // Clear client path map and amber column inputs
+    window._clientPathMap = {};
+    document.querySelectorAll('.tf-client-input').forEach(function(i){ i.value=''; });
 }
 
 /* ── API URL Fetch ─────────────────────────────────────── */
