@@ -701,16 +701,23 @@ function autoFillClientPaths(text){
             var inp=row.querySelector('.tf-client-input');
             if(!inp) return;
             var propm=row.dataset.propm;
-            // Try each part of ProPM path as a tag name, most-specific (last) first
-            var parts=propm.replace(/\[.*?\]/g,'').split('/');
+
+            // Loop paths (contain [n]) — use ProPM path directly as client path pattern
+            // e.g. IN/Insurance[n]/SetId → user maps their repeating Insurance nodes
+            if(propm.indexOf('[n]')!==-1||propm.indexOf('[j]')!==-1||propm.indexOf('[i]')!==-1){
+                inp.value=propm;
+                window._clientPathMap[propm]=propm;
+                return;
+            }
+
+            // Non-loop: try each part of ProPM path as a tag name, most-specific first
+            var parts=propm.split('/');
             var match=null;
             for(var i=parts.length-1;i>=0;i--){
-                if(tagMap[parts[i].toLowerCase()]){
-                    match=tagMap[parts[i].toLowerCase()];
-                    break;
-                }
+                var t=parts[i].toLowerCase();
+                if(tagMap[t]){match=tagMap[t];break;}
             }
-            // If still no match, try fuzzy: client tag contains propm leaf or vice versa
+            // Fuzzy fallback: client tag contains propm leaf or vice versa
             if(!match){
                 var leaf=parts[parts.length-1].toLowerCase();
                 var keys=Object.keys(tagMap);
