@@ -697,29 +697,72 @@ function autoFillClientPaths(text){
             Array.from(node.children).forEach(function(c){walk(c,p);});
         })(xmlDoc.documentElement,'');
 
+        // ── Alias table: ProPM leaf (lowercase) → common vendor tag names ──
+        // Covers Epic, Cerner, Allscripts, athenahealth, generic flat XML
+        var xmlAliases={
+            'firstname':         ['givenname','given_name','fname','first','f_name','patientfirstname','firstnm'],
+            'lastname':          ['familyname','family_name','lname','last','surname','l_name','patientlastname','lastnm'],
+            'middlename':        ['middlename','middle','middleinitial','mi'],
+            'dateofbirth':       ['dob','birthdate','birth_date','dateofbirth','bdate','patientdob','birthdt'],
+            'gender':            ['sex','administrativesex','gender','patientgender','gendercode'],
+            'medicalrecordnumber':['mrn','patientid','patient_id','patientidentifier','pid','memberid','record_id','recordnumber','patientmrn','mrnnumber'],
+            'streetaddress1':    ['street','address','addressline1','addr1','streetaddress','address1','street1','streetline1'],
+            'streetaddress2':    ['address2','addressline2','addr2','street2','aptno','suite'],
+            'city':              ['city','municipality','town','cityname'],
+            'state':             ['state','region','province','statecode','st'],
+            'postalcode':        ['zip','zipcode','postalcode','postal_code','postcode','zip5'],
+            'country':           ['country','countrycode','nation'],
+            'homephone':         ['homephone','phone','phonenumber','phone1','primaryphone','contactphone','tel'],
+            'workphone':         ['workphone','businessphone','officephone','phone2','worktel'],
+            'emailaddress':      ['email','emailaddress','email_address','emailaddr'],
+            'sendingapplication':['sendingapp','sourceapp','sendingsystem','sourcesystem','fromapp'],
+            'sendingfacility':   ['sendingfacility','facility','sourcefacility','fromfacility','site'],
+            'receivingapplication':['receivingapp','targetapp','destination','toapp'],
+            'receivingfacility': ['receivingfacility','targetfacility','tofacility'],
+            'messagecontrolid':  ['messageid','controlid','msgid','messagectrlid'],
+            'versionid':         ['version','hl7version','versionid','ver'],
+            'accountnumber':     ['accountno','accountnumber','account','acctno','acct'],
+            'ssnnumber':         ['ssn','socialsecurity','ssnumber','ss_number'],
+            'patientclass':      ['patientclass','class','visittype','encountertype'],
+            'attendingdoctor':   ['attendingdoctor','attending','physician','doctor','primarydoctor','provider'],
+            'dateofbirth':       ['dob','birthdate','birth_date','bdate'],
+            'suffix':            ['suffix','namesuffix','jr','sr'],
+            'prefix':            ['prefix','salutation','title','dr','mr','mrs'],
+            'race':              ['race','racecode','ethnicity'],
+            'county':            ['county','district'],
+            'maritalstatus':     ['maritalstatus','marital','civil','civilstatus']
+        };
+
         rows.forEach(function(row){
             var inp=row.querySelector('.tf-client-input');
             if(!inp) return;
             var propm=row.dataset.propm;
 
             // Loop paths (contain [n]) — use ProPM path directly as client path pattern
-            // e.g. IN/Insurance[n]/SetId → user maps their repeating Insurance nodes
             if(propm.indexOf('[n]')!==-1||propm.indexOf('[j]')!==-1||propm.indexOf('[i]')!==-1){
                 inp.value=propm;
                 window._clientPathMap[propm]=propm;
                 return;
             }
 
-            // Non-loop: try each part of ProPM path as a tag name, most-specific first
+            // Non-loop: try each part of ProPM path as tag name, most-specific first
             var parts=propm.split('/');
+            var leaf=parts[parts.length-1].toLowerCase();
             var match=null;
+
+            // 1) Exact tag name match on any ProPM path part
             for(var i=parts.length-1;i>=0;i--){
-                var t=parts[i].toLowerCase();
-                if(tagMap[t]){match=tagMap[t];break;}
+                if(tagMap[parts[i].toLowerCase()]){match=tagMap[parts[i].toLowerCase()];break;}
             }
-            // Fuzzy fallback: client tag contains propm leaf or vice versa
+            // 2) Alias lookup: does client XML have a known alias for this ProPM leaf?
             if(!match){
-                var leaf=parts[parts.length-1].toLowerCase();
+                var alts=xmlAliases[leaf]||[];
+                for(var a=0;a<alts.length;a++){
+                    if(tagMap[alts[a]]){match=tagMap[alts[a]];break;}
+                }
+            }
+            // 3) Substring fuzzy: client tag contains leaf or leaf contains client tag
+            if(!match){
                 var keys=Object.keys(tagMap);
                 for(var k=0;k<keys.length;k++){
                     if(keys[k].indexOf(leaf)!==-1||leaf.indexOf(keys[k])!==-1){
@@ -774,6 +817,76 @@ function autoFillClientPaths(text){
                 inp.value=ref;
                 window._clientPathMap[propm]=ref;
             }
+        });
+
+    } else {
+        // ── JSON input: build key→jsonPath map by walking object ───────────
+        var jsonObj=null;
+        try{ jsonObj=JSON.parse(text); }catch(e){ return; }
+        if(!jsonObj||typeof jsonObj!=='object') return;
+
+        // Build flat map: key.toLowerCase() → dot-path  e.g. "patient.name.first" → "patient.name.first"
+        var jsonMap={};
+        (function walkJson(obj,path){
+            if(!obj||typeof obj!=='object') return;
+            if(Array.isArray(obj)){
+                if(obj.length>0) walkJson(obj[0],path+'[0]');
+                return;
+            }
+            Object.keys(obj).forEach(function(k){
+                var p=path?path+'.'+k:k;
+                jsonMap[k.toLowerCase()]=p;
+                if(obj[k]&&typeof obj[k]==='object') walkJson(obj[k],p);
+            });
+        })(jsonObj,'');
+
+        // Same alias table as XML
+        var jsonAliases={
+            'firstname':['givenname','given_name','fname','first','f_name','given'],
+            'lastname':['familyname','family_name','lname','last','surname','family'],
+            'middlename':['middlename','middle','mi'],
+            'dateofbirth':['dob','birthdate','birth_date','bdate','birthdt'],
+            'gender':['sex','administrativesex','gender','patientgender'],
+            'medicalrecordnumber':['mrn','patientid','patient_id','memberid','record_id','id','pid'],
+            'streetaddress1':['street','address','addressline1','addr','addr1','address1','line1'],
+            'city':['city','municipality','town'],
+            'state':['state','region','province'],
+            'postalcode':['zip','zipcode','postalcode','postal_code','postcode'],
+            'homephone':['homephone','phone','phonenumber','phone1','primaryphone','tel'],
+            'workphone':['workphone','businessphone','officephone','phone2'],
+            'emailaddress':['email','emailaddress','email_address'],
+            'accountnumber':['accountno','accountnumber','account','acctno'],
+            'ssnnumber':['ssn','socialsecurity'],
+            'attendingdoctor':['attendingdoctor','attending','physician','doctor','provider']
+        };
+
+        rows.forEach(function(row){
+            var inp=row.querySelector('.tf-client-input');
+            if(!inp) return;
+            var propm=row.dataset.propm;
+            if(propm.indexOf('[n]')!==-1||propm.indexOf('[j]')!==-1){
+                inp.value=propm; window._clientPathMap[propm]=propm; return;
+            }
+            var parts=propm.split('/');
+            var leaf=parts[parts.length-1].toLowerCase();
+            var match=null;
+            // 1) exact key match
+            for(var i=parts.length-1;i>=0;i--){
+                if(jsonMap[parts[i].toLowerCase()]){match=jsonMap[parts[i].toLowerCase()];break;}
+            }
+            // 2) alias
+            if(!match){
+                var alts=jsonAliases[leaf]||[];
+                for(var a=0;a<alts.length;a++){if(jsonMap[alts[a]]){match=jsonMap[alts[a]];break;}}
+            }
+            // 3) fuzzy
+            if(!match){
+                var keys=Object.keys(jsonMap);
+                for(var k=0;k<keys.length;k++){
+                    if(keys[k].indexOf(leaf)!==-1||leaf.indexOf(keys[k])!==-1){match=jsonMap[keys[k]];break;}
+                }
+            }
+            if(match){ inp.value=match; window._clientPathMap[propm]=match; }
         });
     }
 }
