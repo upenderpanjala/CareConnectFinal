@@ -52,13 +52,22 @@ function autoDetect() {
     if (label) { dval.textContent = label; det.style.display = 'flex'; }
     else { det.style.display = 'none'; }
 
-    // Update column header to match input type
+    // Update column header and legend to match input type
     var thClient = document.getElementById('th-client');
-    if (thClient) {
-        if (inputKind === 'json') thClient.textContent = 'Your JSON Path';
-        else if (inputKind === 'hl7') thClient.textContent = 'Your HL7 Segment.Field';
-        else thClient.textContent = 'Your XML Node Path';
+    var lgClient = document.getElementById('legend-client');
+    var headerText, legendText;
+    if (inputKind === 'json') {
+        headerText = 'Your JSON Path';
+        legendText = 'Your JSON Path <span class="tf-legend-hint">(editable — from your JSON)</span>';
+    } else if (inputKind === 'hl7') {
+        headerText = 'Your HL7 Segment.Field';
+        legendText = 'Your HL7 Segment.Field <span class="tf-legend-hint">(editable — from your HL7)</span>';
+    } else {
+        headerText = 'Your XML Node Path';
+        legendText = 'Your XML Path <span class="tf-legend-hint">(editable — from your file)</span>';
     }
+    if (thClient) thClient.textContent = headerText;
+    if (lgClient) lgClient.innerHTML = legendText;
     // Store for validateMappings toast
     window._inputKind = inputKind;
 }
@@ -485,7 +494,7 @@ function runOnChannel() {
         body: JSON.stringify({
             channelId:      channelId,
             rawInput:       input,
-            inputType:      (input.trimStart().startsWith('MSH') ? 'HL7v2' : 'XML'),
+            inputType:      (input.trimStart().startsWith('MSH') ? 'HL7v2' : input.trimStart().startsWith('{') ? 'JSON' : 'XML'),
             messageType:    curType,
             direction:      curDir,
             outputFormat:   curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2',
@@ -625,7 +634,7 @@ function runSmartTransform() {
 
     // DEF-02/DEF-03: use user-selected input type pill, not content sniffing.
     var previewInputType = getInputFormatForServer();
-    if (previewInputType === 'auto') previewInputType = input.trimStart().startsWith('MSH') ? 'HL7v2' : 'XML';
+    if (previewInputType === 'auto') previewInputType = input.trimStart().startsWith('MSH') ? 'HL7v2' : input.trimStart().startsWith('{') ? 'JSON' : 'XML';
     var previewFmtPill = document.querySelector('.tf-fmt-pill.on');
     var previewOutputFmt = previewFmtPill ? previewFmtPill.dataset.fmt
         : (curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2');

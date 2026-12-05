@@ -587,15 +587,24 @@ namespace CareConnect.Controllers
 
                 // BUG-037: Server-side input type validation — must be XML or HL7 v2
                 var trimmedInput = (vm!.RawInput ?? "").TrimStart();
+                // Accept XML (<), HL7 v2 (MSH), or JSON ({) — JSON is rewritten to ProPM XML before engine runs
                 if (!string.IsNullOrWhiteSpace(trimmedInput) &&
-                    !trimmedInput.StartsWith("<") && !trimmedInput.TrimStart('\u000B').TrimStart().StartsWith("MSH"))
+                    !trimmedInput.StartsWith("<") &&
+                    !trimmedInput.StartsWith("{") &&
+                    !trimmedInput.TrimStart('\u000B').TrimStart().StartsWith("MSH"))
                     return Json(new RunTransformationResult { Success = false,
-                        ErrorMessage = "Input must be XML (starts with <) or HL7 v2 (starts with MSH). Upload an .xml or .hl7 file." });
+                        ErrorMessage = "Input must be XML (starts with <), JSON (starts with {), or HL7 v2 (starts with MSH)." });
                 if (trimmedInput.StartsWith("<"))
                 {
                     try { System.Xml.Linq.XDocument.Parse(trimmedInput); }
                     catch (System.Xml.XmlException xe)
                     { return Json(new RunTransformationResult { Success = false, ErrorMessage = "Invalid XML: " + xe.Message }); }
+                }
+                if (trimmedInput.StartsWith("{"))
+                {
+                    try { System.Text.Json.JsonDocument.Parse(trimmedInput); }
+                    catch (System.Text.Json.JsonException je)
+                    { return Json(new RunTransformationResult { Success = false, ErrorMessage = "Invalid JSON: " + je.Message }); }
                 }
 
                 // MAPPING GUARD: XML/JSON input requires client path mappings.
@@ -613,7 +622,7 @@ namespace CareConnect.Controllers
                 {
                     try
                     {
-                        System.Xml.Linq.XDocument propmDoc;
+                        System.Xml.Linq.XDocument? propmDoc = null;
                         if (isXmlInput)
                         {
                             var clientDoc = System.Xml.Linq.XDocument.Parse(trimmedInput);
@@ -622,10 +631,6 @@ namespace CareConnect.Controllers
                         else if (isJsonInput)
                         {
                             propmDoc = XmlTemplateParser.RewriteClientJsonToProPM(trimmedInput, vm.ClientMappings);
-                        }
-                        else
-                        {
-                            propmDoc = null;
                         }
                         if (propmDoc != null)
                         {
