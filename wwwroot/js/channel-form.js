@@ -781,16 +781,20 @@ function autoFillClientPaths(text){
 
     } else if(text.trimStart().startsWith('MSH')){
         // ── HL7 v2 input: map segment.field → ProPM path ──────────────────
-        // Build a lookup: hl7ref (e.g. "MSH.3") → value exists boolean
-        var segData={};
+        // Build a lookup: segment name → field count (so we know the segment exists)
+        // Also track non-empty fields for precise matching.
+        var segData={};   // "MSH.3" → true (non-empty)
+        var segExists={}; // "MSH" → true (segment present, even if some fields empty)
         var lines=text.split(/\r?\n/);
         lines.forEach(function(line){
             if(!line.trim()) return;
             var seg=line.substring(0,3);
             var fields=line.split('|');
             var offset=(seg==='MSH')?1:0;  // MSH.1=field sep so fields shift
+            segExists[seg]=true;
             for(var f=1;f<fields.length;f++){
-                if(fields[f]) segData[seg+'.'+(f+offset)]=seg+'.'+(f+offset);
+                // Mark all field positions present (even empty) so we can suggest the ref
+                segData[seg+'.'+(f+offset)]=true;
             }
         });
 
@@ -833,9 +837,13 @@ function autoFillClientPaths(text){
             var propm=row.dataset.propm;
             var leaf=propm.split('/').pop().replace(/\[.*?\]/g,'');
             var ref=propm2hl7[leaf];
-            if(ref&&segData[ref]){
-                inp.value=ref;
-                window._clientPathMap[propm]=ref;
+            // Fill if: exact field has non-empty value OR the segment exists (empty field still mappable)
+            if(ref){
+                var seg=ref.split('.')[0];
+                if(segData[ref]||segExists[seg]){
+                    inp.value=ref;
+                    window._clientPathMap[propm]=ref;
+                }
             }
         });
 
