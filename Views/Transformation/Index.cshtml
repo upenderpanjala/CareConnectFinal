@@ -155,6 +155,7 @@
     <div class="tf-panel tf-io-panel">
         <div class="tf-panel-head">
             <span class="tf-panel-title" id="ch-input-label">&#x1F4E5; Input</span>
+            <button type="button" class="tf-map-btn" id="btn-map" onclick="triggerMapFromInput()" title="Auto-fill field mappings from pasted message">&#x1F5FA; Map</button>
             <label class="tf-upload-btn" title="Upload file">
                 &#x1F4C2;
                 <input type="file" id="ch-upload-file" accept=".xml,.json,.hl7,.sql,.txt"
@@ -384,6 +385,9 @@
 .tf-badge-red{background:var(--red-light)!important;color:var(--red)!important}
 .tf-icon-btn{background:none;border:1.5px solid var(--border2);border-radius:5px;padding:3px 9px;font-size:.76rem;color:var(--muted);cursor:pointer;font-family:var(--font);transition:all .15s;white-space:nowrap;flex-shrink:0}
 .tf-icon-btn:hover{border-color:var(--orange);color:var(--orange)}
+.tf-icon-btn.seg-active{border-color:var(--orange);color:var(--orange);background:rgba(249,115,22,.12);font-weight:700}
+.tf-map-btn{background:linear-gradient(135deg,#F59E0B,#EF8C0A);border:none;border-radius:5px;padding:3px 11px;font-size:.76rem;color:#fff;cursor:pointer;font-family:var(--font);font-weight:700;white-space:nowrap;flex-shrink:0;transition:all .15s;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.tf-map-btn:hover{background:linear-gradient(135deg,#D97706,#C96F09);box-shadow:0 2px 6px rgba(0,0,0,.22)}
 /* Mapping table legend */
 .tf-map-legend{display:flex;align-items:center;gap:8px;padding:7px 14px;background:linear-gradient(90deg,#EFF6FF,#F0FDF4);border-bottom:1.5px solid var(--border);font-size:.72rem;font-weight:700;flex-wrap:wrap;flex-shrink:0}
 .tf-legend-client{color:#B45309;background:#FEF3C7;border:1px solid #FCD34D;border-radius:5px;padding:2px 9px}
@@ -477,7 +481,7 @@ function renderSegButtons(type) {
     if (!grp) return;
     const segs = SEG_BY_TYPE[type] || ['MSH','EVN','PID','PV1'];
     grp.innerHTML = segs.map(s =>
-        `<button type="button" class="tf-icon-btn" onclick="insertSeg('${s}')">${s}</button>`
+        `<button type="button" class="tf-icon-btn" data-seg="${s}" onclick="onSegBtnClick(this)" title="${s} — paste message to activate">${s}</button>`
     ).join('');
 }
 

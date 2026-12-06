@@ -70,6 +70,111 @@ function autoDetect() {
     if (lgClient) lgClient.innerHTML = legendText;
     // Store for validateMappings toast
     window._inputKind = inputKind;
+
+    // When HL7 input detected, parse which segments are present and update buttons
+    if (inputKind === 'hl7') {
+        var presentSegs = {};
+        val.split(/[\r\n]+/).forEach(function(line) {
+            var seg = line.substring(0, 3);
+            if (/^[A-Z]{3}$/.test(seg)) presentSegs[seg] = true;
+        });
+        updateSegmentButtons(presentSegs);
+    } else {
+        updateSegmentButtons(null); // hide / reset segment buttons for non-HL7
+    }
+}
+
+/* ── Segment button smart-loading ──────────────────────── */
+var _activeSegFilter = null; // currently active segment filter (or null = show all)
+
+function updateSegmentButtons(presentSegs) {
+    var grp = document.getElementById('seg-btn-group');
+    if (!grp) return;
+    var btns = grp.querySelectorAll('button[data-seg]');
+    if (!presentSegs) {
+        // Non-HL7 input: reset all buttons to default state, clear filter
+        btns.forEach(function(b) {
+            b.style.opacity = '';
+            b.style.fontWeight = '';
+            b.classList.remove('seg-active');
+        });
+        _activeSegFilter = null;
+        filterMappingsBySeg(null);
+        return;
+    }
+    btns.forEach(function(b) {
+        var seg = b.dataset.seg;
+        if (presentSegs[seg]) {
+            b.style.opacity = '1';
+            b.style.fontWeight = '700';
+            b.title = seg + ' — present in message (click to filter mappings)';
+        } else {
+            b.style.opacity = '0.28';
+            b.style.fontWeight = '';
+            b.title = seg + ' — not in this message';
+        }
+        b.classList.remove('seg-active');
+    });
+    _activeSegFilter = null;
+    filterMappingsBySeg(null); // reset any previous filter
+}
+
+function onSegBtnClick(btn) {
+    var seg = btn.dataset.seg;
+    var grp = document.getElementById('seg-btn-group');
+    // Toggle: clicking active button clears filter
+    if (_activeSegFilter === seg) {
+        _activeSegFilter = null;
+        if (grp) grp.querySelectorAll('button[data-seg]').forEach(function(b) { b.classList.remove('seg-active'); });
+        filterMappingsBySeg(null);
+    } else {
+        _activeSegFilter = seg;
+        if (grp) grp.querySelectorAll('button[data-seg]').forEach(function(b) {
+            b.classList.toggle('seg-active', b.dataset.seg === seg);
+        });
+        filterMappingsBySeg(seg);
+        // Scroll mapping panel to top after filter
+        var mapPanel = document.querySelector('.tf-maps-panel') || document.getElementById('map-rows');
+        if (mapPanel) mapPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function filterMappingsBySeg(seg) {
+    var rows = document.querySelectorAll('#map-rows tr[data-propm]');
+    rows.forEach(function(row) {
+        if (!seg) {
+            row.style.display = '';
+        } else {
+            // Check the .tf-seg badge text in the row
+            var badge = row.querySelector('.tf-seg');
+            var rowSeg = badge ? badge.textContent.trim() : '';
+            row.style.display = (rowSeg === seg) ? '' : 'none';
+        }
+    });
+    // Update mapping count badge
+    var countEl = document.getElementById('mapping-count');
+    if (countEl) {
+        var visible = seg
+            ? document.querySelectorAll('#map-rows tr[data-propm]:not([style*="display: none"])').length
+            : document.querySelectorAll('#map-rows tr[data-propm]').length;
+        countEl.textContent = visible + ' rows' + (seg ? ' (' + seg + ')' : '');
+    }
+}
+
+/* ── Map button: auto-fill client paths from pasted message ── */
+function triggerMapFromInput() {
+    var ta = document.getElementById('tf-input');
+    var text = ta ? ta.value.trim() : '';
+    if (!text) {
+        showToast('⚠ Paste a message first, then click Map.', 'error');
+        return;
+    }
+    if (typeof autoFillClientPaths === 'function') {
+        autoFillClientPaths(text);
+        showToast('✓ Mappings auto-filled from pasted message.', 'ok');
+    } else {
+        showToast('⚠ Auto-fill not available — load a channel first.', 'error');
+    }
 }
 
 /* ── loadSampleInput uses tf-input ──────────────────────── */
@@ -514,6 +619,7 @@ function runOnChannel() {
         var sc = document.getElementById('tf-status');
         if (sc) { sc.textContent = data.success ? '\u2713 OK' : '\u2717 Error'; sc.className = 'tf-badge ' + (data.success ? 'tf-badge-green' : 'tf-badge-red'); sc.style.display = ''; }
         var cb = document.getElementById('copy-out-btn'); if (cb) cb.style.display = data.success ? '' : 'none';
+        var dl = document.getElementById('download-out-btn'); if (dl) dl.style.display = data.success ? '' : 'none';
 
         setRuntimeStatus(data.channelStatus || (data.success ? 'Active' : 'Error'), data.success ? 'var(--green)' : 'var(--red)');
         showToast(
@@ -664,6 +770,7 @@ function runSmartTransform() {
         var sc = document.getElementById('tf-status');
         if (sc) { sc.textContent = data.success ? '✓ OK' : '✗ Error'; sc.className = 'tf-badge ' + (data.success ? 'tf-badge-green' : 'tf-badge-red'); sc.style.display = ''; }
         var cb = document.getElementById('copy-out-btn'); if (cb) cb.style.display = data.success ? '' : 'none';
+        var dl2 = document.getElementById('download-out-btn'); if (dl2) dl2.style.display = data.success ? '' : 'none';
     })
     .catch(function(e) {
         if (previewBtn) { previewBtn.textContent = '▶ Transform (Preview)'; previewBtn.disabled = false; }
@@ -901,9 +1008,7 @@ function setOutbound(el) {
         if (panel) { panel.style.display = 'flex'; panel.classList.add('show'); }
     }
 
-    // Update download button visibility
-    var dl = document.getElementById('download-out-btn');
-    if (dl) dl.style.display = (_curOutbound === 'download') ? '' : 'none';
+    // Download button visibility is controlled by run success, not delivery mode
 }
 
 /* Download the current output content as a file */
@@ -964,7 +1069,7 @@ function runOnChannel() {
         var sc = document.getElementById('tf-status');
         if (sc) { sc.textContent = data.success ? '✓ OK' : '✗ Error'; sc.className = 'tf-badge ' + (data.success ? 'tf-badge-green' : 'tf-badge-red'); sc.style.display = ''; }
         var cb = document.getElementById('copy-out-btn'); if (cb) cb.style.display = data.success ? '' : 'none';
-        var dl = document.getElementById('download-out-btn'); if (dl) dl.style.display = (data.success && _curOutbound==='download') ? '' : 'none';
+        var dl = document.getElementById('download-out-btn'); if (dl) dl.style.display = data.success ? '' : 'none';
 
         setRuntimeStatus(data.channelStatus || (data.success ? 'Active' : 'Error'), data.success ? 'var(--green)' : 'var(--red)');
         showToast(
