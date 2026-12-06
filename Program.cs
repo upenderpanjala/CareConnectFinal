@@ -1,8 +1,11 @@
 using CareConnect.Data;
 using CareConnect.Models;
 using CareConnect.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using System.Text;
 
 // ── Crash diagnostics ─────────────────────────────────────────────────────────
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -18,6 +21,15 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
 };
 
 var builder = WebApplication.CreateBuilder(args);
+
+// ── PHI-scrubbing log filter (HIPAA) ──────────────────────────────────────────
+// Masks SSNs, patient names, DOBs, MRNs, emails and phone numbers in ALL log
+// output before they reach any log sink (console, file, Application Insights).
+// Enable/disable via "PhiMasking:Enabled" (default: true).
+if (builder.Configuration.GetValue<bool>("PhiMasking:Enabled", true))
+{
+    builder.Logging.AddPhiMasking();
+}
 
 // ── Database ──────────────────────────────────────────────────────────────────
 var connStr = builder.Configuration.GetConnectionString("DefaultConnection");
@@ -94,6 +106,13 @@ builder.Services.AddHostedService<FolderTransportWorker>();
 // channel whose SourceProtocol == HttpPost, transforms inbound messages,
 // returns ACK to sender.
 builder.Services.AddHostedService<InboundHttpWorker>();
+// MllpInboundWorker: TCP socket listener for MLLP channels (SourceProtocol == MLLP).
+// Implements MLLP framing (0x0B start-block, 0x1C 0x0D end-block) for direct
+// EHR integration (Epic Bridges, Cerner, Meditech, etc. on port 2575 by default).
+builder.Services.AddHostedService<MllpInboundWorker>();
+// SftpTransportWorker: polls SFTP servers for inbound files on channels whose
+// SourceProtocol == Sftp.  Requires SSH.NET NuGet package (auto-detected at runtime).
+builder.Services.AddHostedService<SftpTransportWorker>();
 // MessageRetryWorker: polls every 10 s for Failed MessageLog rows, re-attempts
 // outbound delivery with per-channel backoff, moves to DeadLetter after MaxRetries.
 builder.Services.AddHostedService<MessageRetryWorker>();
@@ -104,6 +123,42 @@ builder.Services.AddHostedService<LocalEchoServer>();
 
 builder.Services.AddHttpContextAccessor();
 
+// ── JWT / Bearer token authentication (for API clients & SMART on FHIR) ──────
+// API consumers (EHR systems, mobile apps, third-party integrations) authenticate
+// with a Bearer token.  The UI uses cookie auth (Identity).
+// Configure Jwt:Key, Jwt:Issuer, Jwt:Audience in appsettings.json.
+// Generate a key with:  openssl rand -base64 64
+var jwtKey     = builder.Configuration["Jwt:Key"];
+var jwtIssuer  = builder.Configuration["Jwt:Issuer"]   ?? "CareConnect";
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "CareConnectApi";
+
+if (!string.IsNullOrWhiteSpace(jwtKey))
+{
+    builder.Services.AddAuthentication(options =>
+    {
+        // Default scheme stays cookie (Identity) for browser/MVC flows.
+        // API controllers will opt-in with [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)].
+        options.DefaultAuthenticateScheme = Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme;
+        options.DefaultChallengeScheme    = Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme;
+    })
+    .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
+    {
+        options.RequireHttpsMetadata      = !builder.Environment.IsDevelopment();
+        options.SaveToken                 = true;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer           = true,
+            ValidateAudience         = true,
+            ValidateLifetime         = true,
+            ValidateIssuerSigningKey = true,
+            ValidIssuer              = jwtIssuer,
+            ValidAudience            = jwtAudience,
+            IssuerSigningKey         = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            ClockSkew                = TimeSpan.FromMinutes(1)
+        };
+    });
+}
+
 // TST-02/TST-03: Require authentication by default on every endpoint.
 // Individual actions use [AllowAnonymous] only where explicitly intended (e.g. Login).
 builder.Services.AddAuthorization(options =>
@@ -111,6 +166,10 @@ builder.Services.AddAuthorization(options =>
     options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
+    // API policy — used by [Authorize(Policy = "ApiBearer")] on REST API controllers
+    options.AddPolicy("ApiBearer", policy =>
+        policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+              .RequireAuthenticatedUser());
 });
 
 builder.Services.AddControllersWithViews();

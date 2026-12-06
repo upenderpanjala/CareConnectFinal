@@ -152,6 +152,26 @@ namespace CareConnect.Models
         // to prevent accidental PHI disclosure; must be explicitly enabled per-channel per client policy
         public bool SendSsn { get; set; } = false;
 
+        // ── SFTP Transport ────────────────────────────────────────────────────
+        // Used when SourceProtocol == Sftp.  SftpTransportWorker polls this server.
+        [MaxLength(200)]
+        public string? SftpHost { get; set; }
+        public int SftpPort { get; set; } = 22;
+        [MaxLength(100)]
+        public string? SftpUser { get; set; }
+        [MaxLength(500)]
+        public string? SftpPassword { get; set; }       // stored encrypted at rest via EncryptAtRest flag
+        [MaxLength(4000)]
+        public string? SftpPrivateKey { get; set; }     // PEM-format private key (alternative to password)
+        [MaxLength(500)]
+        public string? SftpInboundPath { get; set; }    // remote path to poll for inbound files
+        [MaxLength(500)]
+        public string? SftpProcessedPath { get; set; }  // remote path to move successfully processed files
+        [MaxLength(500)]
+        public string? SftpErrorPath { get; set; }      // remote path to move failed files
+        [MaxLength(500)]
+        public string? SftpOutboundPath { get; set; }   // remote path to upload transformed output (optional)
+
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]
         public string? ComplianceAlertEmail { get; set; }
