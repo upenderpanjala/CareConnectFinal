@@ -988,7 +988,8 @@ function handleUpload(input){
             if(mm){var tb=document.querySelector('[data-type="'+mm[1].trim()+'"]');if(tb)selectMsgType(tb);}
         }
         updateInputLabel();
-        // Auto-fill "Your XML Node Path" column from uploaded content
+        // Auto-detect format, update segment buttons, then auto-fill mappings
+        if(typeof autoDetect==='function') autoDetect();
         setTimeout(function(){
             autoMapFields();
             if(typeof autoFillClientPaths==='function') autoFillClientPaths(content);
