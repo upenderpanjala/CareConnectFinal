@@ -741,7 +741,13 @@ function getCleanClientMappings() {
     var clean = {};
     Object.keys(raw).forEach(function(k) {
         var v = raw[k];
-        if (v && !v.includes('[') && v.trim()) clean[k] = v;
+        // Skip loop-path placeholders ([n], [j]) or ellipsis placeholders (...)
+        if (!v || !v.trim()) return;
+        if (v.includes('[') || k.includes('[')) return;
+        if (v.includes('...') || k.includes('...')) return;
+        // Skip HL7 segment.field refs like PID.5, MSH.3 — they are not XML paths
+        if (/^[A-Z]{2,3}\.\d+/.test(v.trim())) return;
+        clean[k] = v;
     });
     return clean;
 }

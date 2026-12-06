@@ -79,8 +79,11 @@ namespace CareConnect.Services
                 var propmPath  = kv.Key.Trim();    // e.g. DemographicEntity/Patient/Person/MedicalRecordNumber
                 var clientPath = kv.Value.Trim();  // e.g. Patient/MRN
                 if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
-                // Skip loop-path placeholders — these contain '[' and are not real source paths
+                // Skip loop-path placeholders ([n]) or ellipsis placeholders (...)
                 if (clientPath.Contains('[') || propmPath.Contains('[')) continue;
+                if (clientPath.Contains("...") || propmPath.Contains("...")) continue;
+                // Skip HL7 segment.field refs (e.g. PID.5, MSH.3) — not valid XML paths
+                if (System.Text.RegularExpressions.Regex.IsMatch(clientPath, @"^[A-Z]{2,3}\.\d+")) continue;
 
                 // Read value from client XML using their path
                 var value = GetValue(clientDoc, clientPath);
