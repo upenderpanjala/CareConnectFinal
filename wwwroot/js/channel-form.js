@@ -690,13 +690,14 @@ function autoFillClientPaths(text){
 
         // tagMap: lowercase tagName → path WITHOUT the root element
         // GetValue(doc, path) starts at doc.Root, so paths must NOT include the root tag
+        // FIRST occurrence wins (shallowest / most-specific patient path beats repeats in Guarantor etc.)
         var tagMap={};
         var xmlRoot=xmlDoc.documentElement;
         (function walk(node,path){
             if(node.nodeType!==1) return;
             // Skip the root element itself — start paths from its children
             var p=path?path+'/'+node.tagName:(node===xmlRoot?'':node.tagName);
-            if(p) tagMap[node.tagName.toLowerCase()]=p;
+            if(p && !tagMap[node.tagName.toLowerCase()]) tagMap[node.tagName.toLowerCase()]=p;
             Array.from(node.children).forEach(function(c){walk(c,p);});
         })(xmlRoot,'');
 

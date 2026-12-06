@@ -75,8 +75,9 @@ function autoDetect() {
     if (inputKind === 'hl7') {
         var presentSegs = {};
         val.split(/[\r\n]+/).forEach(function(line) {
-            var seg = line.substring(0, 3);
-            if (/^[A-Z]{3}$/.test(seg)) presentSegs[seg] = true;
+            var seg = line.substring(0, 3).toUpperCase();
+            // HL7 segment IDs are 3 chars: letters + optional digit (e.g. PV1, IN1, IN2, GT1)
+            if (/^[A-Z]{2}[A-Z0-9]$/.test(seg) && line.charAt(3) === '|') presentSegs[seg] = true;
         });
         updateSegmentButtons(presentSegs);
     } else {
@@ -141,23 +142,27 @@ function onSegBtnClick(btn) {
 
 function filterMappingsBySeg(seg) {
     var rows = document.querySelectorAll('#map-rows tr[data-propm]');
+    var visibleCount = 0;
     rows.forEach(function(row) {
         if (!seg) {
             row.style.display = '';
+            visibleCount++;
         } else {
             // Check the .tf-seg badge text in the row
             var badge = row.querySelector('.tf-seg');
             var rowSeg = badge ? badge.textContent.trim() : '';
-            row.style.display = (rowSeg === seg) ? '' : 'none';
+            var show = (rowSeg === seg);
+            row.style.display = show ? '' : 'none';
+            if (show) visibleCount++;
         }
     });
     // Update mapping count badge
     var countEl = document.getElementById('mapping-count');
     if (countEl) {
-        var visible = seg
-            ? document.querySelectorAll('#map-rows tr[data-propm]:not([style*="display: none"])').length
-            : document.querySelectorAll('#map-rows tr[data-propm]').length;
-        countEl.textContent = visible + ' rows' + (seg ? ' (' + seg + ')' : '');
+        var total = rows.length;
+        countEl.textContent = seg
+            ? visibleCount + ' / ' + total + ' rows (' + seg + ')'
+            : total + ' rows';
     }
 }
 
@@ -1018,7 +1023,10 @@ function downloadOutput() {
 
     var fmt = (document.querySelector('.tf-fmt-pill.on') || {}).dataset && document.querySelector('.tf-fmt-pill.on').dataset.fmt || 'HL7v2';
     var ext = FMT_EXT[fmt] || '.txt';
-    var blob = new Blob([el.textContent], { type: 'text/plain' });
+    // HL7 v2 files use \r as segment delimiter per spec; display uses \n but download should restore \r
+    var content = el.textContent;
+    if (fmt === 'HL7v2') content = content.replace(/\n/g, '\r');
+    var blob = new Blob([content], { type: 'text/plain' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'careconnect_output_' + new Date().toISOString().replace(/[:.]/g,'-').substring(0,19) + ext;
