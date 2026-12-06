@@ -104,7 +104,7 @@ function runTransformLocal() {
         var out = buildOutputFromInput(input, fmt, curType);
         var ms  = Math.round(performance.now() - t0);
 
-        outEl.textContent = out;
+        outEl.textContent = (out || '').replace(/\r/g, '\n');
         outEl.style.color = '#E2E8F0';
 
         var sc = document.getElementById('tf-status');
@@ -507,7 +507,8 @@ function runOnChannel() {
 
         var outEl = document.getElementById('tf-output');
         if (outEl) {
-            outEl.textContent = data.output || data.errorMessage || '';
+            outEl.textContent = (data.output || data.errorMessage || '').replace(/\r/g, '
+');
             outEl.style.color = data.success ? '#E2E8F0' : '#FCA5A5';
         }
         var sc = document.getElementById('tf-status');
@@ -656,7 +657,8 @@ function runSmartTransform() {
     .then(function(data) {
         if (previewBtn) { previewBtn.textContent = '▶ Transform (Preview)'; previewBtn.disabled = false; }
         if (outEl) {
-            outEl.textContent = data.output || data.errorMessage || '';
+            outEl.textContent = (data.output || data.errorMessage || '').replace(/\r/g, '
+');
             outEl.style.color = data.success ? '#E2E8F0' : '#FCA5A5';
         }
         var sc = document.getElementById('tf-status');
@@ -955,7 +957,8 @@ function runOnChannel() {
 
         var outEl = document.getElementById('tf-output');
         if (outEl) {
-            outEl.textContent = data.output || data.errorMessage || '';
+            outEl.textContent = (data.output || data.errorMessage || '').replace(/\r/g, '
+');
             outEl.style.color = data.success ? '#E2E8F0' : '#FCA5A5';
         }
         var sc = document.getElementById('tf-status');
