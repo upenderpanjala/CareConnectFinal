@@ -92,15 +92,77 @@ namespace CareConnect.Services
 
         // ── Per-channel SFTP poll ─────────────────────────────────────────────
 
-        private readonly Dictionary<int, DateTime> _lastPoll = new();
+        private readonly Dictionary<int, DateTime> _nextPoll = new();
+        private readonly Dictionary<int, int>      _connFails = new();
+
+        private static int BackoffSeconds(HL7Channel c, int attempt)
+        {
+            int baseDelay = Math.Max(1, c.RetryDelaySeconds);
+            int maxDelay  = Math.Max(baseDelay, c.MaxRetryDelaySeconds);
+            return c.BackoffStrategy switch
+            {
+                BackoffStrategy.Fixed       => baseDelay,
+                BackoffStrategy.Linear      => Math.Min(baseDelay * attempt, maxDelay),
+                BackoffStrategy.Exponential => (int)Math.Min(baseDelay * Math.Pow(2, attempt - 1), maxDelay),
+                _                           => baseDelay
+            };
+        }
+
+        private async Task AuditAsync(HL7Channel channel, string action, string details, bool ok)
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                db.AuditLogs.Add(new AuditLog
+                {
+                    ClientId = channel.ClientId,
+                    UserName = "SftpTransportWorker",
+                    Action   = action,
+                    Resource = $"Channel {channel.Id} ({channel.Name})",
+                    Details  = details.Length > 1000 ? details[..1000] : details,
+                    Success  = ok,
+                    Timestamp = DateTime.UtcNow
+                });
+                await db.SaveChangesAsync();
+            }
+            catch (Exception ex) { _log.LogError(ex, "SftpTransportWorker: could not write AuditLog."); }
+        }
+
+        private async Task LogFileAsync(HL7Channel channel, string fileName, string raw,
+                                        bool ok, int attempts, long ms, string? err)
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                db.MessageLogs.Add(new MessageLog
+                {
+                    ClientId        = channel.ClientId,
+                    ChannelId       = channel.Id,
+                    MessageId       = Path.GetFileNameWithoutExtension(fileName),
+                    MessageType     = "SFTP",
+                    TriggerEvent    = fileName.Length > 50 ? fileName[..50] : fileName,
+                    SendingFacility = (channel.SftpHost ?? "Sftp").Length > 100 ? "Sftp" : (channel.SftpHost ?? "Sftp"),
+                    Status          = ok ? MessageStatus.Delivered : MessageStatus.Failed,
+                    RetryCount      = Math.Max(0, attempts - 1),
+                    LatencyMs       = (int)ms,
+                    ErrorMessage    = ok ? null : (err ?? "Transform failed — file moved to error folder"),
+                    RawMessage      = raw.Length > 2000 ? raw[..2000] : raw,
+                    ReceivedAt      = DateTime.UtcNow,
+                    DeliveredAt     = ok ? DateTime.UtcNow : null
+                });
+                await db.SaveChangesAsync();
+            }
+            catch (Exception ex) { _log.LogError(ex, "SftpTransportWorker: could not write MessageLog."); }
+        }
 
         private async Task ProcessSftpChannelAsync(HL7Channel channel, CancellationToken ct)
         {
-            var interval = Math.Max(5, channel.FolderPollIntervalSeconds);
-            if (_lastPoll.TryGetValue(channel.Id, out var last) &&
-                (DateTime.UtcNow - last).TotalSeconds < interval)
+            if (_nextPoll.TryGetValue(channel.Id, out var due) && DateTime.UtcNow < due)
                 return;
-            _lastPoll[channel.Id] = DateTime.UtcNow;
+            var interval = Math.Max(5, channel.FolderPollIntervalSeconds);
+            _nextPoll[channel.Id] = DateTime.UtcNow.AddSeconds(interval);
 
             var host     = channel.SftpHost!.Trim();
             var port     = channel.SftpPort > 0 ? channel.SftpPort : 22;
@@ -118,6 +180,9 @@ namespace CareConnect.Services
                 using var client = CreateClient(channel, host, port, user);
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(15);
                 client.Connect();
+
+                if (_connFails.Remove(channel.Id))
+                    await AuditAsync(channel, "SFTP_RECONNECTED", $"Connected to {host}:{port} after earlier failures.", true);
 
                 EnsureRemoteDir(client, procPath);
                 EnsureRemoteDir(client, errPath);
@@ -141,6 +206,14 @@ namespace CareConnect.Services
                 _log.LogError(ex,
                     "SftpTransportWorker: error processing channel {Id} ({Name}) at {Host}:{Port}.",
                     channel.Id, channel.Name, host, port);
+
+                var fails = _connFails.TryGetValue(channel.Id, out var n) ? n + 1 : 1;
+                _connFails[channel.Id] = fails;
+                var wait = Math.Max(interval, BackoffSeconds(channel, fails));
+                _nextPoll[channel.Id] = DateTime.UtcNow.AddSeconds(wait);
+                if (fails == 1 || fails % 10 == 0)   // avoid flooding the audit log
+                    await AuditAsync(channel, "SFTP_POLL_FAILED",
+                        $"{host}:{port} - {ex.GetType().Name}: {ex.Message} (failure #{fails}, next try in {wait}s)", false);
             }
         }
 
@@ -180,40 +253,69 @@ namespace CareConnect.Services
             _log.LogInformation("SftpTransportWorker: processing remote file {Path} on channel {Id}.",
                 remotePath, channel.Id);
 
-            string rawContent;
-            try
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            string rawContent = string.Empty;
+            bool   readOk     = false;
+            for (int r = 1; r <= 3 && !readOk; r++)   // writer may still be uploading
             {
-                using var stream = client.OpenRead(remotePath);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-                rawContent = await reader.ReadToEndAsync(ct);
+                try
+                {
+                    using var stream = client.OpenRead(remotePath);
+                    using var reader = new StreamReader(stream, Encoding.UTF8);
+                    rawContent = await reader.ReadToEndAsync(ct);
+                    readOk = true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log.LogWarning(ex, "SftpTransportWorker: read attempt {N}/3 failed for {Path}.", r, remotePath);
+                    if (r < 3) await Task.Delay(TimeSpan.FromSeconds(r), ct);
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            if (!readOk)
             {
-                _log.LogError(ex, "SftpTransportWorker: failed to read remote file {Path}.", remotePath);
+                await AuditAsync(channel, "SFTP_READ_FAILED", $"Could not read {remotePath}; left in inbound for next poll.", false);
                 return; // leave on server, retry next cycle
             }
 
-            bool    success  = false;
-            string? output   = null;
-            string? errorMsg = null;
+            bool    success     = false;
+            string? output      = null;
+            string? errorMsg    = null;
+            int     maxAttempts = Math.Max(1, channel.MaxRetries + 1);
+            int     attempts    = 0;
 
-            try
+            for (int attempt = 1; attempt <= maxAttempts && !ct.IsCancellationRequested; attempt++)
             {
-                using var scope = _scopeFactory.CreateScope();
-                var engine      = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
-                var result      = await engine.TransformAsync(channel.Id, rawContent, channel.OutputFormat.ToString());
-                success  = result.Success;
-                output   = result.Output;
-                errorMsg = result.ErrorMessage;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _log.LogError(ex, "SftpTransportWorker: transform error for {Path} on channel {Id}.", remotePath, channel.Id);
-                errorMsg = ex.Message;
+                attempts = attempt;
+                try
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var engine      = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
+                    var result      = await engine.TransformAsync(channel.Id, rawContent, channel.OutputFormat.ToString());
+                    success  = result.Success;
+                    output   = result.Output;
+                    errorMsg = result.ErrorMessage;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log.LogError(ex, "SftpTransportWorker: transform attempt {A} threw for {Path} on channel {Id}.", attempt, remotePath, channel.Id);
+                    errorMsg = ex.Message;
+                    success  = false;
+                }
+
+                if (success) break;
+                if (attempt < maxAttempts)
+                {
+                    var delay = BackoffSeconds(channel, attempt);
+                    _log.LogWarning("SftpTransportWorker: retry {A}/{Max} in {D}s for {Path}: {Err}",
+                        attempt, channel.MaxRetries, delay, remotePath, errorMsg);
+                    await Task.Delay(TimeSpan.FromSeconds(delay), ct);
+                }
             }
 
             if (!success)
-                _log.LogWarning("SftpTransportWorker: {Path} failed on channel {Id}: {Err}", remotePath, channel.Id, errorMsg);
+                _log.LogWarning("SftpTransportWorker: {Path} failed on channel {Id} after {N} attempt(s): {Err}",
+                    remotePath, channel.Id, attempts, errorMsg);
 
             var baseName = Path.GetFileNameWithoutExtension(fileName);
 
@@ -246,7 +348,14 @@ namespace CareConnect.Services
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogError(ex, "SftpTransportWorker: could not move {Path} to {Dest}.", remotePath, destPath);
+                errorMsg = (errorMsg == null ? "" : errorMsg + "; ") + "could not move remote file: " + ex.Message;
             }
+
+            sw.Stop();
+            await LogFileAsync(channel, fileName, rawContent, success, attempts, sw.ElapsedMilliseconds, errorMsg);
+            await AuditAsync(channel, success ? "SFTP_FILE_PROCESSED" : "SFTP_FILE_FAILED",
+                $"{remotePath} -> {destPath} ({attempts} attempt(s), {sw.ElapsedMilliseconds} ms)" +
+                (success ? "" : $": {errorMsg}"), success);
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
