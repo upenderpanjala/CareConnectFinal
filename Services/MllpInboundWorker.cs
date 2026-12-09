@@ -209,12 +209,20 @@ namespace CareConnect.Services
         private static async Task<byte[]?> ReadMllpMessageAsync(NetworkStream stream, CancellationToken ct)
         {
             // Wait for start-block byte (0x0B)
+            // Async read so shutdown can cancel it and an idle (keep-alive) sender
+            // is not dropped by the synchronous ReadTimeout.
             int b;
+            var one = new byte[1];
             do
             {
-                try { b = stream.ReadByte(); }
+                try
+                {
+                    var n = await stream.ReadAsync(one, ct);
+                    if (n == 0) return null; // EOF
+                    b = one[0];
+                }
+                catch (OperationCanceledException) { throw; }
                 catch { return null; }
-                if (b == -1) return null; // EOF
             }
             while (b != StartBlock);
 
