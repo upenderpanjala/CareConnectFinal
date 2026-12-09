@@ -119,6 +119,9 @@ namespace CareConnect.Data
             // ── Auto-migrate: #12 LogLevel column ────────────────────────────────
             await ApplyLogLevelMigrationAsync(db);
 
+            // ── Auto-migrate: SFTP transport columns on HL7Channels ──────────────
+            await ApplySftpTransportMigrationAsync(db);
+
             // Demo channel seeding disabled — production mode, no dummy channels
             // await ApplyDemoChannelsMigrationAsync(db);
 
@@ -482,6 +485,45 @@ namespace CareConnect.Data
                 };
             foreach (var sql in sqls)
             {
+                try { await db.Database.ExecuteSqlRawAsync(sql); }
+                catch (Exception ex)
+                {
+                    bool alreadyExists =
+                        ex.Message.Contains("duplicate column name",   StringComparison.OrdinalIgnoreCase) ||
+                        ex.Message.Contains("Column names in each table must be unique", StringComparison.OrdinalIgnoreCase) ||
+                        ex.Message.Contains("already exists",          StringComparison.OrdinalIgnoreCase);
+                    if (!alreadyExists) throw;
+                }
+            }
+        }
+
+        // SFTP transport: columns used by SftpTransportWorker. Without these, every
+        // query against HL7Channels fails ("Invalid column name 'SftpHost'") on a
+        // database that was created before the SFTP connector was added.
+        private static async Task ApplySftpTransportMigrationAsync(AppDbContext db)
+        {
+            bool isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+
+            // (column, SQL Server definition, SQLite definition) — types match Models.cs
+            var columns = new[]
+            {
+                ("SftpHost",          "NVARCHAR(200)  NULL",            "TEXT"),
+                ("SftpPort",          "INT NOT NULL DEFAULT 22",        "INTEGER NOT NULL DEFAULT 22"),
+                ("SftpUser",          "NVARCHAR(100)  NULL",            "TEXT"),
+                ("SftpPassword",      "NVARCHAR(500)  NULL",            "TEXT"),
+                ("SftpPrivateKey",    "NVARCHAR(4000) NULL",            "TEXT"),
+                ("SftpInboundPath",   "NVARCHAR(500)  NULL",            "TEXT"),
+                ("SftpProcessedPath", "NVARCHAR(500)  NULL",            "TEXT"),
+                ("SftpErrorPath",     "NVARCHAR(500)  NULL",            "TEXT"),
+                ("SftpOutboundPath",  "NVARCHAR(500)  NULL",            "TEXT"),
+            };
+
+            foreach (var (col, sqlServerType, sqliteType) in columns)
+            {
+                string sql = isSqlite
+                    ? $"ALTER TABLE \"HL7Channels\" ADD COLUMN \"{col}\" {sqliteType};"
+                    : $"ALTER TABLE [HL7Channels] ADD [{col}] {sqlServerType};";
+
                 try { await db.Database.ExecuteSqlRawAsync(sql); }
                 catch (Exception ex)
                 {
