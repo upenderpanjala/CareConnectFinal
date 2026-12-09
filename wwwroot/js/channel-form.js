@@ -144,7 +144,7 @@ function testConn(){
     var headers={'Content-Type':'application/json'};
     if(tok)headers['RequestVerificationToken']=tok.value;
     var du=document.querySelector('[name="DestSftpUser"]'),dp=document.querySelector('[name="DestSftpPassword"]');
-    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:'',hostKey:((document.querySelector('[name="DestSftpHostKey"]')||{}).value||'')})})
+    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:'',hostKey:((document.querySelector('[name="DestSftpHostKey"]')||{}).value||''),privateKey:((document.querySelector('[name="DestSftpPrivateKey"]')||{}).value||''),useTls:!!(document.querySelector('[name="MllpDestUseTls"]')||{}).checked,skipCert:!!(document.querySelector('[name="MllpDestSkipCertCheck"]')||{}).checked})})
         .then(function(r){return r.json();})
         .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.dst=!!d.ok;})
         .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.dst=false;});

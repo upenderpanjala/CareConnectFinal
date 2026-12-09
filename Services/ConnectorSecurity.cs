@@ -126,7 +126,7 @@ namespace CareConnect.Services
             var a = address.Trim();
             if (a.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase)) a = a[7..];
             var i = a.LastIndexOf(':');
-            return i > 0 ? a[..i].Trim() : "";
+            return i > 0 ? a[..i].Trim().Trim('[', ']') : "";
         }
 
         public static string? CheckMllpDestination(IConfiguration cfg, string host, bool useTls)

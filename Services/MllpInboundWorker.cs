@@ -58,7 +58,11 @@ namespace CareConnect.Services
 
         // Anything that needs a listener restart when it changes.
         private static string Sig(HL7Channel c) =>
-            $"{c.SourcePort}|{c.MllpAllowedIps}|{c.MllpUseTls}|{c.MllpCertPath}|{c.MllpCertPassword}|{c.MllpMaxConnections}|{c.MllpIdleTimeoutSeconds}";
+            $"{c.SourceHost}|{c.SourcePort}|{c.MllpAllowedIps}|{c.MllpUseTls}|{c.MllpCertPath}|{c.MllpCertPassword}|{c.MllpMaxConnections}|{c.MllpIdleTimeoutSeconds}";
+
+        // Listen on the IP the client entered on the channel (private or public NIC); otherwise the configured default.
+        private IPAddress BindFor(HL7Channel c) =>
+            IPAddress.TryParse(c.SourceHost?.Trim(), out var ip) ? ip : _bind;
 
         // "1.2.3.4" or "10.0.0.0/8" (IPv4 and IPv6). Empty list = allow everyone.
         private static bool IsAllowed(string? list, IPAddress? remote)
@@ -183,7 +187,7 @@ namespace CareConnect.Services
                         cert = new X509Certificate2(ch.MllpCertPath, _secrets.Unprotect(ch.MllpCertPassword));
                     }
 
-                    var tcpListener = new TcpListener(_bind, ch.SourcePort);
+                    var tcpListener = new TcpListener(BindFor(ch), ch.SourcePort);
                     tcpListener.Start();
                     var listenerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     var state = new ListenerState
@@ -195,7 +199,7 @@ namespace CareConnect.Services
 
                     _log.LogInformation(
                         "MllpInboundWorker: MLLP listener started on {Bind}:{Port} for channel {Id} ({Name}); TLS={Tls}, allow-list={Allow}, maxConn={Max}, idle={Idle}s.",
-                        _bind, ch.SourcePort, ch.Id, ch.Name, ch.MllpUseTls,
+                        BindFor(ch), ch.SourcePort, ch.Id, ch.Name, ch.MllpUseTls,
                         string.IsNullOrWhiteSpace(ch.MllpAllowedIps) ? "off" : "on",
                         ch.MllpMaxConnections, ch.MllpIdleTimeoutSeconds);
 

@@ -26,7 +26,7 @@ namespace CareConnect.Services
             var idx = addr.LastIndexOf(':');
             if (idx <= 0 || !int.TryParse(addr[(idx + 1)..], out var port) || port < 1 || port > 65535)
                 return new SendResult(false, "", "Destination must be host:port.");
-            var host = addr[..idx].Trim();
+            var host = addr[..idx].Trim().Trim('[', ']');
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, timeoutSeconds)));

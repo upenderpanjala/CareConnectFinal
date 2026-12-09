@@ -192,6 +192,7 @@ namespace CareConnect.Models
         [MaxLength(100)] public string? DestSftpUser { get; set; }
         [MaxLength(500)] public string? DestSftpPassword { get; set; }   // encrypted at rest
         [MaxLength(200)] public string? DestSftpHostKey { get; set; }    // expected server fingerprint (SHA256:...)
+        public string? DestSftpPrivateKey { get; set; }                  // PEM private key; encrypted at rest
 
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]

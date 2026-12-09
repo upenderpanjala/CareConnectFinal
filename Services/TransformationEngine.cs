@@ -3643,7 +3643,7 @@ WHEN NOT MATCHED THEN
                     else
                     {
                         var w = await OutboundFileWriter.WriteSftpAsync(channel.DestinationUrl, channel.DestSftpUser,
-                                    _secrets.Unprotect(channel.DestSftpPassword), outName, outBody, channel.DestSftpHostKey);
+                                    _secrets.Unprotect(channel.DestSftpPassword), outName, outBody, channel.DestSftpHostKey, _secrets.Unprotect(channel.DestSftpPrivateKey));
                         result.DeliveryStatus = w.Ok ? $"Delivered — file uploaded to {w.Detail}" : $"Delivery failed — {w.Detail}";
                     }
                 }

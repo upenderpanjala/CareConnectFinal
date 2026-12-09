@@ -555,6 +555,7 @@ namespace CareConnect.Data
                 ("DestSftpUser",           "NVARCHAR(100) NULL",         "TEXT"),
                 ("DestSftpPassword",       "NVARCHAR(500) NULL",         "TEXT"),
                 ("DestSftpHostKey",        "NVARCHAR(200) NULL",         "TEXT"),
+                ("DestSftpPrivateKey",     "NVARCHAR(MAX) NULL",         "TEXT"),
                 ("SftpHostKey",            "NVARCHAR(200) NULL",         "TEXT"),
             };
             foreach (var (col, sqlServerType, sqliteType) in columns)

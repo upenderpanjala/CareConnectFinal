@@ -53,10 +53,26 @@ namespace CareConnect.Services
         }
 
         // ── SFTP ─────────────────────────────────────────────────────────────
+        /// <summary>Password and/or PEM private key (the password doubles as the key passphrase).</summary>
+        public static Renci.SshNet.AuthenticationMethod[] BuildAuth(string user, string? password, string? privateKey)
+        {
+            var methods = new List<Renci.SshNet.AuthenticationMethod>();
+            if (!string.IsNullOrWhiteSpace(privateKey))
+            {
+                using var ms = new MemoryStream(Encoding.UTF8.GetBytes(privateKey));
+                var pk = string.IsNullOrEmpty(password) ? new PrivateKeyFile(ms) : new PrivateKeyFile(ms, password);
+                methods.Add(new PrivateKeyAuthenticationMethod(user, pk));
+            }
+            if (!string.IsNullOrEmpty(password))
+                methods.Add(new PasswordAuthenticationMethod(user, password));
+            if (methods.Count == 0) throw new InvalidOperationException("Enter a password or a private key.");
+            return methods.ToArray();
+        }
+
         // url: sftp://host[:port]/remote/folder
         public static async Task<WriteResult> WriteSftpAsync(
             string url, string? user, string? password, string fileName, string content,
-            string? expectedHostKey = null, CancellationToken ct = default)
+            string? expectedHostKey = null, string? privateKey = null, CancellationToken ct = default)
         {
             if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) ||
                 !u.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(u.Host))
@@ -72,8 +88,7 @@ namespace CareConnect.Services
             {
                 return await Task.Run(() =>
                 {
-                    var info = new Renci.SshNet.ConnectionInfo(u.Host, port, user.Trim(),
-                        new PasswordAuthenticationMethod(user.Trim(), password ?? ""))
+                    var info = new Renci.SshNet.ConnectionInfo(u.Host, port, user.Trim(), BuildAuth(user.Trim(), password, privateKey))
                     { Timeout = TimeSpan.FromSeconds(15) };
 
                     using var client = new SftpClient(info);

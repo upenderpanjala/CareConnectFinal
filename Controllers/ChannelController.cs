@@ -450,6 +450,7 @@ namespace CareConnect.Controllers
             if (!string.IsNullOrWhiteSpace(vm.SftpPrivateKey)) ch.SftpPrivateKey = _secrets.Protect(vm.SftpPrivateKey);
             ch.SftpHostKey        = string.IsNullOrWhiteSpace(vm.SftpHostKey) ? null : vm.SftpHostKey.Trim();
             ch.DestSftpHostKey    = string.IsNullOrWhiteSpace(vm.DestSftpHostKey) ? null : vm.DestSftpHostKey.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.DestSftpPrivateKey)) ch.DestSftpPrivateKey = _secrets.Protect(vm.DestSftpPrivateKey);
             ch.SftpInboundPath    = string.IsNullOrWhiteSpace(vm.SftpInboundPath)   ? null : vm.SftpInboundPath.Trim();
             ch.SftpProcessedPath  = string.IsNullOrWhiteSpace(vm.SftpProcessedPath) ? null : vm.SftpProcessedPath.Trim();
             ch.SftpErrorPath      = string.IsNullOrWhiteSpace(vm.SftpErrorPath)     ? null : vm.SftpErrorPath.Trim();
@@ -666,6 +667,7 @@ namespace CareConnect.Controllers
                         var bind = System.Net.IPAddress.Any;
                         var configured = _cfg["Mllp:BindAddress"];
                         if (System.Net.IPAddress.TryParse(configured, out var cfgIp)) bind = cfgIp;
+                        if (System.Net.IPAddress.TryParse(vm.Host?.Trim(), out var listenIp)) bind = listenIp;   // the IP the client chose
                         try
                         {
                             var probe = new TcpListener(bind, vm.Port);
@@ -712,16 +714,8 @@ namespace CareConnect.Controllers
                         {
                             try
                             {
-                                var methods = new List<Renci.SshNet.AuthenticationMethod>();
-                                if (!string.IsNullOrWhiteSpace(key))
-                                {
-                                    using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(key));
-                                    var pk = string.IsNullOrEmpty(pw) ? new Renci.SshNet.PrivateKeyFile(ms) : new Renci.SshNet.PrivateKeyFile(ms, pw);
-                                    methods.Add(new Renci.SshNet.PrivateKeyAuthenticationMethod(vm.SftpUser!.Trim(), pk));
-                                }
-                                if (!string.IsNullOrEmpty(pw))
-                                    methods.Add(new Renci.SshNet.PasswordAuthenticationMethod(vm.SftpUser!.Trim(), pw));
-                                var ci = new Renci.SshNet.ConnectionInfo(vm.SftpHost!.Trim(), port, vm.SftpUser!.Trim(), methods.ToArray())
+                                var ci = new Renci.SshNet.ConnectionInfo(vm.SftpHost!.Trim(), port, vm.SftpUser!.Trim(),
+                                    OutboundFileWriter.BuildAuth(vm.SftpUser!.Trim(), pw, key))
                                 { Timeout = TimeSpan.FromSeconds(10) };
                                 using var sc = new Renci.SshNet.SftpClient(ci);
                                 string seen = "";
@@ -738,7 +732,8 @@ namespace CareConnect.Controllers
                                 var pin = string.IsNullOrWhiteSpace(vm.SftpHostKey)
                                     ? $" ⚠ Server not pinned — paste this into 'Host key fingerprint' to lock it: {seen}"
                                     : " Host key matches the pinned fingerprint.";
-                                return (true, $"✓ Logged in to {vm.SftpHost}:{port}; {inPath} is readable ({cnt} file(s)).{pin}");
+                                var scopeSrc = ConnectorSecurity.IsLocalOrPrivateHost(vm.SftpHost!.Trim()) ? "private network" : "public internet";
+                                return (true, $"✓ Logged in to {vm.SftpHost}:{port} ({scopeSrc}); {inPath} is readable ({cnt} file(s)).{pin}");
                             }
                             catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
                         });
@@ -793,14 +788,37 @@ namespace CareConnect.Controllers
                     var ci = addr.LastIndexOf(':');
                     if (ci <= 0 || !int.TryParse(addr[(ci + 1)..], out var port))
                         return Json(new { ok = false, message = "MLLP address must be host:port (e.g. 127.0.0.1:2575)." });
-                    var host = addr[..ci].Trim();
+                    var host = addr[..ci].Trim().Trim('[', ']');
+                    var scopeM = ConnectorSecurity.IsLocalOrPrivateHost(host) ? "private network" : "public internet";
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     using var tcp = new TcpClient();
                     var task = tcp.ConnectAsync(host, port);
                     if (await Task.WhenAny(task, Task.Delay(4000)) == task && tcp.Connected)
                     {
                         sw.Stop();
-                        return Json(new { ok = true, message = $"✓ TCP connection to {host}:{port} succeeded ({sw.ElapsedMilliseconds} ms)" });
+                        if (vm.UseTls)
+                        {
+                            try
+                            {
+                                using var ssl = new System.Net.Security.SslStream(tcp.GetStream(), false,
+                                    vm.SkipCert ? (_, _, _, _) => true : null);
+                                using var hs = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                                await ssl.AuthenticateAsClientAsync(new System.Net.Security.SslClientAuthenticationOptions
+                                {
+                                    TargetHost = host,
+                                    EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13
+                                }, hs.Token);
+                                var cert = ssl.RemoteCertificate as System.Security.Cryptography.X509Certificates.X509Certificate2
+                                           ?? new System.Security.Cryptography.X509Certificates.X509Certificate2(ssl.RemoteCertificate!);
+                                return Json(new { ok = true, message = $"✓ TCP + TLS handshake to {host}:{port} succeeded ({scopeM}); certificate {cert.Subject}, expires {cert.NotAfter:yyyy-MM-dd}." });
+                            }
+                            catch (Exception tx)
+                            {
+                                return Json(new { ok = false, message = $"✗ Connected to {host}:{port}, but TLS failed: {tx.Message}" });
+                            }
+                        }
+                        return Json(new { ok = true, message = $"✓ TCP connection to {host}:{port} succeeded ({scopeM}, {sw.ElapsedMilliseconds} ms)" +
+                            (scopeM == "public internet" ? ". ⚠ Not encrypted — tick 'Send over TLS' for patient data." : "") });
                     }
                     sw.Stop();
                     return Json(new { ok = false, message = $"✗ Could not connect to {host}:{port} within 4 s. Host may be down or port closed." });
@@ -822,14 +840,15 @@ namespace CareConnect.Controllers
                     if (!(Uri.TryCreate(vm.Url.Trim(), UriKind.Absolute, out var su) && su.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase)))
                         return Json(new { ok = false, message = "SFTP address must look like sftp://host:22/remote/folder." });
                     var sport = su.Port > 0 ? su.Port : 22;
-                    if (!string.IsNullOrWhiteSpace(vm.User))
+                    if (!string.IsNullOrWhiteSpace(vm.User) && (!string.IsNullOrEmpty(vm.Password) || !string.IsNullOrWhiteSpace(vm.PrivateKey)))
                     {
+                        var scopeS = ConnectorSecurity.IsLocalOrPrivateHost(su.Host) ? "private network" : "public internet";
                         var res = await Task.Run(() =>
                         {
                             try
                             {
                                 var ci = new Renci.SshNet.ConnectionInfo(su.Host, sport, vm.User.Trim(),
-                                    new Renci.SshNet.PasswordAuthenticationMethod(vm.User.Trim(), vm.Password ?? ""))
+                                    OutboundFileWriter.BuildAuth(vm.User.Trim(), vm.Password, vm.PrivateKey))
                                 { Timeout = TimeSpan.FromSeconds(10) };
                                 using var sc = new Renci.SshNet.SftpClient(ci);
                                 string seenKey = "";
@@ -847,8 +866,8 @@ namespace CareConnect.Controllers
                                     ? $" ⚠ Server not pinned — paste this into 'Host key fingerprint' to lock it: {seenKey}"
                                     : " Host key matches the pinned fingerprint.";
                                 return (true, (exists
-                                    ? $"✓ Logged in to {su.Host}:{sport}; folder {rdir} exists."
-                                    : $"✓ Logged in to {su.Host}:{sport}; folder {rdir} does not exist yet — it will be created on the first write.") + pinTxt);
+                                    ? $"✓ Logged in to {su.Host}:{sport} ({scopeS}); folder {rdir} exists."
+                                    : $"✓ Logged in to {su.Host}:{sport} ({scopeS}); folder {rdir} does not exist yet — it will be created on the first write.") + pinTxt);
                             }
                             catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
                         });
@@ -866,7 +885,7 @@ namespace CareConnect.Controllers
                     if (!Uri.TryCreate(vm.Url, UriKind.Absolute, out var uri))
                         return Json(new { ok = false, message = "Invalid URL — enter a valid http:// or https:// address." });
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    using var http = new System.Net.Http.HttpClient();
+                    using var http = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false });
                     http.Timeout = TimeSpan.FromSeconds(5);
                     var resp = await http.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, uri));
                     sw.Stop();
@@ -1032,6 +1051,9 @@ namespace CareConnect.Controllers
         public string? User { get; set; }
         public string? Password { get; set; }
         public string? HostKey { get; set; }
+        public string? PrivateKey { get; set; }
+        public bool UseTls { get; set; }
+        public bool SkipCert { get; set; }
     }
 
     public class TestSourceVm
