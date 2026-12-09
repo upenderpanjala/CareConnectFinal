@@ -28,7 +28,7 @@ namespace CareConnect.Services
             normalized = path?.Trim() ?? "";
             if (normalized.Length == 0) return "Folder path is empty.";
             if (normalized.Contains('\0')) return "Folder path contains invalid characters.";
-            if (!Path.IsPathFullyQualified(normalized)) return "Folder must be a full path such as D:\\CareConnectSFTP\\inbound.";
+            if (!Path.IsPathFullyQualified(normalized)) return "Folder must be a full path such as C:\\HL7\\inbound.";
 
             try { normalized = Path.GetFullPath(normalized); }   // resolves ..\ segments
             catch (Exception ex) { return "Invalid folder path: " + ex.Message; }

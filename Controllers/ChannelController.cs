@@ -125,7 +125,7 @@ namespace CareConnect.Controllers
                 {
                     if (!Path.IsPathFullyQualified(vm.DestinationUrl.Trim()))
                         ModelState.AddModelError("DestinationUrl",
-                            "Folder destination must be a full path, e.g. D:\\CareConnectSFTP\\outbound or \\\\server\\share\\hl7.");
+                            "Folder destination must be a full path, e.g. C:\\HL7\\outbound or \\\\server\\share\\hl7.");
                 }
                 else if (vm.DestProtocol == TransportProtocol.Sftp)
                 {
@@ -234,7 +234,7 @@ namespace CareConnect.Controllers
                 {
                     if (!Path.IsPathFullyQualified(vm.DestinationUrl.Trim()))
                         ModelState.AddModelError("DestinationUrl",
-                            "Folder destination must be a full path, e.g. D:\\CareConnectSFTP\\outbound or \\\\server\\share\\hl7.");
+                            "Folder destination must be a full path, e.g. C:\\HL7\\outbound or \\\\server\\share\\hl7.");
                 }
                 else if (vm.DestProtocol == TransportProtocol.Sftp)
                 {
@@ -686,7 +686,7 @@ namespace CareConnect.Controllers
                     {
                         var dir = (vm.InboundFolder ?? "").Trim();
                         if (dir.Length == 0) return Json(new { ok = false, message = "✗ Enter the inbound folder." });
-                        if (!Path.IsPathFullyQualified(dir)) return Json(new { ok = false, message = "✗ Folder must be a full path, e.g. D:\\CareConnectSFTP\\inbound." });
+                        if (!Path.IsPathFullyQualified(dir)) return Json(new { ok = false, message = "✗ Folder must be a full path, e.g. C:\\HL7\\inbound." });
                         if (!Directory.Exists(dir)) return Json(new { ok = false, message = $"✗ Folder does not exist: {dir}. Create it first — CareConnect only reads an existing inbound folder." });
                         var n = Directory.EnumerateFiles(dir).Count(f =>
                             new[] { ".hl7", ".xml", ".txt" }.Contains(Path.GetExtension(f).ToLowerInvariant()));
@@ -809,7 +809,7 @@ namespace CareConnect.Controllers
                 {
                     var dir = vm.Url.Trim();
                     if (!Path.IsPathFullyQualified(dir))
-                        return Json(new { ok = false, message = "Folder must be a full path, e.g. D:\\CareConnectSFTP\\outbound." });
+                        return Json(new { ok = false, message = "Folder must be a full path, e.g. C:\\HL7\\outbound." });
                     if (!Directory.Exists(dir))
                         return Json(new { ok = true, message = $"Folder does not exist yet — CareConnect will create it on the first write ({dir})." });
                     var probe = Path.Combine(dir, ".cc_write_test_" + Guid.NewGuid().ToString("N")[..6]);

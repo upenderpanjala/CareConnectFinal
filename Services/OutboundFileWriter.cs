@@ -37,7 +37,7 @@ namespace CareConnect.Services
             {
                 var dir = folder.Trim();
                 if (!Path.IsPathFullyQualified(dir))
-                    return new WriteResult(false, "Destination folder must be a full path such as D:\\CareConnectSFTP\\outbound.");
+                    return new WriteResult(false, "Destination folder must be a full path such as C:\\HL7\\outbound.");
 
                 Directory.CreateDirectory(dir);
                 var finalPath = Path.Combine(dir, Path.GetFileName(fileName));   // GetFileName blocks ..\ tricks

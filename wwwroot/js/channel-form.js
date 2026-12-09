@@ -1601,7 +1601,7 @@ if(document.querySelector('.chtab-btn')) {
         if(creds)creds.style.display=isSftp?'block':'none';
         if(mllp)mllp.style.display=isMllp?'block':'none';
         if(isFolder){
-            url.placeholder='D:\\CareConnectSFTP\\outbound';
+            url.placeholder='C:\\HL7\\outbound';
             if(hint)hint.innerHTML='Each transformed message is written as a new file in this <strong>folder</strong> (a full path on a local drive or network share). The folder is created if missing.';
         }else if(isSftp){
             url.placeholder='sftp://sftp.partner.com:22/hl7/outbound';
