@@ -155,7 +155,7 @@
             <div class="ch-sec-title">&#x1F4E5; Source Connector</div>
             <div class="chf">
                 <label asp-for="SourceProtocol"></label>
-                <select asp-for="SourceProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()" id="srcProto" onchange="onSrcProto()"></select>
+                <select asp-for="SourceProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()" id="srcProto" onchange="onSrcProto(true)"></select>
             </div>
             <div class="ch-2col">
                 @* CH-05: default to localhost (not 0.0.0.0) — binding all interfaces is insecure without VPN/firewall *@

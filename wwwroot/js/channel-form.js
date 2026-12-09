@@ -29,15 +29,15 @@ function validateTab(idx){
         var nameFld=document.querySelector('[name="Name"]');
         var hostFld=document.querySelector('[name="SourceHost"]');
         var portFld=document.getElementById('srcPort');
-        var proto=(document.getElementById('srcProto')||{}).value||'MLLP';
+        var proto=srcProtoName()||'MLLP';
         var destUrl=(document.querySelector('[name="DestinationUrl"]')||{}).value||'';
         var destProto=(document.querySelector('[name="DestProtocol"]')||{}).value||'';
         if(clientSel&&!clientSel.value)errs.push('Please select a Client / Organisation.');
         if(nameFld&&!nameFld.value.trim())errs.push('Channel Name is required.');
         // BUG-025: Listen host required for network protocols
-        if(hostFld&&!hostFld.value.trim()&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database')
+        if(hostFld&&!hostFld.value.trim()&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp')
             errs.push('Listen Host is required (e.g. 0.0.0.0 to bind all interfaces).');
-        if(portFld&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'){
+        if(portFld&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp'){
             var p=parseInt(portFld.value);
             if(isNaN(p)||p<1||p>65535)errs.push('Source Port must be between 1 and 65535.');
             // BUG-010: surface port-in-use errors visibly (cannot detect in browser; warn to check)
@@ -101,10 +101,18 @@ var STATUS_HINTS={Draft:'Config in progress',Active:'Channel live',Running:'Engi
 (function(){var sel=document.getElementById('status-sel'),h=document.getElementById('status-hint');if(!sel||!h)return;function up(){h.textContent=STATUS_HINTS[sel.value]||'';}sel.addEventListener('change',up);up();})();
 
 /* ── Source protocol ──────────────────────────────────── */
-function onSrcProto(){
-    var v=(document.getElementById('srcProto')||{}).value;
-    var pm={MLLP:'6661',HttpPost:'8080',HttpGet:'8080',Sftp:'',FilePolling:'',Database:'',FolderWatch:''};
-    var pe=document.getElementById('srcPort');if(pe&&pm[v]!==undefined)pe.value=pm[v];
+/* The select's option values are enum numbers (0,1,3...); the option text is the protocol name. */
+function srcProtoName(){
+    var el=document.getElementById('srcProto');
+    if(!el)return '';
+    var o=el.options&&el.options[el.selectedIndex];
+    var t=o?(o.text||'').trim():'';
+    return t||el.value||'';
+}
+function onSrcProto(fromUser){
+    var v=srcProtoName();
+    var pm={MLLP:'6661',HttpPost:'8080',HttpGet:'8080'};  // non-network protocols keep the existing port value (it is a required number)
+    var pe=document.getElementById('srcPort');if(fromUser===true&&pe&&pm[v]!==undefined)pe.value=pm[v];  // only on a user change, never on page load
     var mo=document.getElementById('mllp-opts'),
         fo=document.getElementById('file-opts'),
         fw=document.getElementById('folder-opts');
@@ -1440,7 +1448,13 @@ function applyPreset(key) {
 
     // ── 1. Source Connector fields ───────────────────────────────
     var srcProto = document.getElementById('srcProto');
-    if (srcProto) { srcProto.value = p.source.protocol; onSrcProto(); }
+    if (srcProto) {
+        var wantP = String(p.source.protocol);
+        for (var oi = 0; oi < srcProto.options.length; oi++) {
+            if (srcProto.options[oi].text.trim() === wantP || srcProto.options[oi].value === wantP) { srcProto.selectedIndex = oi; break; }
+        }
+        onSrcProto();
+    }
 
     var srcHost = document.querySelector('[name="SourceHost"]');
     if (srcHost) srcHost.value = p.source.host;
