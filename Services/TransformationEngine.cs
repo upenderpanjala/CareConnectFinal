@@ -3265,10 +3265,15 @@ WHEN NOT MATCHED THEN
                     var patAcct = XmlTemplateParser.GetValue(doc, "DemographicEntity/Patient/Account/AccountNumber");
                     if (!string.IsNullOrEmpty(patAcct))
                     {
+                        // Audit rows store the account masked when MaskPhiInLogs is on (see auditMrn),
+                        // so look up by the same stored form or the admit is never found.
+                        var acctKey = channel.MaskPhiInLogs
+                            ? (patAcct.Length > 4 ? "***" + patAcct[^4..] : "***")
+                            : patAcct;
                         var hasAdmit = await _db.MessageLogs.AnyAsync(m =>
                             m.ChannelId == channelId &&
                             m.MessageType == "ADT" && m.TriggerEvent == "A01" &&
-                            m.PatientMRN == patAcct &&
+                            m.PatientMRN == acctKey &&
                             m.Status != MessageStatus.Failed);
                         if (!hasAdmit)
                             throw new InvalidOperationException(
