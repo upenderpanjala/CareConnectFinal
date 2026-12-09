@@ -824,7 +824,11 @@ namespace CareConnect.Services
             if (string.IsNullOrEmpty(encNum)) encNum = V(doc, "Appointment/PlacerAppointmentId");
             var apptDescCd = V(doc, "Appointment/AppointmentDescriptionCode");
             var apptDesc   = V(doc, "Appointment/AppointmentDescription");
-            var apptDt     = V(doc, "Appointment/AppointmentDateTime")
+            if (string.IsNullOrEmpty(apptDesc)) apptDesc = V(doc, "Appointment/AppointmentReason");
+            // HL7 v2 inbound writes <AppointmentStartTime> (SCH-11.4); direct ProPM XML uses <AppointmentDateTime>.
+            var apptDtRaw  = V(doc, "Appointment/AppointmentDateTime");
+            if (string.IsNullOrEmpty(apptDtRaw)) apptDtRaw = V(doc, "Appointment/AppointmentStartTime");
+            var apptDt     = apptDtRaw
                                .Replace("-","").Replace("T","").Replace(":","").Replace(" ","");
             var outTime    = V(doc, "Appointment/OutTime")
                                .Replace("-","").Replace("T","").Replace(":","").Replace(" ","");
