@@ -10,8 +10,8 @@ namespace CareConnect.Services
     /// appsettings "Security" section:
     ///   AllowedFolderRoots          – folder connectors may only use paths under these roots
     ///                                 (empty/missing = unrestricted; set it in production)
-    ///   AllowInsecureHttpDestination – allow http:// to a non-local host (default false)
-    ///   AllowPlainMllpToPublic       – allow MLLP without TLS to a public host (default false)
+    ///   RequireEncryptedPublicTransport – refuse unencrypted http:// / plain MLLP to public hosts
+    ///                                 (default false = allowed, with a logged warning)
     ///   MaxInboundFileBytes          – largest file a folder/SFTP source will read (default 10 MB)
     /// </summary>
     public static class ConnectorSecurity
@@ -98,12 +98,26 @@ namespace CareConnect.Services
         }
 
         // ── Transport policy ────────────────────────────────────────────────
+        /// <summary>
+        /// Public hosts are allowed. Sending PHI unencrypted to one is only refused when the admin sets
+        /// Security:RequireEncryptedPublicTransport=true; otherwise it is allowed with a logged warning.
+        /// </summary>
+        private static bool RequireEncrypted(IConfiguration cfg) =>
+            bool.TryParse(cfg["Security:RequireEncryptedPublicTransport"], out var on) && on;
+
+        /// <summary>Warning text when data would travel unencrypted to a public host, else null.</summary>
+        public static string? PlainPublicWarning(string host, bool encrypted) =>
+            !encrypted && !IsLocalOrPrivateHost(host)
+                ? $"Data is sent UNENCRYPTED to public host '{host}'. Prefer TLS / https, or run the link over a VPN."
+                : null;
+
         public static string? CheckHttpDestination(IConfiguration cfg, Uri uri)
         {
-            if (uri.Scheme == Uri.UriSchemeHttps) return CheckHost(uri.Host);
-            if (bool.TryParse(cfg["Security:AllowInsecureHttpDestination"], out var ok) && ok) return CheckHost(uri.Host);
-            if (IsLocalOrPrivateHost(uri.Host)) return CheckHost(uri.Host);
-            return "Plain http:// to a public host would send patient data unencrypted. Use https:// (or set Security:AllowInsecureHttpDestination=true for a test).";
+            var hostErr = CheckHost(uri.Host);
+            if (hostErr != null) return hostErr;
+            if (uri.Scheme != Uri.UriSchemeHttps && RequireEncrypted(cfg) && !IsLocalOrPrivateHost(uri.Host))
+                return "Plain http:// to a public host is not allowed (Security:RequireEncryptedPublicTransport). Use https://.";
+            return null;
         }
 
         /// <summary>Host part of "host:port" or "mllp://host:port" (empty when malformed).</summary>
@@ -119,11 +133,9 @@ namespace CareConnect.Services
         {
             var hostErr = CheckHost(host);
             if (hostErr != null) return hostErr;
-            if (useTls) return null;
-            if (bool.TryParse(cfg["Security:AllowPlainMllpToPublic"], out var ok) && ok) return null;
-            return IsLocalOrPrivateHost(host)
-                ? null
-                : "MLLP to a public host without TLS would send patient data unencrypted. Tick 'Send over TLS' (or set Security:AllowPlainMllpToPublic=true for a test).";
+            if (!useTls && RequireEncrypted(cfg) && !IsLocalOrPrivateHost(host))
+                return "MLLP to a public host without TLS is not allowed (Security:RequireEncryptedPublicTransport). Tick 'Send over TLS'.";
+            return null;
         }
 
         // ── SFTP host key ───────────────────────────────────────────────────

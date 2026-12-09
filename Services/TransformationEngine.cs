@@ -3607,6 +3607,9 @@ WHEN NOT MATCHED THEN
                     }
                     else
                     {
+                        var plainWarn = ConnectorSecurity.PlainPublicWarning(
+                            ConnectorSecurity.HostOf(channel.DestinationUrl), channel.MllpDestUseTls);
+                        if (plainWarn != null) _log.LogWarning("Channel {Id}: {Warn}", channelId, plainWarn);
                         var sent = await MllpClientSender.SendAsync(
                             channel.DestinationUrl, result.Output ?? "",
                             channel.MllpDestUseTls, channel.MllpDestSkipCertCheck, 30);
