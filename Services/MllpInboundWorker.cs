@@ -272,12 +272,20 @@ namespace CareConnect.Services
             var engine  = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
 
             var channel = await db.Channels
-                .Include(c => c.ClientMappings)
                 .FirstOrDefaultAsync(c => c.Id == channelId, ct)
                 ?? throw new InvalidOperationException($"Channel {channelId} not found.");
 
-            var result = await engine.TransformAsync(channel, hl7Text, "hl7");
-            return result.Ack ?? BuildNack(hl7Text, "AR", "No ACK returned by engine.");
+            // The engine loads the channel's mappings itself from the channel id.
+            var result = await engine.TransformAsync(channel.Id, hl7Text, channel.OutputFormat.ToString());
+
+            if (!string.IsNullOrWhiteSpace(result.Ack))
+                return result.Ack;
+
+            // Engine gave no ACK text: build one from the outcome so the sender
+            // gets AA on success (no resend) and AE on failure.
+            return result.Success
+                ? BuildNack(hl7Text, "AA", string.Empty)
+                : BuildNack(hl7Text, "AE", result.ErrorMessage ?? "Transformation failed.");
         }
 
         // ── Build a minimal NACK when transform fails ─────────────────────────
@@ -298,10 +306,14 @@ namespace CareConnect.Services
             var now     = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
             var safe    = errorText.Length > 200 ? errorText[..200] : errorText;
 
-            return
-                $"MSH|^~\\&|{recvApp}|{recvFac}|{sendApp}|{sendFac}|{now}||ACK^A01|NACK{now}|P|2.5.1\r" +
-                $"MSA|{ackCode}|{ctrl}\r" +
-                $"ERR|||207&Application Internal Error&HL70357||{safe}\r";
+            var ack =
+                $"MSH|^~\\&|{recvApp}|{recvFac}|{sendApp}|{sendFac}|{now}||ACK^A01|ACK{now}|P|2.5.1\r" +
+                $"MSA|{ackCode}|{ctrl}\r";
+
+            // A positive ACK (AA) carries no error segment.
+            return ackCode == "AA"
+                ? ack
+                : ack + $"ERR|||207&Application Internal Error&HL70357||{safe}\r";
         }
     }
 }

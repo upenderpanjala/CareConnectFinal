@@ -134,13 +134,11 @@ var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "CareConnectApi";
 
 if (!string.IsNullOrWhiteSpace(jwtKey))
 {
-    builder.Services.AddAuthentication(options =>
-    {
-        // Default scheme stays cookie (Identity) for browser/MVC flows.
-        // API controllers will opt-in with [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)].
-        options.DefaultAuthenticateScheme = Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme;
-        options.DefaultChallengeScheme    = Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationDefaults.AuthenticationScheme;
-    })
+    // No default-scheme override here: AddIdentity above already makes the Identity
+    // cookie ("Identity.Application") the default for browser/MVC flows. API
+    // controllers opt in with [Authorize(Policy = "ApiBearer")] or
+    // [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)].
+    builder.Services.AddAuthentication()
     .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
     {
         options.RequireHttpsMetadata      = !builder.Environment.IsDevelopment();

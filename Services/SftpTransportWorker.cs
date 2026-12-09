@@ -76,7 +76,6 @@ namespace CareConnect.Services
             {
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 channels = await db.Channels
-                    .Include(c => c.ClientMappings)
                     .Where(c => c.SourceProtocol == TransportProtocol.Sftp &&
                                 c.Status == ChannelStatus.Active &&
                                 c.SftpHost != null)
@@ -258,7 +257,7 @@ namespace CareConnect.Services
             {
                 using var scope  = _scopeFactory.CreateScope();
                 var engine       = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
-                var result       = await engine.TransformAsync(channel, rawContent, "hl7");
+                var result       = await engine.TransformAsync(channel.Id, rawContent, channel.OutputFormat.ToString());
                 success          = result.Success;
                 output           = result.Output;
                 errorMsg         = result.ErrorMessage;
