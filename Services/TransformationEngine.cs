@@ -133,7 +133,31 @@ namespace CareConnect.Services
                 foreach (var blk in new[]{"IN","Gurantor","Billing"})
                     if (root.Element(blk) == null)
                         foreach (var e in clientDoc.Root.Elements(blk)) root.Add(new XElement(e));
+            EnsureAccountNumber(root);
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        }
+
+        // Some mapping tables (SIU, ORU...) map the MRN to Person/MedicalRecordNumber while the
+        // processors read Patient/Account/AccountNumber. Mirror one into the other when only one exists.
+        private static void EnsureAccountNumber(XElement root)
+        {
+            var pat = root.Element("DemographicEntity")?.Element("Patient");
+            if (pat == null) return;
+            var mrn  = pat.Element("Person")?.Element("MedicalRecordNumber")?.Value?.Trim() ?? "";
+            var acct = pat.Element("Account")?.Element("AccountNumber")?.Value?.Trim() ?? "";
+            if (string.IsNullOrEmpty(acct) && !string.IsNullOrEmpty(mrn))
+            {
+                var a = pat.Element("Account");
+                if (a == null) { a = new XElement("Account"); pat.AddFirst(a); }
+                var n = a.Element("AccountNumber");
+                if (n == null) a.AddFirst(new XElement("AccountNumber", mrn)); else n.Value = mrn;
+            }
+            else if (!string.IsNullOrEmpty(acct) && string.IsNullOrEmpty(mrn))
+            {
+                var per = pat.Element("Person");
+                if (per == null) { per = new XElement("Person"); pat.Add(per); }
+                per.AddFirst(new XElement("MedicalRecordNumber", acct));
+            }
         }
 
         /// <summary>
@@ -173,6 +197,7 @@ namespace CareConnect.Services
                 if (leaf == null) cur.Add(new XElement(parts[^1], value));
                 else leaf.Value = value;
             }
+            EnsureAccountNumber(root);
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         }
 
