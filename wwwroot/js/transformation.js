@@ -781,10 +781,17 @@ function runSmartTransform() {
         if (sc) { sc.textContent = data.success ? '✓ OK' : '✗ Error'; sc.className = 'tf-badge ' + (data.success ? 'tf-badge-green' : 'tf-badge-red'); sc.style.display = ''; }
         var cb = document.getElementById('copy-out-btn'); if (cb) cb.style.display = data.success ? '' : 'none';
         var dl2 = document.getElementById('download-out-btn'); if (dl2) dl2.style.display = data.success ? '' : 'none';
+        // The Output panel can be off-screen on narrow windows: surface errors as a toast and scroll the panel into view.
+        if (!data.success) {
+            showToast('\u2717 ' + String(data.errorMessage || 'Transformation failed').slice(0, 400), 'error');
+            var op = document.getElementById('output-panel');
+            if (op && op.scrollIntoView) op.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
     })
     .catch(function(e) {
         if (previewBtn) { previewBtn.textContent = '▶ Transform (Preview)'; previewBtn.disabled = false; }
         if (outEl) { outEl.textContent = 'Network error: ' + e.message; outEl.style.color = '#FCA5A5'; }
+        showToast('\u2717 Network error: ' + e.message, 'error');
     });
 }
 
