@@ -160,6 +160,7 @@ namespace CareConnect.ViewModels
 
         [Display(Name="Transformer Script (JavaScript)")]
         public string? TransformerScript { get; set; }
+        public bool ContinueToTransform { get; set; }   // Create wizard: save as Draft then open the Transformation workbench
 
         // Retry
         [Range(1, 20), Display(Name="Max Retries")]

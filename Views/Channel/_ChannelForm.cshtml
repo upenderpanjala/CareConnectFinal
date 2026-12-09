@@ -451,116 +451,14 @@
 
 <!-- ══ TAB 5 · TRANSFORMATION ══ -->
 <div class="chtab-panel" id="tp-transform">
-
-    <!-- ① DIRECTION ─────────────────────────────────────────── -->
-    <div class="ch-sec">
-        <div class="ch-sec-title">&#x31; Direction</div>
-        <div class="tf-dir-group" id="dir-btns">
-            <button type="button" class="tf-dir-btn on" data-dir="xml2hl7"  onclick="setDir(this)">XML &#x2192; HL7 v2</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2fhir" onclick="setDir(this)">XML &#x2192; FHIR R4</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2json" onclick="setDir(this)">XML &#x2192; JSON</button>
-            <button type="button" class="tf-dir-btn"    data-dir="xml2sql"  onclick="setDir(this)">XML &#x2192; SQL</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72xml"  onclick="setDir(this)">HL7 v2 &#x2192; XML</button>
-            <!-- CH-02: HL7 v2 → FHIR R4 direction added -->
-            <button type="button" class="tf-dir-btn"    data-dir="hl72fhir" onclick="setDir(this)">HL7 v2 &#x2192; FHIR R4</button>
-            <button type="button" class="tf-dir-btn"    data-dir="hl72json" onclick="setDir(this)">HL7 v2 &#x2192; JSON</button>
-        </div>
-    </div>
-
-    <!-- ② MESSAGE TYPE ──────────────────────────────────────── -->
-    <div class="ch-sec">
-        <div class="ch-sec-title">&#x32; Message Type <span class="ch-bdg ch-bdg-b" id="ch-type-badge">ADT</span></div>
-        <div class="tf-type-group" id="type-btns">
-            <button type="button" class="tf-type-btn on" data-type="ADT" onclick="selectMsgType(this)">ADT A04/A08</button>
-            <button type="button" class="tf-type-btn"    data-type="SIU" onclick="selectMsgType(this)">SIU S12/S14/S15</button>
-            <button type="button" class="tf-type-btn"    data-type="MFN" onclick="selectMsgType(this)">MFN M02</button>
-            <button type="button" class="tf-type-btn"    data-type="DFT" onclick="selectMsgType(this)">DFT P03</button>
-            <button type="button" class="tf-type-btn"    data-type="ORU" onclick="selectMsgType(this)">ORU R01</button>
-        </div>
-        <div id="msgtype-desc" class="tf-desc-box">
-            <strong>ADT A04/A08</strong> &mdash; Patient registration and update.<br/>
-            Segments: <span class="tf-seg-badge" style="background:#0369A1">MSH</span><span class="tf-seg-badge" style="background:#7C3AED">EVN</span><span class="tf-seg-badge" style="background:#059669">PID</span><span class="tf-seg-badge" style="background:#D97706">PV1</span><span class="tf-seg-badge" style="background:#DC2626">IN1</span><span class="tf-seg-badge" style="background:#B91C1C">IN2</span><span class="tf-seg-badge" style="background:#0891B2">GT1</span>
-        </div>
-        @* BUG-033: Segment filter chips — rendered by JS renderSegChips(); clicking filters mapping rows *@
-        <div id="seg-chip-area" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center">
-            <span style="font-size:.72rem;color:var(--muted);margin-right:4px">Filter by segment:</span>
-        </div>
-    </div>
-
-    <!-- ③ FIELD MAPPINGS ────────────────────────────────────── -->
-    <div class="ch-sec">
-        <div class="ch-sec-title">
-            &#x33; Field Mappings
-            <span class="ch-bdg ch-bdg-b" id="mapping-count">0 rows</span>
-            <div style="margin-left:auto;display:flex;gap:6px">
-                <button type="button" class="ch-btn" style="font-size:.76rem;padding:3px 10px" onclick="addMapping()">+ Row</button>
-                <button type="button" class="ch-btn" style="font-size:.76rem;padding:3px 10px" onclick="loadMsgTypeMappings()">&#x21BA; Reload</button>
-            </div>
-        </div>
-        <div class="ch-mhdr"><span id="ch-map-src-hdr">XML Source Path</span><span></span><span id="ch-map-tgt-hdr">HL7 / FHIR Target</span><span>Transform Rule</span><span></span></div>
-        <div id="mapping-list"><!-- populated by JS --></div>
-    </div>
-
-    <!-- TRANSFORMER SCRIPT ─────────────────────────────────── -->
-    <div class="ch-sec">
-        <div class="ch-sec-title">
-            Transformer Script
-            <span style="font-size:.72rem;font-weight:400;color:var(--muted)">Auto-loaded by message type &middot; editable</span>
-            <div style="margin-left:auto;display:flex;gap:5px">
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('MSH')">MSH</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('EVN')">EVN</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('PID')">PID</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('PV1')">PV1</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('IN1')">IN1</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('FT1')">FT1</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('SCH')">SCH</button>
-                <button type="button" class="ch-btn" style="font-size:.72rem;padding:2px 8px" onclick="insertSeg('STF')">STF</button>
-            </div>
-        </div>
-        <textarea asp-for="TransformerScript" id="tx-script" class="ch-code" rows="10"
-                  placeholder="// Transformer script — auto-loaded when you select a message type above."></textarea>
-    </div>
-
-    <!-- ④ LIVE PREVIEW ─────────────────────────────────────── -->
-    <div class="ch-sec">
-        <div class="ch-sec-title">&#x34; Live Preview</div>
-        <div class="ch-2col">
-            <div>
-                <!-- Input label -->
-                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px" id="ch-input-label">&#x1F4E5; Input &mdash; XML or HL7 v2</div>
-                <!-- Upload + Sample actions -->
-                <div class="tf-action-row">
-                    <label class="tf-upload-lbl">
-                        &#x1F4C2; Upload file
-                        <input type="file" id="ch-upload-file" accept=".xml,.json,.hl7,.txt" onchange="handleUpload(this)" style="display:none"/>
-                    </label>
-                    <button type="button" class="ch-btn" style="font-size:.8rem;padding:5px 12px" onclick="loadSampleInput()">&#x21BA; Sample</button>
-                    <button type="button" class="ch-btn" style="font-size:.8rem;padding:5px 12px" onclick="document.getElementById('preview-input').value=''">&#x2715; Clear</button>
-                </div>
-                <!-- Input textarea -->
-                <textarea id="preview-input" class="ch-code" rows="9" spellcheck="false"
-                          placeholder="Paste XML, HL7 v2, or JSON here — or upload a file above."></textarea>
-                <!-- Run button -->
-                <button type="button" class="btn btn-primary" style="width:100%;margin-top:8px;border-radius:7px;font-size:.88rem" onclick="runPreview()">&#x25B6; Run Transform</button>
-            </div>
-            <div>
-                <!-- Output format pills -->
-                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px">Output format</div>
-                <div class="tf-out-fmt-pills">
-                    <span class="tf-fmt-pill on" data-fmt="HL7v2"  onclick="swFmt(this)">HL7 v2</span>
-                    <span class="tf-fmt-pill"    data-fmt="FHIRR4" onclick="swFmt(this)">FHIR R4</span>
-                    <span class="tf-fmt-pill"    data-fmt="JSON"   onclick="swFmt(this)">JSON</span>
-                    <span class="tf-fmt-pill"    data-fmt="SQL"    onclick="swFmt(this)">SQL</span>
-                </div>
-                <!-- Hidden select for model binding -->
-                <select asp-for="OutputFormat" asp-items="Html.GetEnumSelectList<OutputFormat>()" id="out-fmt" style="display:none"></select>
-                <!-- Output label -->
-                <div style="font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:5px" id="out-label">&#x1F4E4; Output &mdash; HL7 v2.x</div>
-                <!-- Output pre -->
-                <pre id="preview-output" class="tf-preview-area"><span style="color:#4B5563">// Output appears here after you click Run Transform</span></pre>
-            </div>
-        </div>
-    </div>
-
+    @if (Model.Id > 0)
+    {
+        <div class="ch-note" style="margin-bottom:8px">&#x1F501; This is the same <strong>Transformation</strong> workbench as the menu page. Use <strong>Save</strong> inside it to store the mappings.</div>
+        <iframe id="tf-embed" src="/Transformation?channelId=@Model.Id&amp;embed=1" title="Transformation" style="width:100%;height:1500px;border:0;background:transparent" onload="window.ccFitFrame&&ccFitFrame(this)"></iframe>
+    }
+    else
+    {
+        <div class="ch-note">The channel is saved as a <strong>Draft</strong> when you press <strong>Next</strong> on the Compliance tab, and the Transformation workbench opens right after.</div>
+    }
 </div>
 </div><!-- /chtab-wrap -->

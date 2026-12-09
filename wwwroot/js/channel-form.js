@@ -18,7 +18,7 @@ function swTab(name){
     if(bs)bs.style.display=idx===TABS.length-1?'':'none';
     if(name==='retry')drawRetry();
     if(name==='compliance')setTimeout(updateScore,50);
-    if(name==='transform'){loadMsgTypeMappings();loadMsgTypeScript();}
+    if(name==='transform'&&document.getElementById('tx-script')){loadMsgTypeMappings();loadMsgTypeScript();}
 }
 /* BUG-025/026/027/028/009/010: Validate required fields before advancing the wizard */
 function validateTab(idx){
@@ -77,8 +77,22 @@ function nextTab(){
         return;
     }
     var box=document.getElementById('wizard-err');if(box)box.remove();
+    // New channel: save it as a Draft first, then the Transformation workbench opens on the saved channel.
+    var isNew=!(parseInt((document.querySelector('[name="Id"]')||{}).value,10)>0);
+    if(isNew&&TABS[curTab]==='compliance'){
+        var f=document.getElementById('ContinueToTransform');
+        if(f){f.value='true';var fm=f.form;if(fm.requestSubmit)fm.requestSubmit();else fm.submit();return;}
+    }
     if(curTab<TABS.length-1)swTab(TABS[curTab+1]);
 }
+function ccFitFrame(fr){
+    function fit(){try{var d=fr.contentDocument;if(d&&d.documentElement)fr.style.height=(d.documentElement.scrollHeight+40)+'px';}catch(e){}}
+    fit();setInterval(fit,800);
+}
+document.addEventListener('DOMContentLoaded',function(){
+    var t=(new URLSearchParams(location.search).get('tab')||'').toLowerCase();
+    if(t&&TABS.indexOf(t)>=0)swTab(t);
+});
 /* BUG-009: Validate all tabs before final submit; BUG-014: serialize routing rules */
 document.addEventListener('DOMContentLoaded',function(){
     var form=document.querySelector('form[action*="Channel"]');

@@ -223,7 +223,7 @@ app.Use(async (ctx, next) =>
         "font-src 'self' fonts.gstatic.com data:; " +
         "img-src 'self' data:; " +
         "connect-src 'self' ws: wss:; " +
-        "frame-ancestors 'none';";
+        "frame-ancestors 'self';";
     await next();
 });
 

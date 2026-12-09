@@ -167,6 +167,7 @@ namespace CareConnect.Controllers
 
             if (!ModelState.IsValid) { await LoadClients(); return View(vm); }
 
+            if (vm.ContinueToTransform) vm.Status = ChannelStatus.Draft;   // not live until mappings are done
             var ch = new HL7Channel();
             MapVm(vm, ch);
             _db.Channels.Add(ch);
@@ -176,6 +177,11 @@ namespace CareConnect.Controllers
 
             var u = await _users.GetUserAsync(User);
             await _audit.LogAsync(ch.ClientId, u?.Id, u?.FullName, "Create", $"Channel:{ch.Name}");
+            if (vm.ContinueToTransform)
+            {
+                TempData["Success"] = $"Channel '{ch.Name}' saved as Draft. Set up the mapping below, then set the status to Active.";
+                return RedirectToAction("Edit", new { id = ch.Id, tab = "transform" });
+            }
             TempData["Success"] = $"Channel '{ch.Name}' created.";
             return RedirectToAction("Index");
         }
@@ -429,7 +435,7 @@ namespace CareConnect.Controllers
             ch.SourceHost = vm.SourceHost; ch.SourcePort = vm.SourcePort;
             ch.DestProtocol = vm.DestProtocol; ch.DestinationUrl = vm.DestinationUrl;
             ch.InputFormat = vm.InputFormat; ch.OutputFormat = vm.OutputFormat;
-            ch.FilterScript = vm.FilterScript; ch.TransformerScript = vm.TransformerScript;
+            ch.FilterScript = vm.FilterScript; if (vm.TransformerScript != null) ch.TransformerScript = vm.TransformerScript;
             ch.MaxRetries = vm.MaxRetries; ch.RetryDelaySeconds = vm.RetryDelaySeconds;
             ch.BackoffStrategy = vm.BackoffStrategy; ch.MaxRetryDelaySeconds = vm.MaxRetryDelaySeconds;
             ch.EncryptAtRest = vm.EncryptAtRest; ch.AuditAllMessages = vm.AuditAllMessages;

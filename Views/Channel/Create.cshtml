@@ -14,6 +14,7 @@
 
 <form asp-action="Create" asp-controller="Channel" method="post">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="ContinueToTransform" id="ContinueToTransform" value="false"/>
     <div asp-validation-summary="ModelOnly" class="alert alert-danger mx-3 mt-3" role="alert"></div>
     @await Html.PartialAsync("_ChannelForm", Model)
     <div class="ch-footer">
