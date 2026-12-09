@@ -103,7 +103,7 @@ var STATUS_HINTS={Draft:'Config in progress',Active:'Channel live',Running:'Engi
 /* ── Source protocol ──────────────────────────────────── */
 function onSrcProto(){
     var v=(document.getElementById('srcProto')||{}).value;
-    var pm={MLLP:'6661',HttpPost:'8080',HttpGet:'8080',Sftp:'22',FilePolling:'',Database:'',FolderWatch:''};
+    var pm={MLLP:'6661',HttpPost:'8080',HttpGet:'8080',Sftp:'',FilePolling:'',Database:'',FolderWatch:''};
     var pe=document.getElementById('srcPort');if(pe&&pm[v]!==undefined)pe.value=pm[v];
     var mo=document.getElementById('mllp-opts'),
         fo=document.getElementById('file-opts'),
@@ -112,6 +112,8 @@ function onSrcProto(){
     if(fo)fo.style.display=v==='FilePolling'?'block':'none';
     // FolderWatch shows the dedicated folder-path config panel.
     if(fw)fw.style.display=v==='FolderWatch'?'block':'none';
+    var sf=document.getElementById('sftp-opts');
+    if(sf)sf.style.display=v==='Sftp'?'block':'none';
 }
 /* BUG-011/012: Actually validate URL before "pinging" */
 function testConn(){

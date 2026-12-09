@@ -177,6 +177,36 @@
                 <div class="chf"><label>Poll interval (ms)</label><input type="number" value="5000"/></div>
             </div>
 
+            <!-- ── SFTP (poll a remote folder) ── -->
+            <div id="sftp-opts" style="display:none">
+                <div class="ch-note" style="margin-bottom:8px">
+                    &#x1F5C2; <strong>SFTP Transport</strong> &mdash; the engine connects to this server, downloads <code>.hl7</code> / <code>.xml</code> / <code>.txt</code>
+                    files from the <em>Inbound</em> path, transforms them, then moves each file to <em>Processed</em> or <em>Error</em>.
+                </div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="SftpHost"></label><input asp-for="SftpHost" placeholder="sftp.partner.com"/><span asp-validation-for="SftpHost" class="chf-err"></span></div>
+                    <div class="chf"><label asp-for="SftpPort"></label><input asp-for="SftpPort" type="number" min="1" max="65535" placeholder="22"/><span asp-validation-for="SftpPort" class="chf-err"></span></div>
+                </div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="SftpUser"></label><input asp-for="SftpUser" autocomplete="off"/></div>
+                    <div class="chf"><label asp-for="SftpPassword"></label><input asp-for="SftpPassword" type="password" autocomplete="new-password" placeholder="(leave blank to keep the saved password)"/></div>
+                </div>
+                <div class="chf">
+                    <label asp-for="SftpPrivateKey"></label>
+                    <textarea asp-for="SftpPrivateKey" rows="3" placeholder="Optional. Paste a PEM private key instead of using a password (leave blank to keep the saved key)" style="font-family:var(--mono);font-size:.75rem"></textarea>
+                </div>
+                <div class="chf"><label asp-for="SftpInboundPath"></label><input asp-for="SftpInboundPath" placeholder="/hl7/inbound"/><div class="chf-hint">Remote folder the engine polls for new files.</div></div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="SftpProcessedPath"></label><input asp-for="SftpProcessedPath" placeholder="/hl7/processed"/></div>
+                    <div class="chf"><label asp-for="SftpErrorPath"></label><input asp-for="SftpErrorPath" placeholder="/hl7/errors"/></div>
+                </div>
+                <div class="chf"><label asp-for="SftpOutboundPath"></label><input asp-for="SftpOutboundPath" placeholder="(optional) /hl7/outbound"/><div class="chf-hint">Transformed output is uploaded here when set.</div></div>
+                <div class="chf" style="max-width:200px">
+                    <label asp-for="FolderPollIntervalSeconds">Poll interval (seconds)</label>
+                    <input asp-for="FolderPollIntervalSeconds" type="number" min="1" max="3600" placeholder="5"/>
+                </div>
+            </div>
+
             <!-- ── Folder Watch (local testing) ── -->
             <div id="folder-opts" style="display:none">
                 <div class="ch-note" style="margin-bottom:8px">

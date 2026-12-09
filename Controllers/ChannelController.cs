@@ -390,6 +390,16 @@ namespace CareConnect.Controllers
             ch.ProcessedFolderPath       = vm.ProcessedFolderPath;
             ch.ErrorFolderPath           = vm.ErrorFolderPath;
             ch.FolderPollIntervalSeconds = vm.FolderPollIntervalSeconds;
+            // SFTP transport (secrets are only overwritten when a new value is typed)
+            ch.SftpHost           = string.IsNullOrWhiteSpace(vm.SftpHost) ? null : vm.SftpHost.Trim();
+            ch.SftpPort           = vm.SftpPort > 0 ? vm.SftpPort : 22;
+            ch.SftpUser           = string.IsNullOrWhiteSpace(vm.SftpUser) ? null : vm.SftpUser.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.SftpPassword))   ch.SftpPassword   = vm.SftpPassword;
+            if (!string.IsNullOrWhiteSpace(vm.SftpPrivateKey)) ch.SftpPrivateKey = vm.SftpPrivateKey;
+            ch.SftpInboundPath    = string.IsNullOrWhiteSpace(vm.SftpInboundPath)   ? null : vm.SftpInboundPath.Trim();
+            ch.SftpProcessedPath  = string.IsNullOrWhiteSpace(vm.SftpProcessedPath) ? null : vm.SftpProcessedPath.Trim();
+            ch.SftpErrorPath      = string.IsNullOrWhiteSpace(vm.SftpErrorPath)     ? null : vm.SftpErrorPath.Trim();
+            ch.SftpOutboundPath   = string.IsNullOrWhiteSpace(vm.SftpOutboundPath)  ? null : vm.SftpOutboundPath.Trim();
             // M-19: sender validation
             ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
             ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
@@ -415,6 +425,14 @@ namespace CareConnect.Controllers
             ProcessedFolderPath       = ch.ProcessedFolderPath,
             ErrorFolderPath           = ch.ErrorFolderPath,
             FolderPollIntervalSeconds = ch.FolderPollIntervalSeconds,
+            // SFTP transport (password / key are intentionally not sent back to the browser)
+            SftpHost          = ch.SftpHost,
+            SftpPort          = ch.SftpPort > 0 ? ch.SftpPort : 22,
+            SftpUser          = ch.SftpUser,
+            SftpInboundPath   = ch.SftpInboundPath,
+            SftpProcessedPath = ch.SftpProcessedPath,
+            SftpErrorPath     = ch.SftpErrorPath,
+            SftpOutboundPath  = ch.SftpOutboundPath,
             // M-19: sender validation
             AllowedSendingApplication = ch.AllowedSendingApplication,
             AllowedSendingFacility    = ch.AllowedSendingFacility,

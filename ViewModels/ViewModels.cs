@@ -221,6 +221,35 @@ namespace CareConnect.ViewModels
         [Range(1,3600), Display(Name="Poll Interval (seconds)")]
         public int FolderPollIntervalSeconds { get; set; } = 5;
 
+        // ── SFTP transport (used when SourceProtocol == Sftp) ─────────────────
+        [MaxLength(255), Display(Name="SFTP Host")]
+        public string? SftpHost { get; set; }
+
+        [Range(1,65535), Display(Name="SFTP Port")]
+        public int SftpPort { get; set; } = 22;
+
+        [MaxLength(255), Display(Name="SFTP Username")]
+        public string? SftpUser { get; set; }
+
+        // Never sent back to the browser; blank on save = keep the stored value.
+        [DataType(DataType.Password), Display(Name="SFTP Password")]
+        public string? SftpPassword { get; set; }
+
+        [Display(Name="SFTP Private Key (PEM)")]
+        public string? SftpPrivateKey { get; set; }
+
+        [MaxLength(500), Display(Name="Remote Inbound Path")]
+        public string? SftpInboundPath { get; set; }
+
+        [MaxLength(500), Display(Name="Remote Processed Path")]
+        public string? SftpProcessedPath { get; set; }
+
+        [MaxLength(500), Display(Name="Remote Error Path")]
+        public string? SftpErrorPath { get; set; }
+
+        [MaxLength(500), Display(Name="Remote Outbound Path")]
+        public string? SftpOutboundPath { get; set; }
+
         // ── M-19: Sender Validation (optional per-channel MSH-3 / MSH-4 whitelist) ──
         [MaxLength(200), Display(Name="Allowed MSH-3 (Sending Application)")]
         public string? AllowedSendingApplication { get; set; }  // null = accept any
