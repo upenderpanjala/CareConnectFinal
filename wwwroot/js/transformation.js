@@ -522,29 +522,16 @@ function validateMappings() {
         showToast('\u26A0 No mapping rows loaded. Select a channel and message type first.', 'error');
         return false;
     }
-    var empty = [];
+    // Unmapped rows are optional (e.g. IN1/GT1 rows when the message has no such
+    // segment). Only block when NOTHING is mapped; otherwise just flag the blanks.
+    var empty = [], filled = 0;
     rows.forEach(function(row) {
         var inp = row.querySelector('.tf-client-input');
         var propm = row.dataset.propm || '';
-        if (inp && !inp.value.trim()) {
-            empty.push(propm.split('/').pop()); // show just leaf name
-        }
+        if (inp) { if (inp.value.trim()) filled++; else empty.push(propm.split('/').pop()); }
     });
-    if (empty.length > 0) {
-        var sample = empty.slice(0, 3).join(', ') + (empty.length > 3 ? ' \u2026 (' + empty.length + ' total)' : '');
-        var pathLabel = window._inputKind === 'json' ? 'Your JSON Path' : window._inputKind === 'hl7' ? 'Your HL7 Segment.Field' : 'Your XML Path';
-        showToast('\u26A0 Fill all "' + pathLabel + '" fields before continuing. Missing: ' + sample, 'error');
-        // Highlight empty fields in red
-        rows.forEach(function(row) {
-            var inp = row.querySelector('.tf-client-input');
-            if (inp && !inp.value.trim()) {
-                inp.style.borderColor = '#EF4444';
-                inp.style.background = '#FEF2F2';
-            } else if (inp) {
-                inp.style.borderColor = '';
-                inp.style.background = '';
-            }
-        });
+    if (filled === 0 && empty.length > 0) {
+        showToast('\u26A0 No field mappings filled. Click Map to auto-fill from the pasted message.', 'error');
         return false;
     }
     // Clear any red highlights
