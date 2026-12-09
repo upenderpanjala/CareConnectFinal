@@ -295,6 +295,10 @@
                 <label><input type="checkbox" checked/> Persistent connection</label>
                 <label><input type="checkbox"/> Require mutual TLS</label>
             </div>
+            <div style="margin-top:8px">
+                <button type="button" class="ch-btn" onclick="testSource()">&#x26A1; Test source</button>
+                <span id="src-test-result" style="font-size:.78rem;margin-left:8px"></span>
+            </div>
         </div>
         <div class="ch-sec">
             <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
@@ -319,7 +323,7 @@
                 <div class="chf"><label>Encoding</label><select><option selected="selected">ISO-8859-1</option><option>UTF-8</option><option>ASCII</option></select></div>
             </div>
             <div style="margin-top:8px">
-                <button type="button" class="ch-btn" onclick="testConn()">&#x26A1; Ping destination</button>
+                <button type="button" class="ch-btn" onclick="testConn()">&#x26A1; Test destination</button>
                 <span id="conn-result" style="font-size:.78rem;margin-left:8px"></span>
             </div>
         </div>

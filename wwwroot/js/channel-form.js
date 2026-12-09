@@ -47,6 +47,12 @@ function validateTab(idx){
         // BUG-028: HttpPost destination must have a URL
         if((destProto==='HttpPost'||destProto==='HttpGet')&&!destUrl.trim())
             errs.push('Destination URL is required for HTTP '+destProto.replace('Http','')+' protocol.');
+        // Creation wizard: source and destination must pass their connection tests first
+        if(/\/Channel\/Create/i.test(location.pathname)){
+            if(!window.ccTest.src)errs.push('Click "Test source" and get a green result before continuing.');
+            var du2=((document.querySelector('[name="DestinationUrl"]')||{}).value||'').trim();
+            if(du2&&!window.ccTest.dst)errs.push('Click "Test destination" and get a green result before continuing (or clear the destination if this channel has none).');
+        }
     }else if(idx===2){
         // Retry tab — BUG-026: MaxRetries <= 20, BUG-027: MaxDelay >= InitialDelay
         var maxR=parseInt((document.getElementById('max-retries')||{}).value);
@@ -132,15 +138,16 @@ function testConn(){
     var protEl=document.querySelector('[name="DestProtocol"]');
     var url=(urlEl?urlEl.value:'').trim();
     var proto=(protEl?((protEl.options&&protEl.selectedIndex>=0?protEl.options[protEl.selectedIndex].text:'')||protEl.value):'HttpPost').trim();
-    if(!url){el.style.color='var(--red)';el.textContent='\u26a0 Destination URL is empty \u2014 enter a URL first.';return;}
+    if(!url){el.style.color='var(--red)';el.textContent='\u26a0 Destination is empty \u2014 enter one first (or leave it empty if this channel has no destination).';return;}
     el.style.color='var(--muted)';el.textContent='Pinging\u2026';
     var tok=document.querySelector('input[name="__RequestVerificationToken"]');
     var headers={'Content-Type':'application/json'};
     if(tok)headers['RequestVerificationToken']=tok.value;
-    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto})})
+    var du=document.querySelector('[name="DestSftpUser"]'),dp=document.querySelector('[name="DestSftpPassword"]');
+    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:''})})
         .then(function(r){return r.json();})
-        .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';})
-        .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;});
+        .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.dst=!!d.ok;})
+        .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.dst=false;});
 }
 
 /* ── Routing ──────────────────────────────────────────── */
@@ -1610,5 +1617,45 @@ if(document.querySelector('.chtab-btn')) {
         if(sel)sel.addEventListener('change',apply);
         apply();
     }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+
+
+/* ── Connection tests (source + destination) gate the Next button on channel creation ── */
+window.ccTest=window.ccTest||{src:false,dst:false};
+function testSource(){
+    var el=document.getElementById('src-test-result');if(!el)return;
+    function v(n){var e=document.querySelector('[name="'+n+'"]');return e?e.value:'';}
+    var proto=srcProtoName()||'MLLP';
+    var body={protocol:proto,host:v('SourceHost'),port:parseInt(v('SourcePort'))||0,
+        useTls:!!(document.querySelector('[name="MllpUseTls"]')||{}).checked,certPath:v('MllpCertPath'),
+        inboundFolder:v('InboundFolderPath'),
+        sftpHost:v('SftpHost'),sftpPort:parseInt(v('SftpPort'))||22,sftpUser:v('SftpUser'),sftpPassword:v('SftpPassword'),
+        sftpPrivateKey:v('SftpPrivateKey'),sftpInboundPath:v('SftpInboundPath')};
+    var idEl=document.querySelector('[name="Id"]');
+    if(idEl&&parseInt(idEl.value)>0)body.channelId=parseInt(idEl.value);
+    el.style.color='var(--muted)';el.textContent='Testing\u2026';
+    var tok=document.querySelector('input[name="__RequestVerificationToken"]');
+    var headers={'Content-Type':'application/json'};
+    if(tok)headers['RequestVerificationToken']=tok.value;
+    fetch('/Channel/TestSource',{method:'POST',headers:headers,body:JSON.stringify(body)})
+        .then(function(r){return r.json();})
+        .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.src=!!d.ok;})
+        .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.src=false;});
+}
+(function(){
+    /* Changing anything in a connector invalidates its earlier test result. */
+    function watch(anchorSel,key,resultId){
+        var a=document.querySelector(anchorSel);if(!a)return;
+        var sec=a.closest('.ch-sec');if(!sec)return;
+        function reset(){
+            window.ccTest[key]=false;
+            var r=document.getElementById(resultId);
+            if(r&&r.textContent){r.style.color='var(--muted)';r.textContent='Changed \u2014 test again.';}
+        }
+        sec.addEventListener('input',reset);
+        sec.addEventListener('change',reset);
+    }
+    function init(){watch('#srcProto','src','src-test-result');watch('[name="DestProtocol"]','dst','conn-result');}
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

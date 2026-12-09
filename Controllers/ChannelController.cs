@@ -542,6 +542,111 @@ namespace CareConnect.Controllers
             await _db.SaveChangesAsync();
         }
 
+        // Source connector test: can this channel actually receive / read what it is configured for?
+        [HttpPost]
+        public async Task<IActionResult> TestSource([FromBody] TestSourceVm vm)
+        {
+            if (vm == null) return Json(new { ok = false, message = "No data." });
+            var proto = (vm.Protocol ?? "").Trim();
+            try
+            {
+                switch (proto)
+                {
+                    case "MLLP":
+                    case "HttpPost":
+                    case "HttpGet":
+                    {
+                        if (vm.Port < 1 || vm.Port > 65535)
+                            return Json(new { ok = false, message = "✗ Port must be between 1 and 65535." });
+                        if (vm.Port == 5000 || vm.Port == 5001)
+                            return Json(new { ok = false, message = $"✗ Port {vm.Port} is the CareConnect web app's own port. Choose another." });
+                        var dup = await _db.Channels.AnyAsync(c => c.SourcePort == vm.Port && (vm.ChannelId == null || c.Id != vm.ChannelId));
+                        if (dup)
+                            return Json(new { ok = false, message = $"✗ Another channel already listens on port {vm.Port}." });
+                        if (proto == "MLLP" && vm.UseTls && (string.IsNullOrWhiteSpace(vm.CertPath) || !System.IO.File.Exists(vm.CertPath.Trim())))
+                            return Json(new { ok = false, message = "✗ TLS is required but the certificate (.pfx) file was not found." });
+
+                        var bind = System.Net.IPAddress.Any;
+                        var configured = _cfg["Mllp:BindAddress"];
+                        if (System.Net.IPAddress.TryParse(configured, out var cfgIp)) bind = cfgIp;
+                        try
+                        {
+                            var probe = new TcpListener(bind, vm.Port);
+                            probe.Start();
+                            probe.Stop();
+                        }
+                        catch (SocketException sx)
+                        {
+                            // In Edit, an already-running listener of this same channel is fine.
+                            bool mine = vm.ChannelId != null &&
+                                        await _db.Channels.AnyAsync(c => c.Id == vm.ChannelId && c.SourcePort == vm.Port && c.Status == ChannelStatus.Active);
+                            if (mine) return Json(new { ok = true, message = $"✓ Port {vm.Port} is already being listened on by this channel." });
+                            return Json(new { ok = false, message = $"✗ Cannot listen on {bind}:{vm.Port} — {sx.Message}. The port may be in use or need administrator rights." });
+                        }
+                        return Json(new { ok = true, message = $"✓ Port {vm.Port} is free and can be listened on ({bind}). Remember to open it in the firewall if senders are outside this PC." });
+                    }
+                    case "FolderWatch":
+                    {
+                        var dir = (vm.InboundFolder ?? "").Trim();
+                        if (dir.Length == 0) return Json(new { ok = false, message = "✗ Enter the inbound folder." });
+                        if (!Path.IsPathFullyQualified(dir)) return Json(new { ok = false, message = "✗ Folder must be a full path, e.g. D:\\CareConnectSFTP\\inbound." });
+                        if (!Directory.Exists(dir)) return Json(new { ok = false, message = $"✗ Folder does not exist: {dir}. Create it first — CareConnect only reads an existing inbound folder." });
+                        var n = Directory.EnumerateFiles(dir).Count(f =>
+                            new[] { ".hl7", ".xml", ".txt" }.Contains(Path.GetExtension(f).ToLowerInvariant()));
+                        return Json(new { ok = true, message = $"✓ Folder is readable ({n} file(s) waiting)." });
+                    }
+                    case "Sftp":
+                    {
+                        if (string.IsNullOrWhiteSpace(vm.SftpHost)) return Json(new { ok = false, message = "✗ Enter the SFTP host." });
+                        if (string.IsNullOrWhiteSpace(vm.SftpUser)) return Json(new { ok = false, message = "✗ Enter the SFTP username." });
+                        var pw = vm.SftpPassword;
+                        var key = vm.SftpPrivateKey;
+                        if (vm.ChannelId != null && string.IsNullOrEmpty(pw) && string.IsNullOrWhiteSpace(key))
+                        {
+                            var saved = await _db.Channels.AsNoTracking().FirstOrDefaultAsync(c => c.Id == vm.ChannelId);
+                            pw  = _secrets.Unprotect(saved?.SftpPassword);
+                            key = saved?.SftpPrivateKey;
+                        }
+                        if (string.IsNullOrEmpty(pw) && string.IsNullOrWhiteSpace(key))
+                            return Json(new { ok = false, message = "✗ Enter a password or a private key." });
+                        var port = vm.SftpPort > 0 ? vm.SftpPort : 22;
+                        var inPath = string.IsNullOrWhiteSpace(vm.SftpInboundPath) ? "/inbound" : vm.SftpInboundPath.Trim();
+                        var res = await Task.Run(() =>
+                        {
+                            try
+                            {
+                                var methods = new List<Renci.SshNet.AuthenticationMethod>();
+                                if (!string.IsNullOrWhiteSpace(key))
+                                {
+                                    using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(key));
+                                    var pk = string.IsNullOrEmpty(pw) ? new Renci.SshNet.PrivateKeyFile(ms) : new Renci.SshNet.PrivateKeyFile(ms, pw);
+                                    methods.Add(new Renci.SshNet.PrivateKeyAuthenticationMethod(vm.SftpUser!.Trim(), pk));
+                                }
+                                if (!string.IsNullOrEmpty(pw))
+                                    methods.Add(new Renci.SshNet.PasswordAuthenticationMethod(vm.SftpUser!.Trim(), pw));
+                                var ci = new Renci.SshNet.ConnectionInfo(vm.SftpHost!.Trim(), port, vm.SftpUser!.Trim(), methods.ToArray())
+                                { Timeout = TimeSpan.FromSeconds(10) };
+                                using var sc = new Renci.SshNet.SftpClient(ci);
+                                sc.Connect();
+                                if (!sc.Exists(inPath)) { sc.Disconnect(); return (false, $"✗ Logged in, but the inbound folder {inPath} does not exist on the server."); }
+                                var cnt = sc.ListDirectory(inPath).Count(f => f.IsRegularFile);
+                                sc.Disconnect();
+                                return (true, $"✓ Logged in to {vm.SftpHost}:{port}; {inPath} is readable ({cnt} file(s)).");
+                            }
+                            catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
+                        });
+                        return Json(new { ok = res.Item1, message = res.Item2 });
+                    }
+                    default:
+                        return Json(new { ok = true, message = $"No connection test is available for {proto}; skipped." });
+                }
+            }
+            catch (Exception ex)
+            {
+                return Json(new { ok = false, message = $"✗ {ex.Message}" });
+            }
+        }
+
         // DEF-05: Protocol-aware ping — TCP connect for MLLP, HTTP HEAD otherwise
         [HttpPost]
         public async Task<IActionResult> PingDestination([FromBody] PingDestinationVm vm)
@@ -588,6 +693,28 @@ namespace CareConnect.Controllers
                     if (!(Uri.TryCreate(vm.Url.Trim(), UriKind.Absolute, out var su) && su.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase)))
                         return Json(new { ok = false, message = "SFTP address must look like sftp://host:22/remote/folder." });
                     var sport = su.Port > 0 ? su.Port : 22;
+                    if (!string.IsNullOrWhiteSpace(vm.User))
+                    {
+                        var res = await Task.Run(() =>
+                        {
+                            try
+                            {
+                                var ci = new Renci.SshNet.ConnectionInfo(su.Host, sport, vm.User.Trim(),
+                                    new Renci.SshNet.PasswordAuthenticationMethod(vm.User.Trim(), vm.Password ?? ""))
+                                { Timeout = TimeSpan.FromSeconds(10) };
+                                using var sc = new Renci.SshNet.SftpClient(ci);
+                                sc.Connect();
+                                var rdir = Uri.UnescapeDataString(su.AbsolutePath);
+                                var exists = rdir == "/" || sc.Exists(rdir);
+                                sc.Disconnect();
+                                return (true, exists
+                                    ? $"✓ Logged in to {su.Host}:{sport}; folder {rdir} exists."
+                                    : $"✓ Logged in to {su.Host}:{sport}; folder {rdir} does not exist yet — it will be created on the first write.");
+                            }
+                            catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
+                        });
+                        return Json(new { ok = res.Item1, message = res.Item2 });
+                    }
                     var sw2 = System.Diagnostics.Stopwatch.StartNew();
                     using var stcp = new TcpClient();
                     var stask = stcp.ConnectAsync(su.Host, sport);
@@ -763,5 +890,24 @@ namespace CareConnect.Controllers
     {
         public string? Url { get; set; }
         public string? Protocol { get; set; }
+        public string? User { get; set; }
+        public string? Password { get; set; }
+    }
+
+    public class TestSourceVm
+    {
+        public string? Protocol { get; set; }
+        public string? Host { get; set; }
+        public int Port { get; set; }
+        public bool UseTls { get; set; }
+        public string? CertPath { get; set; }
+        public string? InboundFolder { get; set; }
+        public string? SftpHost { get; set; }
+        public int SftpPort { get; set; }
+        public string? SftpUser { get; set; }
+        public string? SftpPassword { get; set; }
+        public string? SftpPrivateKey { get; set; }
+        public string? SftpInboundPath { get; set; }
+        public int? ChannelId { get; set; }
     }
 }
