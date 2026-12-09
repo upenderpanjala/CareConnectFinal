@@ -422,7 +422,7 @@ namespace CareConnect.Controllers
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────
-        private static void MapVm(ChannelVm vm, HL7Channel ch)
+        private void MapVm(ChannelVm vm, HL7Channel ch)
         {
             ch.ClientId = vm.ClientId; ch.Name = vm.Name; ch.Description = vm.Description;
             ch.Status = vm.Status; ch.SourceProtocol = vm.SourceProtocol;

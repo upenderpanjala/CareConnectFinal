@@ -72,7 +72,7 @@ namespace CareConnect.Services
             {
                 return await Task.Run(() =>
                 {
-                    var info = new ConnectionInfo(u.Host, port, user.Trim(),
+                    var info = new Renci.SshNet.ConnectionInfo(u.Host, port, user.Trim(),
                         new PasswordAuthenticationMethod(user.Trim(), password ?? ""))
                     { Timeout = TimeSpan.FromSeconds(15) };
 

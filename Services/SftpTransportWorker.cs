@@ -281,7 +281,7 @@ namespace CareConnect.Services
             if (methods.Count == 0)
                 throw new InvalidOperationException("SFTP channel has neither a password nor a private key.");
 
-            return new SftpClient(new ConnectionInfo(host, port, user, methods.ToArray()));
+            return new SftpClient(new Renci.SshNet.ConnectionInfo(host, port, user, methods.ToArray()));
         }
 
         // ── Download, transform, move ─────────────────────────────────────────
