@@ -815,6 +815,7 @@ namespace CareConnect.Services
 
             // Step 2 — SCH (Appointment)
             var apptAcct   = V(doc, "Appointment/AppointmentAccount/AccountNumber");
+            if (string.IsNullOrEmpty(apptAcct)) apptAcct = V(doc, "Appointment/PlacerAppointmentId");
             // #11: Hl7XmlNormalize writes SCH-2 (filler appt ID) as <FillerAppointmentId> and
             // SCH-1 (placer appt ID) as <PlacerAppointmentId>. ProPM XML may use <EncounterNumber>.
             // Priority: EncounterNumber → FillerAppointmentId → PlacerAppointmentId.
@@ -903,7 +904,7 @@ namespace CareConnect.Services
                 // #11: pass encNum so BuildSiuFhir can use it as the Encounter identifier
                 //      instead of falling back to the patient account number
                 return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
-                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum);
+                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc);
             if (outputFormat == "JSON")
                 return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType);
             if (outputFormat == "SQL")
@@ -1536,7 +1537,11 @@ namespace CareConnect.Services
                 var schStartDt      = FieldComp(sch, 11, 4);
                 var schDuration     = Field(sch, 9);
                 var schLocation     = Field(sch, 16);
-                var schReason       = FieldComp(sch, 7, 2).Length > 0 ? FieldComp(sch, 7, 2) : Field(sch, 7);
+                // SCH-6 (event reason) is what many senders use for the visit type; SCH-7 is the formal appointment reason.
+                var schReason       = FieldComp(sch, 7, 2).Length > 0 ? FieldComp(sch, 7, 2)
+                                    : Field(sch, 7).Length > 0 ? Field(sch, 7)
+                                    : FieldComp(sch, 6, 2).Length > 0 ? FieldComp(sch, 6, 2) : FieldComp(sch, 6, 1);
+                var schReasonCode   = FieldComp(sch, 7, 1).Length > 0 ? FieldComp(sch, 7, 1) : FieldComp(sch, 6, 1);
 
                 // ── MFI/STF/PRA (MFN) ────────────────────────────────────────
                 var mfiSubject   = Field(mfi, 1);
@@ -1559,13 +1564,20 @@ namespace CareConnect.Services
                 var ft1ProcCode  = FieldComp(ft1, 25, 1).Length > 0 ? FieldComp(ft1, 25, 1) : FieldComp(ft1, 7, 1);
                 var ft1ProcDesc  = FieldComp(ft1, 25, 2).Length > 0 ? FieldComp(ft1, 25, 2) : FieldComp(ft1, 7, 2);
                 var ft1Units     = Field(ft1, 10);
-                var ft1Amount    = Field(ft1, 22);
+                var ft1Amount    = Field(ft1, 11).Length > 0 ? Field(ft1, 11) : Field(ft1, 22);
+                var ft1UnitChg   = Field(ft1, 12).Length > 0 ? FieldComp(ft1, 12, 1) : Field(ft1, 22);
                 var ft1Insurance = Field(ft1, 20);
                 // DG1-3 is the diagnosis; some senders only populate FT1-19 (diagnosis code).
                 var dg1Code      = FieldComp(dg1, 3, 1).Length > 0 ? FieldComp(dg1, 3, 1) : FieldComp(ft1, 19, 1);
                 var dg1Desc      = FieldComp(dg1, 3, 2).Length > 0 ? FieldComp(dg1, 3, 2) : FieldComp(ft1, 19, 2);
                 // PV1 attending (PV1-7) and referring (PV1-8) providers, IN1 detail, for ProPM-shaped output
                 var attCode  = FieldComp(pv1, 7, 1); var attLn = FieldComp(pv1, 7, 2); var attFn = FieldComp(pv1, 7, 3);
+                // SIU often carries the provider only in AIG-3 / AIP-3 — fall back to those.
+                if (string.IsNullOrEmpty(attCode) && string.IsNullOrEmpty(attLn))
+                {
+                    var provSeg = aips.Count > 0 ? aips[0] : (aigs.Count > 0 ? aigs[0] : null);
+                    attCode = FieldComp(provSeg, 3, 1); attLn = FieldComp(provSeg, 3, 2); attFn = FieldComp(provSeg, 3, 3);
+                }
                 var refPvCode= FieldComp(pv1, 8, 1); var refPvLn = FieldComp(pv1, 8, 2); var refPvFn = FieldComp(pv1, 8, 3);
                 var in1CoCode  = FieldComp(in1, 3, 1);
                 var in1CoName  = FieldComp(in1, 4, 1).Length > 0 ? FieldComp(in1, 4, 1) : Field(in1, 4);
@@ -1748,6 +1760,7 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <AppointmentDuration>{Esc(schDuration)}</AppointmentDuration>");
                     xml.AppendLine($"    <AppointmentLocation>{Esc(schLocation)}</AppointmentLocation>");
                     xml.AppendLine($"    <AppointmentReason>{Esc(schReason)}</AppointmentReason>");
+                    xml.AppendLine($"    <AppointmentDescriptionCode>{Esc(schReasonCode)}</AppointmentDescriptionCode>");
                     if (aigs.Count > 0) xml.AppendLine($"    <Provider>{Esc(FieldComp(aigs[0], 3, 1))}</Provider>");
                     xml.AppendLine("  </Appointment>");
                 }
@@ -1780,6 +1793,7 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <TransactionType>{Esc(ft1TransType)}</TransactionType>");
                     xml.AppendLine($"    <TransactionQuantity>{Esc(ft1Units)}</TransactionQuantity>");
                     xml.AppendLine($"    <TransactionAmount>{Esc(ft1Amount)}</TransactionAmount>");
+                    xml.AppendLine($"    <UnitCharge>{Esc(ft1UnitChg)}</UnitCharge>");
                     xml.AppendLine($"    <ProcedureCode>{Esc(ft1ProcCode)}</ProcedureCode>");
                     xml.AppendLine($"    <ICD10DiagnosisCodeIdentifier>{Esc(dg1Code)}</ICD10DiagnosisCodeIdentifier>");
                     xml.AppendLine($"    <ICD10DiagnosisCodeText>{Esc(dg1Desc)}</ICD10DiagnosisCodeText>");
@@ -2795,13 +2809,13 @@ WHEN NOT MATCHED THEN
                         resourceType = "Coverage", id = covId,
                         status = "active",
                         identifier = new[]{ new{ system=$"urn:facility:{fac}:policy", value=Ins("PolicyNumber") } },
-                        type = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code=Ins("PlanType"), display=Ins("PlanType")}} },
-                        subscriber = new{ display=$"{IP("LastName")}, {IP("FirstName")}" },
+                        type = string.IsNullOrEmpty(Ins("PlanType")) ? null : new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/v3-ActCode", code=Ins("PlanType"), display=Ins("PlanType")}} },
+                        subscriber = string.IsNullOrWhiteSpace(IP("LastName") + IP("FirstName")) ? null : new{ display=$"{IP("LastName")}, {IP("FirstName")}".Trim(' ', ',') },
                         subscriberId = Ins("PolicyNumber"),
                         beneficiary = new{ reference=$"urn:uuid:{patGuid}" },
                         relationship = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/subscriber-relationship", code=string.IsNullOrEmpty(subRel)?"other":subRel.ToLowerInvariant()}} },
                         payor = new object[]{ new{ reference=$"urn:uuid:{payorGuid}", display=Ins("InsuranceCompanyName") } },
-                        grouping = new{ group=Ins("GroupNumber"), groupDisplay=Ins("GroupName") }
+                        grouping = string.IsNullOrEmpty(Ins("GroupNumber") + Ins("GroupName")) ? null : new{ group=Ins("GroupNumber"), groupDisplay=Ins("GroupName") }
                     }, request = new{ method="PUT", url=$"Coverage/{covId}" }, fullUrl=$"urn:uuid:{covGuid}" });
                 }
                 // Guarantor → RelatedPerson
@@ -2830,7 +2844,7 @@ WHEN NOT MATCHED THEN
                 var fullBundle = new { bundle.resourceType, bundle.type, bundle.timestamp, entry = allEntries };
                 return JsonSerializer.Serialize(fullBundle, new JsonSerializerOptions{WriteIndented=true});
             }
-            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
         }
 
         // FHIR-04: build Patient bundle entry without telecom property when list is empty
@@ -2925,6 +2939,33 @@ WHEN NOT MATCHED THEN
             var claimIdentValue  = $"{facSlugDft}-{acct}";   // facility-scoped patient claim key
             var claimCreated     = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
 
+            // Patient resource with address/phone when present (FHIR forbids empty arrays, so add only if filled)
+            var dftPatient = new Dictionary<string, object>
+            {
+                ["resourceType"] = "Patient",
+                ["id"]           = $"{facSlugDft}-{acct}",
+                ["name"]         = new[]{ new{ family=lname, given=new[]{fname} } },
+                ["gender"]       = fhirG,
+                ["birthDate"]    = fhirD,
+                ["identifier"]   = new[]{ new{ system=$"urn:facility:{fac}", value=acct } }
+            };
+            var dSt = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress1");
+            var dCity = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
+            var dState = V(doc, "DemographicEntity/Patient/Person/PersonAddress/State");
+            var dZip = V(doc, "DemographicEntity/Patient/Person/PersonAddress/PostalCode");
+            if (!string.IsNullOrEmpty(dSt + dCity + dState + dZip))
+            {
+                var addr = new Dictionary<string, object>();
+                if (!string.IsNullOrEmpty(dSt))    addr["line"] = new[]{ dSt };
+                if (!string.IsNullOrEmpty(dCity))  addr["city"] = dCity;
+                if (!string.IsNullOrEmpty(dState)) addr["state"] = dState;
+                if (!string.IsNullOrEmpty(dZip))   addr["postalCode"] = dZip;
+                dftPatient["address"] = new object[]{ addr };
+            }
+            var dPhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber/Number");
+            if (!string.IsNullOrEmpty(dPhone))
+                dftPatient["telecom"] = new[]{ new{ system="phone", value=dPhone, use="home" } };
+
             var bundle = new
             {
                 resourceType = "Bundle", type = "transaction",
@@ -2933,11 +2974,7 @@ WHEN NOT MATCHED THEN
                 entry = new object[]
                 {
                     // FHIR-01: namespace patient id with facility slug to prevent cross-facility MRN collisions
-                    new{ resource = new{ resourceType="Patient", id=$"{facSlugDft}-{acct}",
-                         name=new[]{new{family=lname,given=new[]{fname}}},
-                         gender=fhirG, birthDate=fhirD,
-                         identifier=new[]{new{system=$"urn:facility:{fac}",value=acct}}
-                    }, request=new{method="PUT",url=$"Patient/{facSlugDft}-{acct}"}, fullUrl=$"urn:uuid:{patGuid}"},
+                    new{ resource = dftPatient, request=new{method="PUT",url=$"Patient/{facSlugDft}-{acct}"}, fullUrl=$"urn:uuid:{patGuid}"},
                     new{ resource = new{ resourceType="Claim", status="active",
                          use="claim",
                          // M-10: Preserve source timezone (use local time offset, not force 'Z')
@@ -2957,13 +2994,13 @@ WHEN NOT MATCHED THEN
                     }, request=new{method="PUT",url=$"Claim?identifier={Uri.EscapeDataString(claimIdentSystem)}|{Uri.EscapeDataString(claimIdentValue)}"}, fullUrl=$"urn:uuid:{claimGuid}"}
                 }
             };
-            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
         }
 
         private static string BuildSiuFhir(string fac, string acct, string lname, string fname,
             string dob, string gender, string apptAcct, string apptDt, string facCode, string facName,
             string provCode, string provLname, string provFname, string subType,
-            string duration = "", string encNum = "")
+            string duration = "", string encNum = "", string apptDesc = "")
         {
             var status = subType == "S15" ? "cancelled" : subType == "S14" ? "booked" : "booked";
             // H9b: minutesDuration from Duration field; compute end from start + duration
@@ -2992,6 +3029,16 @@ WHEN NOT MATCHED THEN
                           : "planned";
 
             var patFacSlug = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
+            // Appointment key: SCH-1/SCH-2 id; never leave it empty ("clinic-").
+            var apptKey = !string.IsNullOrEmpty(apptAcct) ? apptAcct : encId;
+            var svcDisplay = !string.IsNullOrWhiteSpace(apptDesc) ? apptDesc.Trim() : $"{facCode} {facName}".Trim();
+            var apptParticipants = new List<object>
+            {
+                new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{reference=$"urn:uuid:{patGuid}"},status="accepted"}
+            };
+            var provText = $"{provCode} {provLname} {provFname}".Trim();
+            if (!string.IsNullOrWhiteSpace(provText))
+                apptParticipants.Add(new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{display=provText},status="accepted"});
 
             var entries = new List<object>
             {
@@ -3021,15 +3068,12 @@ WHEN NOT MATCHED THEN
                    fullUrl=$"urn:uuid:{encGuid}"},
 
                 // #30: Prefix Appointment id with facility slug so IDs are unique across facilities
-                new{ resource=new{ resourceType="Appointment", id=$"{patFacSlug}-{apptAcct}", status,
-                     serviceType=new[]{new{coding=new[]{new{display=facCode+" "+facName}}}},
+                new{ resource=new{ resourceType="Appointment", id=$"{patFacSlug}-{apptKey}", status,
+                     serviceType=string.IsNullOrWhiteSpace(svcDisplay) ? null : new[]{new{coding=new[]{new{display=svcDisplay}}}},
                      start=startDt, end=endDt,
                      minutesDuration=durMin,
-                     participant=new object[]{
-                         new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{reference=$"urn:uuid:{patGuid}"},status="accepted"},
-                         new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{display=$"{provCode} {provLname} {provFname}"},status="accepted"}
-                     }
-                }, request=new{method="PUT",url=$"Appointment/{patFacSlug}-{apptAcct}"}, fullUrl=$"urn:uuid:{apptGuid}"}
+                     participant=apptParticipants.ToArray()
+                }, request=new{method="PUT",url=$"Appointment/{patFacSlug}-{apptKey}"}, fullUrl=$"urn:uuid:{apptGuid}"}
             };
 
             var bundle = new
@@ -3039,7 +3083,7 @@ WHEN NOT MATCHED THEN
                 timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
                 entry = entries.ToArray()
             };
-            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
         }
 
         private static string BuildMfnFhir(string id, string lname, string fname,
@@ -3066,7 +3110,7 @@ WHEN NOT MATCHED THEN
                     }, request=new{method="PUT",url=$"Practitioner/{id}"}, fullUrl=$"urn:uuid:{id}"}
                 }
             };
-            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true});
+            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
         }
     }
 
