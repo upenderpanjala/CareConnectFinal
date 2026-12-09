@@ -904,7 +904,7 @@ namespace CareConnect.Services
                 // #11: pass encNum so BuildSiuFhir can use it as the Encounter identifier
                 //      instead of falling back to the patient account number
                 return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
-                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc);
+                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc, apptDescCd);
             if (outputFormat == "JSON")
                 return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType);
             if (outputFormat == "SQL")
@@ -2830,7 +2830,7 @@ WHEN NOT MATCHED THEN
                         subscriber = string.IsNullOrWhiteSpace(IP("LastName") + IP("FirstName")) ? null : new{ display=$"{IP("LastName")}, {IP("FirstName")}".Trim(' ', ',') },
                         subscriberId = Ins("PolicyNumber"),
                         beneficiary = new{ reference=$"urn:uuid:{patGuid}" },
-                        relationship = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/subscriber-relationship", code=string.IsNullOrEmpty(subRel)?"other":subRel.ToLowerInvariant()}} },
+                        relationship = new{ coding=new[]{new{system="http://terminology.hl7.org/CodeSystem/subscriber-relationship", code=MapSubscriberRel(subRel)}} },
                         payor = new object[]{ new{ reference=$"urn:uuid:{payorGuid}", display=Ins("InsuranceCompanyName") } },
                         grouping = string.IsNullOrEmpty(Ins("GroupNumber") + Ins("GroupName")) ? null : new{ group=Ins("GroupNumber"), groupDisplay=Ins("GroupName") }
                     }, request = new{ method="PUT", url=$"Coverage/{covId}" }, fullUrl=$"urn:uuid:{covGuid}" });
@@ -3001,7 +3001,7 @@ WHEN NOT MATCHED THEN
                          // #32a: identifier enables conditional PUT upsert — prevents duplicates on resend
                          identifier=new[]{new{system=claimIdentSystem,value=claimIdentValue}},
                          patient=new{reference=$"urn:uuid:{patGuid}"},
-                         provider=new{display=$"{provCode} {provLname} {provFname}"},
+                         provider=new{display=ProvDisplay(provCode, provLname, provFname)},
                          diagnosis=diagSet.Count>0?(object)diagSet.ToArray():(object)Array.Empty<object>(),
                          insurance=new[]{new{sequence=1,focal=true,coverage=new{display="Primary"}}},
                          item=charges,
@@ -3014,10 +3014,28 @@ WHEN NOT MATCHED THEN
             return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
         }
 
+        private static string ProvDisplay(string code, string ln, string fn)
+        {
+            var name = $"{fn} {ln}".Trim();
+            return string.IsNullOrWhiteSpace(name) ? (code ?? "").Trim() : name;
+        }
+
+        private static string MapSubscriberRel(string rel)
+        {
+            switch ((rel ?? "").Trim().ToUpperInvariant())
+            {
+                case "SEL": case "SELF": case "18": return "self";
+                case "SPO": case "SPOUSE": case "01": return "spouse";
+                case "CHD": case "CHILD": case "19": return "child";
+                case "PAR": case "PARENT": return "parent";
+                default: return "other";
+            }
+        }
+
         private static string BuildSiuFhir(string fac, string acct, string lname, string fname,
             string dob, string gender, string apptAcct, string apptDt, string facCode, string facName,
             string provCode, string provLname, string provFname, string subType,
-            string duration = "", string encNum = "", string apptDesc = "")
+            string duration = "", string encNum = "", string apptDesc = "", string apptDescCd = "")
         {
             var status = subType == "S15" ? "cancelled" : subType == "S14" ? "booked" : "booked";
             // H9b: minutesDuration from Duration field; compute end from start + duration
@@ -3053,7 +3071,7 @@ WHEN NOT MATCHED THEN
             {
                 new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{reference=$"urn:uuid:{patGuid}"},status="accepted"}
             };
-            var provText = $"{provCode} {provLname} {provFname}".Trim();
+            var provText = ProvDisplay(provCode, provLname, provFname);
             if (!string.IsNullOrWhiteSpace(provText))
                 apptParticipants.Add(new{type=new[]{new{coding=new[]{new{code="PART",display="Participant"}}}},actor=new{display=provText},status="accepted"});
 
@@ -3087,6 +3105,7 @@ WHEN NOT MATCHED THEN
                 // #30: Prefix Appointment id with facility slug so IDs are unique across facilities
                 new{ resource=new{ resourceType="Appointment", id=$"{patFacSlug}-{apptKey}", status,
                      serviceType=string.IsNullOrWhiteSpace(svcDisplay) ? null : new[]{new{coding=new[]{new{display=svcDisplay}}}},
+                     reasonCode=string.IsNullOrWhiteSpace(apptDescCd) ? null : new[]{new{coding=new[]{new{code=apptDescCd.Trim(),display=string.IsNullOrWhiteSpace(apptDesc)?null:apptDesc.Trim()}},text=string.IsNullOrWhiteSpace(apptDesc)?apptDescCd.Trim():apptDesc.Trim()}},
                      start=startDt, end=endDt,
                      minutesDuration=durMin,
                      participant=apptParticipants.ToArray()
