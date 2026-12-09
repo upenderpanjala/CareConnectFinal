@@ -172,6 +172,17 @@ namespace CareConnect.Models
         [MaxLength(500)]
         public string? SftpOutboundPath { get; set; }   // remote path to upload transformed output (optional)
 
+        // ── MLLP listener hardening (all optional; defaults keep the old behaviour) ──
+        [MaxLength(1000)]
+        public string? MllpAllowedIps { get; set; }     // comma/space/newline separated IPs or CIDR ranges; empty = allow all
+        public bool MllpUseTls { get; set; } = false;   // require TLS on the listener
+        [MaxLength(500)]
+        public string? MllpCertPath { get; set; }       // .pfx certificate file used when MllpUseTls
+        [MaxLength(500)]
+        public string? MllpCertPassword { get; set; }
+        public int MllpMaxConnections { get; set; } = 0;        // 0 = unlimited
+        public int MllpIdleTimeoutSeconds { get; set; } = 0;    // 0 = never drop idle connections
+
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]
         public string? ComplianceAlertEmail { get; set; }

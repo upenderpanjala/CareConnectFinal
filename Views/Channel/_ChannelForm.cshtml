@@ -171,6 +171,23 @@
                     <div class="chf"><label>Start block</label><input type="text" value="0x0B" style="font-family:var(--mono)"/></div>
                     <div class="chf"><label>End block</label><input type="text" value="0x1C 0x0D" style="font-family:var(--mono)"/></div>
                 </div>
+                <div class="ch-note" style="margin:8px 0">
+                    &#x1F512; <strong>Public-port safeguards</strong> (all optional). Use these when this port is reachable from outside your network.
+                </div>
+                <div class="chf">
+                    <label asp-for="MllpAllowedIps"></label>
+                    <textarea asp-for="MllpAllowedIps" rows="2" placeholder="203.0.113.10, 198.51.100.0/24" style="font-family:var(--mono);font-size:.75rem"></textarea>
+                    <div class="chf-hint">Only these sender IPs / CIDR ranges may connect. Leave empty to allow any address.</div>
+                </div>
+                <div class="chf"><label><input asp-for="MllpUseTls" type="checkbox"/> Require TLS (encrypted MLLP)</label></div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="MllpCertPath"></label><input asp-for="MllpCertPath" placeholder="D:\certs\careconnect.pfx"/></div>
+                    <div class="chf"><label asp-for="MllpCertPassword"></label><input asp-for="MllpCertPassword" type="password" autocomplete="new-password" placeholder="(leave blank to keep the saved password)"/></div>
+                </div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="MllpMaxConnections"></label><input asp-for="MllpMaxConnections" type="number" min="0"/><div class="chf-hint">0 = unlimited</div></div>
+                    <div class="chf"><label asp-for="MllpIdleTimeoutSeconds"></label><input asp-for="MllpIdleTimeoutSeconds" type="number" min="0"/><div class="chf-hint">0 = never drop idle connections</div></div>
+                </div>
             </div>
             <div id="file-opts" style="display:none">
                 <div class="chf"><label>Inbox directory</label><input type="text" placeholder="/hl7/inbox"/></div>

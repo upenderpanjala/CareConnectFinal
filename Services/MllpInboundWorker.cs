@@ -5,7 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace CareConnect.Services
@@ -38,7 +41,53 @@ namespace CareConnect.Services
         private readonly ILogger<MllpInboundWorker> _log;
 
         // channelId → (TcpListener, port, CancellationTokenSource for that listener loop)
-        private readonly Dictionary<int, (TcpListener Listener, int Port, CancellationTokenSource Cts)> _listeners = new();
+        private sealed class ListenerState
+        {
+            public TcpListener Listener = null!;
+            public int Port;
+            public CancellationTokenSource Cts = null!;
+            public string Signature = "";
+            public X509Certificate2? Cert;
+            public int Active;   // open connections (Interlocked)
+        }
+
+        private readonly Dictionary<int, ListenerState> _listeners = new();
+
+        // Anything that needs a listener restart when it changes.
+        private static string Sig(HL7Channel c) =>
+            $"{c.SourcePort}|{c.MllpAllowedIps}|{c.MllpUseTls}|{c.MllpCertPath}|{c.MllpCertPassword}|{c.MllpMaxConnections}|{c.MllpIdleTimeoutSeconds}";
+
+        // "1.2.3.4" or "10.0.0.0/8" (IPv4 and IPv6). Empty list = allow everyone.
+        private static bool IsAllowed(string? list, IPAddress? remote)
+        {
+            if (string.IsNullOrWhiteSpace(list)) return true;
+            if (remote == null) return false;
+            if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
+
+            foreach (var raw in list.Split(new[] { ',', ';', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = raw.Split('/');
+                if (!IPAddress.TryParse(parts[0], out var net)) continue;
+                if (net.IsIPv4MappedToIPv6) net = net.MapToIPv4();
+                if (net.AddressFamily != remote.AddressFamily) continue;
+
+                var a = net.GetAddressBytes();
+                var b = remote.GetAddressBytes();
+                int bits = a.Length * 8;
+                if (parts.Length == 2 && (!int.TryParse(parts[1], out bits) || bits < 0 || bits > a.Length * 8)) continue;
+
+                bool match = true;
+                for (int i = 0; i < a.Length && match; i++)
+                {
+                    int take = Math.Max(0, Math.Min(8, bits - i * 8));
+                    if (take == 0) break;
+                    int mask = (0xFF << (8 - take)) & 0xFF;
+                    match = (a[i] & mask) == (b[i] & mask);
+                }
+                if (match) return true;
+            }
+            return false;
+        }
 
         public MllpInboundWorker(
             IServiceScopeFactory       scopeFactory,
@@ -65,9 +114,9 @@ namespace CareConnect.Services
             }
 
             // Shutdown all listeners
-            foreach (var (listener, _, cts) in _listeners.Values)
+            foreach (var st in _listeners.Values)
             {
-                try { cts.Cancel(); listener.Stop(); } catch { /* ignore */ }
+                try { st.Cts.Cancel(); st.Listener.Stop(); st.Cert?.Dispose(); } catch { /* ignore */ }
             }
             _log.LogInformation("MllpInboundWorker stopped.");
         }
@@ -92,10 +141,10 @@ namespace CareConnect.Services
             // Stop listeners for channels no longer active / MLLP
             foreach (var id in _listeners.Keys.Where(k => !activeIds.Contains(k)).ToList())
             {
-                var (listener, port, cts) = _listeners[id];
-                try { cts.Cancel(); listener.Stop(); } catch { /* ignore */ }
+                var st = _listeners[id];
+                try { st.Cts.Cancel(); st.Listener.Stop(); st.Cert?.Dispose(); } catch { /* ignore */ }
                 _listeners.Remove(id);
-                _log.LogInformation("MllpInboundWorker: stopped MLLP listener on port {Port} for channel {Id}.", port, id);
+                _log.LogInformation("MllpInboundWorker: stopped MLLP listener on port {Port} for channel {Id}.", st.Port, id);
             }
 
             // Start listeners for new channels or port changes
@@ -103,25 +152,45 @@ namespace CareConnect.Services
             {
                 if (_listeners.TryGetValue(ch.Id, out var existing))
                 {
-                    if (existing.Port == ch.SourcePort) continue; // unchanged
-                    // Port changed — restart
-                    try { existing.Cts.Cancel(); existing.Listener.Stop(); } catch { /* ignore */ }
+                    if (existing.Signature == Sig(ch)) continue; // unchanged
+                    // Port / security settings changed — restart
+                    try { existing.Cts.Cancel(); existing.Listener.Stop(); existing.Cert?.Dispose(); } catch { /* ignore */ }
                     _listeners.Remove(ch.Id);
                 }
 
                 try
                 {
+                    // TLS required but certificate unusable -> do NOT fall back to plain text.
+                    X509Certificate2? cert = null;
+                    if (ch.MllpUseTls)
+                    {
+                        if (string.IsNullOrWhiteSpace(ch.MllpCertPath) || !File.Exists(ch.MllpCertPath))
+                        {
+                            _log.LogError("MllpInboundWorker: channel {Id} ({Name}) requires TLS but the certificate file was not found: {Path}. Listener NOT started.",
+                                ch.Id, ch.Name, ch.MllpCertPath);
+                            continue;
+                        }
+                        cert = new X509Certificate2(ch.MllpCertPath, ch.MllpCertPassword);
+                    }
+
                     var tcpListener = new TcpListener(IPAddress.Any, ch.SourcePort);
                     tcpListener.Start();
                     var listenerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    _listeners[ch.Id] = (tcpListener, ch.SourcePort, listenerCts);
+                    var state = new ListenerState
+                    {
+                        Listener = tcpListener, Port = ch.SourcePort, Cts = listenerCts,
+                        Signature = Sig(ch), Cert = cert
+                    };
+                    _listeners[ch.Id] = state;
 
                     _log.LogInformation(
-                        "MllpInboundWorker: MLLP listener started on port {Port} for channel {Id} ({Name}).",
-                        ch.SourcePort, ch.Id, ch.Name);
+                        "MllpInboundWorker: MLLP listener started on port {Port} for channel {Id} ({Name}); TLS={Tls}, allow-list={Allow}, maxConn={Max}, idle={Idle}s.",
+                        ch.SourcePort, ch.Id, ch.Name, ch.MllpUseTls,
+                        string.IsNullOrWhiteSpace(ch.MllpAllowedIps) ? "off" : "on",
+                        ch.MllpMaxConnections, ch.MllpIdleTimeoutSeconds);
 
                     // Accept connections in background
-                    _ = AcceptConnectionsAsync(tcpListener, ch.Id, listenerCts.Token);
+                    _ = AcceptConnectionsAsync(state, ch, listenerCts.Token);
                 }
                 catch (Exception ex)
                 {
@@ -135,15 +204,33 @@ namespace CareConnect.Services
 
         // ── Accept loop — one per listener ───────────────────────────────────
 
-        private async Task AcceptConnectionsAsync(TcpListener listener, int channelId, CancellationToken ct)
+        private async Task AcceptConnectionsAsync(ListenerState state, HL7Channel ch, CancellationToken ct)
         {
+            var listener  = state.Listener;
+            int channelId = ch.Id;
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     var client = await listener.AcceptTcpClientAsync(ct);
+
+                    var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                    if (!IsAllowed(ch.MllpAllowedIps, remoteIp))
+                    {
+                        _log.LogWarning("MllpInboundWorker: REFUSED connection from {Ip} on channel {Id} (not in allowed list).", remoteIp, channelId);
+                        client.Dispose();
+                        continue;
+                    }
+                    if (ch.MllpMaxConnections > 0 && Volatile.Read(ref state.Active) >= ch.MllpMaxConnections)
+                    {
+                        _log.LogWarning("MllpInboundWorker: REFUSED connection from {Ip} on channel {Id} (max {Max} connections reached).", remoteIp, channelId, ch.MllpMaxConnections);
+                        client.Dispose();
+                        continue;
+                    }
+
                     // Handle each connection on its own task — do not await
-                    _ = HandleClientAsync(client, channelId, ct);
+                    Interlocked.Increment(ref state.Active);
+                    _ = HandleClientAsync(client, ch, state, ct);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
@@ -156,23 +243,51 @@ namespace CareConnect.Services
 
         // ── Handle a single MLLP connection ──────────────────────────────────
 
-        private async Task HandleClientAsync(TcpClient client, int channelId, CancellationToken ct)
+        private async Task HandleClientAsync(TcpClient client, HL7Channel ch, ListenerState state, CancellationToken ct)
         {
+            int channelId = ch.Id;
             var remote = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
             _log.LogDebug("MllpInboundWorker: connection from {Remote} on channel {Id}.", remote, channelId);
 
-            using (client)
-            using (var stream = client.GetStream())
+            try
             {
-                stream.ReadTimeout  = 60_000; // 60 s read timeout
-                stream.WriteTimeout = 30_000;
+            using (client)
+            using (var netStream = client.GetStream())
+            {
+                netStream.WriteTimeout = 30_000;
+                Stream stream = netStream;
 
                 try
                 {
+                    if (state.Cert != null)
+                    {
+                        var ssl = new SslStream(netStream, leaveInnerStreamOpen: false);
+                        using var hs = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        hs.CancelAfter(TimeSpan.FromSeconds(15));
+                        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                        {
+                            ServerCertificate = state.Cert,
+                            ClientCertificateRequired = false,
+                            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13
+                        }, hs.Token);
+                        stream = ssl;
+                    }
+
                     // A single TCP connection may carry multiple MLLP messages (pipelining)
                     while (!ct.IsCancellationRequested && client.Connected)
                     {
-                        var rawMessage = await ReadMllpMessageAsync(stream, ct);
+                        byte[]? rawMessage;
+                        using (var rd = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            if (ch.MllpIdleTimeoutSeconds > 0)
+                                rd.CancelAfter(TimeSpan.FromSeconds(ch.MllpIdleTimeoutSeconds));
+                            try { rawMessage = await ReadMllpMessageAsync(stream, rd.Token); }
+                            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                            {
+                                _log.LogInformation("MllpInboundWorker: closed idle connection from {Remote} on channel {Id}.", remote, channelId);
+                                break;
+                            }
+                        }
                         if (rawMessage == null) break; // connection closed cleanly
 
                         var hl7Text = Encoding.UTF8.GetString(rawMessage);
@@ -202,11 +317,16 @@ namespace CareConnect.Services
                     _log.LogWarning(ex, "MllpInboundWorker: connection error from {Remote} on channel {Id}.", remote, channelId);
                 }
             }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref state.Active);
+            }
         }
 
         // ── MLLP framing: read one complete message ───────────────────────────
 
-        private static async Task<byte[]?> ReadMllpMessageAsync(NetworkStream stream, CancellationToken ct)
+        private static async Task<byte[]?> ReadMllpMessageAsync(Stream stream, CancellationToken ct)
         {
             // Wait for start-block byte (0x0B)
             // Async read so shutdown can cancel it and an idle (keep-alive) sender

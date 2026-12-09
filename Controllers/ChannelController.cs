@@ -400,6 +400,13 @@ namespace CareConnect.Controllers
             ch.SftpProcessedPath  = string.IsNullOrWhiteSpace(vm.SftpProcessedPath) ? null : vm.SftpProcessedPath.Trim();
             ch.SftpErrorPath      = string.IsNullOrWhiteSpace(vm.SftpErrorPath)     ? null : vm.SftpErrorPath.Trim();
             ch.SftpOutboundPath   = string.IsNullOrWhiteSpace(vm.SftpOutboundPath)  ? null : vm.SftpOutboundPath.Trim();
+            // MLLP listener hardening (cert password only overwritten when typed)
+            ch.MllpAllowedIps          = string.IsNullOrWhiteSpace(vm.MllpAllowedIps) ? null : vm.MllpAllowedIps.Trim();
+            ch.MllpUseTls              = vm.MllpUseTls;
+            ch.MllpCertPath            = string.IsNullOrWhiteSpace(vm.MllpCertPath) ? null : vm.MllpCertPath.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.MllpCertPassword)) ch.MllpCertPassword = vm.MllpCertPassword;
+            ch.MllpMaxConnections      = Math.Max(0, vm.MllpMaxConnections);
+            ch.MllpIdleTimeoutSeconds  = Math.Max(0, vm.MllpIdleTimeoutSeconds);
             // M-19: sender validation
             ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
             ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
@@ -433,6 +440,11 @@ namespace CareConnect.Controllers
             SftpProcessedPath = ch.SftpProcessedPath,
             SftpErrorPath     = ch.SftpErrorPath,
             SftpOutboundPath  = ch.SftpOutboundPath,
+            MllpAllowedIps         = ch.MllpAllowedIps,
+            MllpUseTls             = ch.MllpUseTls,
+            MllpCertPath           = ch.MllpCertPath,
+            MllpMaxConnections     = ch.MllpMaxConnections,
+            MllpIdleTimeoutSeconds = ch.MllpIdleTimeoutSeconds,
             // M-19: sender validation
             AllowedSendingApplication = ch.AllowedSendingApplication,
             AllowedSendingFacility    = ch.AllowedSendingFacility,

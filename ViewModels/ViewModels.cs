@@ -244,6 +244,20 @@ namespace CareConnect.ViewModels
         [MaxLength(500), Display(Name="Remote Processed Path")]
         public string? SftpProcessedPath { get; set; }
 
+        // ── MLLP listener hardening ──
+        [MaxLength(1000), Display(Name="Allowed sender IPs")]
+        public string? MllpAllowedIps { get; set; }
+        [Display(Name="Require TLS")]
+        public bool MllpUseTls { get; set; }
+        [MaxLength(500), Display(Name="TLS certificate (.pfx) path")]
+        public string? MllpCertPath { get; set; }
+        [MaxLength(500), Display(Name="Certificate password")]
+        public string? MllpCertPassword { get; set; }
+        [Range(0,100000), Display(Name="Max connections")]
+        public int MllpMaxConnections { get; set; }
+        [Range(0,86400), Display(Name="Idle timeout (seconds)")]
+        public int MllpIdleTimeoutSeconds { get; set; }
+
         [MaxLength(500), Display(Name="Remote Error Path")]
         public string? SftpErrorPath { get; set; }
 
