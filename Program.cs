@@ -111,7 +111,7 @@ builder.Services.AddHostedService<InboundHttpWorker>();
 // EHR integration (Epic Bridges, Cerner, Meditech, etc. on port 2575 by default).
 builder.Services.AddHostedService<MllpInboundWorker>();
 // SftpTransportWorker: polls SFTP servers for inbound files on channels whose
-// SourceProtocol == Sftp.  Requires SSH.NET NuGet package (auto-detected at runtime).
+// SourceProtocol == Sftp.  Uses the SSH.NET NuGet package (Renci.SshNet).
 builder.Services.AddHostedService<SftpTransportWorker>();
 // MessageRetryWorker: polls every 10 s for Failed MessageLog rows, re-attempts
 // outbound delivery with per-channel backoff, moves to DeadLetter after MaxRetries.

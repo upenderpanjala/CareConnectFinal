@@ -1,5 +1,6 @@
 using CareConnect.Data;
 using CareConnect.Models;
+using Renci.SshNet;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -21,9 +22,9 @@ namespace CareConnect.Services
     //    4. Moves the remote file to SftpProcessedPath (success) or SftpErrorPath (fail)
     //    5. Optionally uploads transformed output to SftpOutboundPath
     //
-    //  Requires SSH.NET (Renci.SshNet) NuGet package — installed automatically
-    //  on first run if missing, or add manually:
-    //    dotnet add package SSH.NET --version 2024.1.0
+    //  Uses the SSH.NET NuGet package (Renci.SshNet) for SFTP, with password
+    //  or PEM private-key authentication. Each channel is polled at its own
+    //  FolderPollIntervalSeconds (minimum 5 s).
     //
     //  Channel fields used (stored in HL7Channel):
     //    SftpHost, SftpPort, SftpUser, SftpPassword (or SftpPrivateKey)
@@ -61,7 +62,7 @@ namespace CareConnect.Services
                     _log.LogError(ex, "SftpTransportWorker: unhandled error in poll loop.");
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
             }
 
             _log.LogInformation("SftpTransportWorker stopped.");
@@ -91,50 +92,51 @@ namespace CareConnect.Services
 
         // ── Per-channel SFTP poll ─────────────────────────────────────────────
 
+        private readonly Dictionary<int, DateTime> _lastPoll = new();
+
         private async Task ProcessSftpChannelAsync(HL7Channel channel, CancellationToken ct)
         {
-            var host     = channel.SftpHost ?? "localhost";
+            var interval = Math.Max(5, channel.FolderPollIntervalSeconds);
+            if (_lastPoll.TryGetValue(channel.Id, out var last) &&
+                (DateTime.UtcNow - last).TotalSeconds < interval)
+                return;
+            _lastPoll[channel.Id] = DateTime.UtcNow;
+
+            var host     = channel.SftpHost!.Trim();
             var port     = channel.SftpPort > 0 ? channel.SftpPort : 22;
-            var user     = channel.SftpUser ?? "anonymous";
-            var password = channel.SftpPassword;
-            var inPath   = channel.SftpInboundPath  ?? "/inbound";
-            var procPath = channel.SftpProcessedPath ?? "/processed";
-            var errPath  = channel.SftpErrorPath    ?? "/errors";
-            var outPath  = channel.SftpOutboundPath;
+            var user     = string.IsNullOrWhiteSpace(channel.SftpUser) ? "anonymous" : channel.SftpUser!.Trim();
+            var inPath   = string.IsNullOrWhiteSpace(channel.SftpInboundPath)   ? "/inbound"   : channel.SftpInboundPath!.Trim();
+            var procPath = string.IsNullOrWhiteSpace(channel.SftpProcessedPath) ? "/processed" : channel.SftpProcessedPath!.Trim();
+            var errPath  = string.IsNullOrWhiteSpace(channel.SftpErrorPath)     ? "/errors"    : channel.SftpErrorPath!.Trim();
+            var outPath  = string.IsNullOrWhiteSpace(channel.SftpOutboundPath)  ? null         : channel.SftpOutboundPath!.Trim();
 
             _log.LogDebug("SftpTransportWorker: polling channel {Id} ({Name}) at {Host}:{Port}{Path}",
                 channel.Id, channel.Name, host, port, inPath);
 
-            // Check SSH.NET is available at runtime — give clear guidance if missing
-            Type? sftpClientType;
             try
             {
-                sftpClientType = Type.GetType("Renci.SshNet.SftpClient, SSH.NET");
-            }
-            catch
-            {
-                sftpClientType = null;
-            }
+                using var client = CreateClient(channel, host, port, user);
+                client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(15);
+                client.Connect();
 
-            if (sftpClientType == null)
-            {
-                _log.LogWarning(
-                    "SftpTransportWorker: SSH.NET package not found. Run: dotnet add package SSH.NET --version 2024.1.0  " +
-                    "then restart CareConnect. Channel {Id} ({Name}) will be skipped until the package is installed.",
-                    channel.Id, channel.Name);
-                return;
-            }
+                EnsureRemoteDir(client, procPath);
+                EnsureRemoteDir(client, errPath);
+                if (outPath != null) EnsureRemoteDir(client, outPath);
 
-            // Use reflection to avoid a hard compile-time dependency on SSH.NET.
-            // This lets the solution compile without SSH.NET installed;
-            // the warning above guides the operator to install it when needed.
-            try
-            {
-                await ProcessViaSshNetAsync(sftpClientType, channel,
-                    host, port, user, password,
-                    inPath, procPath, errPath, outPath, ct);
+                var files = client.ListDirectory(inPath)
+                    .Where(f => f.IsRegularFile && Extensions.Contains(Path.GetExtension(f.Name).ToLowerInvariant()))
+                    .OrderBy(f => f.LastWriteTimeUtc)
+                    .ToList();
+
+                foreach (var f in files)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    await ProcessSftpFileAsync(client, channel, f.FullName, f.Name, procPath, errPath, outPath, ct);
+                }
+
+                client.Disconnect();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogError(ex,
                     "SftpTransportWorker: error processing channel {Id} ({Name}) at {Host}:{Port}.",
@@ -142,90 +144,34 @@ namespace CareConnect.Services
             }
         }
 
-        // ── SSH.NET via reflection (compile-time-independent) ─────────────────
-
-        private async Task ProcessViaSshNetAsync(
-            Type        sftpClientType,
-            HL7Channel  channel,
-            string      host,
-            int         port,
-            string      user,
-            string?     password,
-            string      inPath,
-            string      procPath,
-            string      errPath,
-            string?     outPath,
-            CancellationToken ct)
+        private static SftpClient CreateClient(HL7Channel channel, string host, int port, string user)
         {
-            // Create SftpClient(host, port, user, password)
-            var client = Activator.CreateInstance(sftpClientType, host, port, user, password ?? "")
-                ?? throw new InvalidOperationException("Could not create SftpClient via reflection.");
+            var methods = new List<AuthenticationMethod>();
 
-            var connectMethod  = sftpClientType.GetMethod("Connect")!;
-            var disconnectMethod = sftpClientType.GetMethod("Disconnect")!;
-            var listDirMethod  = sftpClientType.GetMethod("ListDirectory")!;
-            var openReadMethod = sftpClientType.GetMethod("OpenRead")!;
-            var renameMethod   = sftpClientType.GetMethod("RenameFile", new[] { typeof(string), typeof(string) })!;
-            var existsMethod   = sftpClientType.GetMethod("Exists")!;
-            var mkdirMethod    = sftpClientType.GetMethod("CreateDirectory")!;
-            var openWriteMethod = sftpClientType.GetMethod("OpenWrite")!;
-
-            try
+            if (!string.IsNullOrWhiteSpace(channel.SftpPrivateKey))
             {
-                connectMethod.Invoke(client, null);
-                _log.LogInformation("SftpTransportWorker: connected to {Host}:{Port} for channel {Id}.", host, port, channel.Id);
-
-                // Ensure processed/error remote dirs exist
-                EnsureRemoteDir(existsMethod, mkdirMethod, client, procPath);
-                EnsureRemoteDir(existsMethod, mkdirMethod, client, errPath);
-                if (outPath != null)
-                    EnsureRemoteDir(existsMethod, mkdirMethod, client, outPath);
-
-                // List files in inbound path
-                var listing = listDirMethod.Invoke(client, new object[] { inPath, null! })
-                    as System.Collections.IEnumerable;
-                if (listing == null) return;
-
-                foreach (var entry in listing)
-                {
-                    if (ct.IsCancellationRequested) break;
-
-                    var nameProperty = entry.GetType().GetProperty("Name")!;
-                    var fullNameProp = entry.GetType().GetProperty("FullName")!;
-                    var isDirProp    = entry.GetType().GetProperty("IsDirectory")!;
-
-                    var name     = (string)nameProperty.GetValue(entry)!;
-                    var fullName = (string)fullNameProp.GetValue(entry)!;
-                    var isDir    = (bool)isDirProp.GetValue(entry)!;
-
-                    if (isDir || name == "." || name == "..") continue;
-                    var ext = Path.GetExtension(name).ToLowerInvariant();
-                    if (!Extensions.Contains(ext)) continue;
-
-                    await ProcessSftpFileAsync(
-                        client, channel,
-                        fullName, name,
-                        openReadMethod, renameMethod, openWriteMethod,
-                        procPath, errPath, outPath, ct);
-                }
+                using var ms = new MemoryStream(Encoding.UTF8.GetBytes(channel.SftpPrivateKey));
+                var key = string.IsNullOrEmpty(channel.SftpPassword)
+                    ? new PrivateKeyFile(ms)
+                    : new PrivateKeyFile(ms, channel.SftpPassword);   // password doubles as key passphrase
+                methods.Add(new PrivateKeyAuthenticationMethod(user, key));
             }
-            finally
-            {
-                try { disconnectMethod.Invoke(client, null); } catch { /* ignore */ }
-                if (client is IDisposable d) d.Dispose();
-            }
+            if (!string.IsNullOrEmpty(channel.SftpPassword))
+                methods.Add(new PasswordAuthenticationMethod(user, channel.SftpPassword));
+
+            if (methods.Count == 0)
+                throw new InvalidOperationException("SFTP channel has neither a password nor a private key.");
+
+            return new SftpClient(new ConnectionInfo(host, port, user, methods.ToArray()));
         }
 
         // ── Download, transform, move ─────────────────────────────────────────
 
         private async Task ProcessSftpFileAsync(
-            object     client,
+            SftpClient client,
             HL7Channel channel,
             string     remotePath,
             string     fileName,
-            System.Reflection.MethodInfo openReadMethod,
-            System.Reflection.MethodInfo renameMethod,
-            System.Reflection.MethodInfo openWriteMethod,
             string     procPath,
             string     errPath,
             string?    outPath,
@@ -234,73 +180,70 @@ namespace CareConnect.Services
             _log.LogInformation("SftpTransportWorker: processing remote file {Path} on channel {Id}.",
                 remotePath, channel.Id);
 
-            // Download
             string rawContent;
             try
             {
-                using var stream = (Stream)openReadMethod.Invoke(client, new object[] { remotePath })!;
+                using var stream = client.OpenRead(remotePath);
                 using var reader = new StreamReader(stream, Encoding.UTF8);
                 rawContent = await reader.ReadToEndAsync(ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogError(ex, "SftpTransportWorker: failed to read remote file {Path}.", remotePath);
-                return; // leave on SFTP server, try next cycle
+                return; // leave on server, retry next cycle
             }
 
-            // Transform
-            bool   success   = false;
+            bool    success  = false;
             string? output   = null;
             string? errorMsg = null;
 
             try
             {
-                using var scope  = _scopeFactory.CreateScope();
-                var engine       = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
-                var result       = await engine.TransformAsync(channel.Id, rawContent, channel.OutputFormat.ToString());
-                success          = result.Success;
-                output           = result.Output;
-                errorMsg         = result.ErrorMessage;
+                using var scope = _scopeFactory.CreateScope();
+                var engine      = scope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
+                var result      = await engine.TransformAsync(channel.Id, rawContent, channel.OutputFormat.ToString());
+                success  = result.Success;
+                output   = result.Output;
+                errorMsg = result.ErrorMessage;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogError(ex, "SftpTransportWorker: transform error for {Path} on channel {Id}.", remotePath, channel.Id);
                 errorMsg = ex.Message;
-                success  = false;
             }
 
-            // Upload output to SFTP outbound path if configured
+            if (!success)
+                _log.LogWarning("SftpTransportWorker: {Path} failed on channel {Id}: {Err}", remotePath, channel.Id, errorMsg);
+
+            var baseName = Path.GetFileNameWithoutExtension(fileName);
+
             if (success && output != null && outPath != null)
             {
                 try
                 {
-                    var outExt  = channel.OutputFormat == OutputFormat.HL7v2 ? ".hl7"
-                                : channel.OutputFormat == OutputFormat.FHIRR4 ? ".fhir.json"
-                                : channel.OutputFormat == OutputFormat.JSON   ? ".json"
-                                : channel.OutputFormat == OutputFormat.SQL    ? ".sql"
-                                : ".out";
-                    var outFile = $"{outPath}/{Path.GetFileNameWithoutExtension(fileName)}{outExt}";
-                    using var ws = (Stream)openWriteMethod.Invoke(client, new object[] { outFile })!;
-                    var bytes = Encoding.UTF8.GetBytes(output);
-                    await ws.WriteAsync(bytes, ct);
+                    var outExt = channel.OutputFormat == OutputFormat.HL7v2  ? ".hl7"
+                               : channel.OutputFormat == OutputFormat.FHIRR4 ? ".fhir.json"
+                               : channel.OutputFormat == OutputFormat.JSON   ? ".json"
+                               : channel.OutputFormat == OutputFormat.SQL    ? ".sql"
+                               : ".out";
+                    var outFile = $"{outPath.TrimEnd('/')}/{baseName}{outExt}";
+                    client.WriteAllText(outFile, output, new UTF8Encoding(false));
                     _log.LogInformation("SftpTransportWorker: uploaded output to {Path}.", outFile);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _log.LogError(ex, "SftpTransportWorker: failed to upload output for {Path}.", remotePath);
                 }
             }
 
-            // Move remote file to processed or error directory
-            var destPath = success
-                ? $"{procPath}/{Path.GetFileNameWithoutExtension(fileName)}_{DateTime.UtcNow:yyyyMMddHHmmss}{Path.GetExtension(fileName)}"
-                : $"{errPath}/{Path.GetFileNameWithoutExtension(fileName)}_{DateTime.UtcNow:yyyyMMddHHmmss}{Path.GetExtension(fileName)}";
+            var destDir  = success ? procPath : errPath;
+            var destPath = $"{destDir.TrimEnd('/')}/{baseName}_{DateTime.UtcNow:yyyyMMddHHmmss}{Path.GetExtension(fileName)}";
             try
             {
-                renameMethod.Invoke(client, new object[] { remotePath, destPath });
-                _log.LogInformation("SftpTransportWorker: moved {Src} → {Dest}.", remotePath, destPath);
+                client.RenameFile(remotePath, destPath);
+                _log.LogInformation("SftpTransportWorker: moved {Src} -> {Dest}.", remotePath, destPath);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log.LogError(ex, "SftpTransportWorker: could not move {Path} to {Dest}.", remotePath, destPath);
             }
@@ -308,16 +251,12 @@ namespace CareConnect.Services
 
         // ── Helpers ───────────────────────────────────────────────────────────
 
-        private static void EnsureRemoteDir(
-            System.Reflection.MethodInfo existsMethod,
-            System.Reflection.MethodInfo mkdirMethod,
-            object client, string path)
+        private static void EnsureRemoteDir(SftpClient client, string path)
         {
             try
             {
-                var exists = (bool)existsMethod.Invoke(client, new object[] { path })!;
-                if (!exists)
-                    mkdirMethod.Invoke(client, new object[] { path });
+                if (!client.Exists(path))
+                    client.CreateDirectory(path);
             }
             catch { /* ignore if mkdir fails (permissions etc.) */ }
         }
