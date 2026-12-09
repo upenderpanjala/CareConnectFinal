@@ -222,20 +222,20 @@ namespace CareConnect.ViewModels
         public int FolderPollIntervalSeconds { get; set; } = 5;
 
         // ── SFTP transport (used when SourceProtocol == Sftp) ─────────────────
-        [MaxLength(255), Display(Name="SFTP Host")]
+        [MaxLength(200), Display(Name="SFTP Host")]
         public string? SftpHost { get; set; }
 
         [Range(1,65535), Display(Name="SFTP Port")]
         public int SftpPort { get; set; } = 22;
 
-        [MaxLength(255), Display(Name="SFTP Username")]
+        [MaxLength(100), Display(Name="SFTP Username")]
         public string? SftpUser { get; set; }
 
         // Never sent back to the browser; blank on save = keep the stored value.
-        [DataType(DataType.Password), Display(Name="SFTP Password")]
+        [MaxLength(500), DataType(DataType.Password), Display(Name="SFTP Password")]
         public string? SftpPassword { get; set; }
 
-        [Display(Name="SFTP Private Key (PEM)")]
+        [MaxLength(4000), Display(Name="SFTP Private Key (PEM)")]
         public string? SftpPrivateKey { get; set; }
 
         [MaxLength(500), Display(Name="Remote Inbound Path")]
