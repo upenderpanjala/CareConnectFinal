@@ -1182,7 +1182,7 @@ var _tfSampleBase = (typeof loadSampleInput === 'function') ? loadSampleInput : 
 // was safely captured above before this assignment runs.
 loadSampleInput = function() {
     // Sample data removed — paste your own message
-}
+};
 
 /* ═══════════════════════════════════════════════════════════════
    XML PATH SUGGESTIONS
