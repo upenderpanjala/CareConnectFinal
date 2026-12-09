@@ -312,7 +312,7 @@ namespace CareConnect.Services
                         catch (Exception ex)
                         {
                             _log.LogError(ex, "MllpInboundWorker: transform error for channel {Id}.", channelId);
-                            ackText = BuildNack(hl7Text, "AE", ex.Message);
+                            ackText = BuildNack(hl7Text, "AE", "Internal processing error");   // details stay in the server log, not sent to the remote sender
                         }
 
                         // Send MLLP-framed ACK/NACK back

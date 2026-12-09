@@ -1,0 +1,140 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Configuration;
+
+namespace CareConnect.Services
+{
+    /// <summary>
+    /// Shared security checks for source and destination connectors.
+    /// appsettings "Security" section:
+    ///   AllowedFolderRoots          – folder connectors may only use paths under these roots
+    ///                                 (empty/missing = unrestricted; set it in production)
+    ///   AllowInsecureHttpDestination – allow http:// to a non-local host (default false)
+    ///   AllowPlainMllpToPublic       – allow MLLP without TLS to a public host (default false)
+    ///   MaxInboundFileBytes          – largest file a folder/SFTP source will read (default 10 MB)
+    /// </summary>
+    public static class ConnectorSecurity
+    {
+        public const long DefaultMaxFileBytes = 10L * 1024 * 1024;
+
+        public static long MaxFileBytes(IConfiguration cfg) =>
+            long.TryParse(cfg["Security:MaxInboundFileBytes"], out var n) && n > 0 ? n : DefaultMaxFileBytes;
+
+        // ── Folders ──────────────────────────────────────────────────────────
+        /// <summary>Normalizes the path and checks it is inside an allowed root. Returns an error or null.</summary>
+        public static string? CheckFolder(IConfiguration cfg, string? path, out string normalized)
+        {
+            normalized = path?.Trim() ?? "";
+            if (normalized.Length == 0) return "Folder path is empty.";
+            if (normalized.Contains('\0')) return "Folder path contains invalid characters.";
+            if (!Path.IsPathFullyQualified(normalized)) return "Folder must be a full path such as D:\\CareConnectSFTP\\inbound.";
+
+            try { normalized = Path.GetFullPath(normalized); }   // resolves ..\ segments
+            catch (Exception ex) { return "Invalid folder path: " + ex.Message; }
+
+            var roots = cfg.GetSection("Security:AllowedFolderRoots").Get<string[]>() ?? Array.Empty<string>();
+            roots = roots.Where(r => !string.IsNullOrWhiteSpace(r)).ToArray();
+            if (roots.Length == 0) return null;   // not configured -> unrestricted
+
+            var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var r in roots)
+            {
+                string root;
+                try { root = Path.GetFullPath(r.Trim()); } catch { continue; }
+                var withSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+                var candidate = normalized.EndsWith(Path.DirectorySeparatorChar) ? normalized : normalized + Path.DirectorySeparatorChar;
+                if (candidate.StartsWith(withSep, cmp)) return null;
+            }
+            return "Folder is outside the allowed locations (Security:AllowedFolderRoots): " + string.Join(", ", roots);
+        }
+
+        // ── Hosts ────────────────────────────────────────────────────────────
+        public static bool IsLoopbackOrPrivate(IPAddress ip)
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (IPAddress.IsLoopback(ip)) return true;
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+                return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || (ip.GetAddressBytes()[0] & 0xFE) == 0xFC;  // fc00::/7
+            var b = ip.GetAddressBytes();
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+        }
+
+        /// <summary>Always-blocked targets (cloud metadata, link-local, unspecified, multicast).</summary>
+        private static bool IsForbidden(IPAddress ip)
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return true;
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+                return ip.IsIPv6LinkLocal || ip.IsIPv6Multicast;
+            var b = ip.GetAddressBytes();
+            return (b[0] == 169 && b[1] == 254) || b[0] >= 224;   // link-local/metadata, multicast+reserved
+        }
+
+        /// <summary>Resolves the host and rejects forbidden targets. Returns an error or null.</summary>
+        public static string? CheckHost(string? host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return "Host is empty.";
+            host = host.Trim();
+            try
+            {
+                var ips = IPAddress.TryParse(host, out var lit) ? new[] { lit } : Dns.GetHostAddresses(host);
+                if (ips.Length == 0) return $"Host '{host}' could not be resolved.";
+                if (ips.Any(IsForbidden)) return $"Host '{host}' points to a blocked address range (link-local / metadata / reserved).";
+                return null;
+            }
+            catch (Exception ex) { return $"Host '{host}' could not be resolved: {ex.Message}"; }
+        }
+
+        /// <summary>True when the host is this machine or a private-network address.</summary>
+        public static bool IsLocalOrPrivateHost(string host)
+        {
+            try
+            {
+                var ips = IPAddress.TryParse(host, out var lit) ? new[] { lit } : Dns.GetHostAddresses(host);
+                return ips.Length > 0 && ips.All(IsLoopbackOrPrivate);
+            }
+            catch { return false; }
+        }
+
+        // ── Transport policy ────────────────────────────────────────────────
+        public static string? CheckHttpDestination(IConfiguration cfg, Uri uri)
+        {
+            if (uri.Scheme == Uri.UriSchemeHttps) return CheckHost(uri.Host);
+            if (bool.TryParse(cfg["Security:AllowInsecureHttpDestination"], out var ok) && ok) return CheckHost(uri.Host);
+            if (IsLocalOrPrivateHost(uri.Host)) return CheckHost(uri.Host);
+            return "Plain http:// to a public host would send patient data unencrypted. Use https:// (or set Security:AllowInsecureHttpDestination=true for a test).";
+        }
+
+        public static string? CheckMllpDestination(IConfiguration cfg, string host, bool useTls)
+        {
+            var hostErr = CheckHost(host);
+            if (hostErr != null) return hostErr;
+            if (useTls) return null;
+            if (bool.TryParse(cfg["Security:AllowPlainMllpToPublic"], out var ok) && ok) return null;
+            return IsLocalOrPrivateHost(host)
+                ? null
+                : "MLLP to a public host without TLS would send patient data unencrypted. Tick 'Send over TLS' (or set Security:AllowPlainMllpToPublic=true for a test).";
+        }
+
+        // ── SFTP host key ───────────────────────────────────────────────────
+        public static string Fingerprint(byte[] hostKey) => "SHA256:" + Convert.ToBase64String(SHA256.HashData(hostKey)).TrimEnd('=');
+
+        public static bool FingerprintMatches(string expected, byte[] hostKey)
+        {
+            var e = expected.Trim();
+            var actual = Fingerprint(hostKey);
+            if (!e.StartsWith("SHA256:", StringComparison.OrdinalIgnoreCase)) e = "SHA256:" + e;
+            return string.Equals(e.TrimEnd('='), actual, StringComparison.Ordinal);
+        }
+
+        // ── PHI in logs ─────────────────────────────────────────────────────
+        /// <summary>When the channel masks PHI, keep only the MSH header line of a raw message.</summary>
+        public static string RedactRaw(string raw, bool maskPhi)
+        {
+            if (!maskPhi) return raw.Length > 2000 ? raw[..2000] : raw;
+            var msh = raw.Split('\r', '\n').FirstOrDefault(l => l.StartsWith("MSH", StringComparison.Ordinal));
+            return (msh ?? "") + " [PHI withheld - masking enabled]";
+        }
+    }
+}

@@ -144,7 +144,7 @@ function testConn(){
     var headers={'Content-Type':'application/json'};
     if(tok)headers['RequestVerificationToken']=tok.value;
     var du=document.querySelector('[name="DestSftpUser"]'),dp=document.querySelector('[name="DestSftpPassword"]');
-    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:''})})
+    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:'',hostKey:((document.querySelector('[name="DestSftpHostKey"]')||{}).value||'')})})
         .then(function(r){return r.json();})
         .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.dst=!!d.ok;})
         .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.dst=false;});
@@ -1631,7 +1631,7 @@ function testSource(){
         useTls:!!(document.querySelector('[name="MllpUseTls"]')||{}).checked,certPath:v('MllpCertPath'),
         inboundFolder:v('InboundFolderPath'),
         sftpHost:v('SftpHost'),sftpPort:parseInt(v('SftpPort'))||22,sftpUser:v('SftpUser'),sftpPassword:v('SftpPassword'),
-        sftpPrivateKey:v('SftpPrivateKey'),sftpInboundPath:v('SftpInboundPath')};
+        sftpPrivateKey:v('SftpPrivateKey'),sftpInboundPath:v('SftpInboundPath'),sftpHostKey:v('SftpHostKey')};
     var idEl=document.querySelector('[name="Id"]');
     if(idEl&&parseInt(idEl.value)>0)body.channelId=parseInt(idEl.value);
     el.style.color='var(--muted)';el.textContent='Testing\u2026';

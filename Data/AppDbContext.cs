@@ -122,6 +122,7 @@ namespace CareConnect.Data
             // ── Auto-migrate: SFTP transport columns on HL7Channels ──────────────
             await ApplySftpTransportMigrationAsync(db);
             await ApplyMllpHardeningMigrationAsync(db);
+            await WidenSftpKeyColumnAsync(db);
 
             // Demo channel seeding disabled — production mode, no dummy channels
             // await ApplyDemoChannelsMigrationAsync(db);
@@ -553,6 +554,8 @@ namespace CareConnect.Data
                 ("MllpDestSkipCertCheck",  "BIT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
                 ("DestSftpUser",           "NVARCHAR(100) NULL",         "TEXT"),
                 ("DestSftpPassword",       "NVARCHAR(500) NULL",         "TEXT"),
+                ("DestSftpHostKey",        "NVARCHAR(200) NULL",         "TEXT"),
+                ("SftpHostKey",            "NVARCHAR(200) NULL",         "TEXT"),
             };
             foreach (var (col, sqlServerType, sqliteType) in columns)
             {
@@ -569,6 +572,14 @@ namespace CareConnect.Data
                     if (!alreadyExists) throw;
                 }
             }
+        }
+
+        // The SFTP private key is now stored encrypted; the ciphertext is longer than the PEM text.
+        private static async Task WidenSftpKeyColumnAsync(AppDbContext db)
+        {
+            if (db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true) return;
+            try { await db.Database.ExecuteSqlRawAsync("ALTER TABLE [HL7Channels] ALTER COLUMN [SftpPrivateKey] NVARCHAR(MAX) NULL;"); }
+            catch { /* already wide, or column missing: ignore */ }
         }
 
         // #12: Persist log level on HL7Channels

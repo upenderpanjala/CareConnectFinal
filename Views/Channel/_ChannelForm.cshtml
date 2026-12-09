@@ -223,6 +223,7 @@
                     <label asp-for="SftpPrivateKey"></label>
                     <textarea asp-for="SftpPrivateKey" rows="3" placeholder="Optional. Paste a PEM private key instead of using a password (leave blank to keep the saved key)" style="font-family:var(--mono);font-size:.75rem"></textarea>
                 </div>
+                <div class="chf"><label asp-for="SftpHostKey"></label><input asp-for="SftpHostKey" placeholder="SHA256:... (optional, recommended)" style="font-family:var(--mono);font-size:.75rem"/><div class="chf-hint">Pins the server's identity so nobody can impersonate it. Run <strong>Test source</strong> to see the fingerprint, then paste it here.</div></div>
                 <div class="chf"><label asp-for="SftpInboundPath"></label><input asp-for="SftpInboundPath" placeholder="/hl7/inbound"/><div class="chf-hint">Remote folder the engine polls for new files.</div></div>
                 <div class="ch-2col">
                     <div class="chf"><label asp-for="SftpProcessedPath"></label><input asp-for="SftpProcessedPath" placeholder="/hl7/processed"/></div>
@@ -307,6 +308,7 @@
             <div class="chf" id="file-dest-opts" style="display:none">
                 <div class="chf-hint" id="file-dest-hint"></div>
                 <div id="sftp-dest-creds" style="display:none">
+                    <div class="chf"><label asp-for="DestSftpHostKey"></label><input asp-for="DestSftpHostKey" placeholder="SHA256:... (optional, recommended)" style="font-family:var(--mono);font-size:.75rem"/><div class="chf-hint">Run <strong>Test destination</strong> to see the server fingerprint, then paste it here to pin it.</div></div>
                     <div class="ch-2col">
                         <div class="chf"><label asp-for="DestSftpUser"></label><input asp-for="DestSftpUser" autocomplete="off"/><span asp-validation-for="DestSftpUser" class="chf-err"></span></div>
                         <div class="chf"><label asp-for="DestSftpPassword"></label><input asp-for="DestSftpPassword" type="password" autocomplete="new-password" placeholder="(leave blank to keep the saved password)"/></div>

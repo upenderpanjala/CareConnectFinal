@@ -265,6 +265,10 @@ namespace CareConnect.ViewModels
         public string? DestSftpUser { get; set; }
         [MaxLength(500), Display(Name="SFTP password")]
         public string? DestSftpPassword { get; set; }
+        [MaxLength(200), Display(Name="SFTP host key fingerprint")]
+        public string? DestSftpHostKey { get; set; }
+        [MaxLength(200), Display(Name="SFTP host key fingerprint")]
+        public string? SftpHostKey { get; set; }
 
         [MaxLength(500), Display(Name="Remote Error Path")]
         public string? SftpErrorPath { get; set; }

@@ -55,7 +55,8 @@ namespace CareConnect.Services
         // ── SFTP ─────────────────────────────────────────────────────────────
         // url: sftp://host[:port]/remote/folder
         public static async Task<WriteResult> WriteSftpAsync(
-            string url, string? user, string? password, string fileName, string content, CancellationToken ct = default)
+            string url, string? user, string? password, string fileName, string content,
+            string? expectedHostKey = null, CancellationToken ct = default)
         {
             if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var u) ||
                 !u.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(u.Host))
@@ -76,6 +77,11 @@ namespace CareConnect.Services
                     { Timeout = TimeSpan.FromSeconds(15) };
 
                     using var client = new SftpClient(info);
+                    client.HostKeyReceived += (_, e) =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(expectedHostKey))
+                            e.CanTrust = ConnectorSecurity.FingerprintMatches(expectedHostKey, e.HostKey);
+                    };
                     client.Connect();
 
                     if (dir != "/" && !client.Exists(dir)) client.CreateDirectory(dir);

@@ -81,6 +81,7 @@ namespace CareConnect.Controllers
         {
             ViewData["Title"] = "New Channel";
 
+            ValidateConnectorSecurity(vm);
             var transportOffNew = TransportSwitches.CheckSource(_cfg, vm.SourceProtocol);
             if (transportOffNew != null) ModelState.AddModelError("SourceProtocol", transportOffNew);
 
@@ -203,6 +204,7 @@ namespace CareConnect.Controllers
         {
             ViewData["Title"] = "Edit Channel";
 
+            ValidateConnectorSecurity(vm);
             var transportOff = TransportSwitches.CheckSource(_cfg, vm.SourceProtocol);
             if (transportOff != null) ModelState.AddModelError("SourceProtocol", transportOff);
 
@@ -445,7 +447,9 @@ namespace CareConnect.Controllers
             ch.SftpPort           = vm.SftpPort > 0 ? vm.SftpPort : 22;
             ch.SftpUser           = string.IsNullOrWhiteSpace(vm.SftpUser) ? null : vm.SftpUser.Trim();
             if (!string.IsNullOrWhiteSpace(vm.SftpPassword))   ch.SftpPassword   = _secrets.Protect(vm.SftpPassword);
-            if (!string.IsNullOrWhiteSpace(vm.SftpPrivateKey)) ch.SftpPrivateKey = vm.SftpPrivateKey;
+            if (!string.IsNullOrWhiteSpace(vm.SftpPrivateKey)) ch.SftpPrivateKey = _secrets.Protect(vm.SftpPrivateKey);
+            ch.SftpHostKey        = string.IsNullOrWhiteSpace(vm.SftpHostKey) ? null : vm.SftpHostKey.Trim();
+            ch.DestSftpHostKey    = string.IsNullOrWhiteSpace(vm.DestSftpHostKey) ? null : vm.DestSftpHostKey.Trim();
             ch.SftpInboundPath    = string.IsNullOrWhiteSpace(vm.SftpInboundPath)   ? null : vm.SftpInboundPath.Trim();
             ch.SftpProcessedPath  = string.IsNullOrWhiteSpace(vm.SftpProcessedPath) ? null : vm.SftpProcessedPath.Trim();
             ch.SftpErrorPath      = string.IsNullOrWhiteSpace(vm.SftpErrorPath)     ? null : vm.SftpErrorPath.Trim();
@@ -502,6 +506,8 @@ namespace CareConnect.Controllers
             MllpDestUseTls         = ch.MllpDestUseTls,
             MllpDestSkipCertCheck  = ch.MllpDestSkipCertCheck,
             DestSftpUser           = ch.DestSftpUser,
+            DestSftpHostKey        = ch.DestSftpHostKey,
+            SftpHostKey            = ch.SftpHostKey,
             // M-19: sender validation
             AllowedSendingApplication = ch.AllowedSendingApplication,
             AllowedSendingFacility    = ch.AllowedSendingFacility,
@@ -542,12 +548,103 @@ namespace CareConnect.Controllers
             await _db.SaveChangesAsync();
         }
 
+        // Security policy for connector settings (paths, hosts, transport encryption).
+        private void ValidateConnectorSecurity(ChannelVm vm)
+        {
+            void Folder(string field, string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                var err = ConnectorSecurity.CheckFolder(_cfg, value, out _);
+                if (err != null) ModelState.AddModelError(field, err);
+            }
+
+            if (vm.SourceProtocol == TransportProtocol.FolderWatch)
+            {
+                Folder(nameof(vm.InboundFolderPath),   vm.InboundFolderPath);
+                Folder(nameof(vm.OutboundFolderPath),  vm.OutboundFolderPath);
+                Folder(nameof(vm.ProcessedFolderPath), vm.ProcessedFolderPath);
+                Folder(nameof(vm.ErrorFolderPath),     vm.ErrorFolderPath);
+            }
+            if (vm.SourceProtocol == TransportProtocol.Sftp && !string.IsNullOrWhiteSpace(vm.SftpHost))
+            {
+                var e = ConnectorSecurity.CheckHost(vm.SftpHost);
+                if (e != null) ModelState.AddModelError(nameof(vm.SftpHost), e);
+            }
+
+            var dest = vm.DestinationUrl?.Trim();
+            if (string.IsNullOrEmpty(dest)) return;
+            switch (vm.DestProtocol)
+            {
+                case TransportProtocol.FolderWatch:
+                    Folder(nameof(vm.DestinationUrl), dest);
+                    break;
+                case TransportProtocol.Sftp:
+                    if (Uri.TryCreate(dest, UriKind.Absolute, out var su) && su.Host.Length > 0)
+                    {
+                        var e = ConnectorSecurity.CheckHost(su.Host);
+                        if (e != null) ModelState.AddModelError(nameof(vm.DestinationUrl), e);
+                    }
+                    break;
+                case TransportProtocol.MLLP:
+                {
+                    var a = dest.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase) ? dest[7..] : dest;
+                    var ci = a.LastIndexOf(':');
+                    if (ci > 0)
+                    {
+                        var e = ConnectorSecurity.CheckMllpDestination(_cfg, a[..ci].Trim(), vm.MllpDestUseTls);
+                        if (e != null) ModelState.AddModelError(nameof(vm.DestinationUrl), e);
+                    }
+                    break;
+                }
+                case TransportProtocol.HttpPost:
+                case TransportProtocol.HttpGet:
+                    if (Uri.TryCreate(dest, UriKind.Absolute, out var hu) &&
+                        (hu.Scheme == Uri.UriSchemeHttp || hu.Scheme == Uri.UriSchemeHttps))
+                    {
+                        var e = ConnectorSecurity.CheckHttpDestination(_cfg, hu);
+                        if (e != null) ModelState.AddModelError(nameof(vm.DestinationUrl), e);
+                    }
+                    break;
+            }
+        }
+
+        private async Task AuditConnectorTestAsync(string action, string details, bool ok)
+        {
+            try
+            {
+                _db.AuditLogs.Add(new AuditLog
+                {
+                    UserId    = _users.GetUserId(User),
+                    UserName  = User.Identity?.Name,
+                    Action    = action,
+                    Resource  = "Channel connector test",
+                    Details   = details.Length > 1000 ? details[..1000] : details,
+                    IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
+                    Success   = ok,
+                    Timestamp = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync();
+            }
+            catch { /* auditing must never break the test */ }
+        }
+
         // Source connector test: can this channel actually receive / read what it is configured for?
-        [HttpPost]
+        [HttpPost, ValidateAntiForgeryToken]
         public async Task<IActionResult> TestSource([FromBody] TestSourceVm vm)
         {
             if (vm == null) return Json(new { ok = false, message = "No data." });
             var proto = (vm.Protocol ?? "").Trim();
+
+            // Security: same policy as saving (paths inside allowed roots, no forbidden hosts).
+            string? policy = null;
+            if (proto == "FolderWatch") policy = ConnectorSecurity.CheckFolder(_cfg, vm.InboundFolder, out _);
+            else if (proto == "Sftp")   policy = ConnectorSecurity.CheckHost(vm.SftpHost);
+            if (policy != null)
+            {
+                await AuditConnectorTestAsync("SOURCE_TEST_BLOCKED", $"{proto}: {policy}", false);
+                return Json(new { ok = false, message = "✗ " + policy });
+            }
+            await AuditConnectorTestAsync("SOURCE_TEST", $"{proto} port={vm.Port} host={vm.SftpHost} folder={vm.InboundFolder}", true);
             try
             {
                 switch (proto)
@@ -605,7 +702,7 @@ namespace CareConnect.Controllers
                         {
                             var saved = await _db.Channels.AsNoTracking().FirstOrDefaultAsync(c => c.Id == vm.ChannelId);
                             pw  = _secrets.Unprotect(saved?.SftpPassword);
-                            key = saved?.SftpPrivateKey;
+                            key = _secrets.Unprotect(saved?.SftpPrivateKey);
                         }
                         if (string.IsNullOrEmpty(pw) && string.IsNullOrWhiteSpace(key))
                             return Json(new { ok = false, message = "✗ Enter a password or a private key." });
@@ -627,11 +724,21 @@ namespace CareConnect.Controllers
                                 var ci = new Renci.SshNet.ConnectionInfo(vm.SftpHost!.Trim(), port, vm.SftpUser!.Trim(), methods.ToArray())
                                 { Timeout = TimeSpan.FromSeconds(10) };
                                 using var sc = new Renci.SshNet.SftpClient(ci);
+                                string seen = "";
+                                sc.HostKeyReceived += (_, e) =>
+                                {
+                                    seen = ConnectorSecurity.Fingerprint(e.HostKey);
+                                    if (!string.IsNullOrWhiteSpace(vm.SftpHostKey))
+                                        e.CanTrust = ConnectorSecurity.FingerprintMatches(vm.SftpHostKey, e.HostKey);
+                                };
                                 sc.Connect();
                                 if (!sc.Exists(inPath)) { sc.Disconnect(); return (false, $"✗ Logged in, but the inbound folder {inPath} does not exist on the server."); }
                                 var cnt = sc.ListDirectory(inPath).Count(f => f.IsRegularFile);
                                 sc.Disconnect();
-                                return (true, $"✓ Logged in to {vm.SftpHost}:{port}; {inPath} is readable ({cnt} file(s)).");
+                                var pin = string.IsNullOrWhiteSpace(vm.SftpHostKey)
+                                    ? $" ⚠ Server not pinned — paste this into 'Host key fingerprint' to lock it: {seen}"
+                                    : " Host key matches the pinned fingerprint.";
+                                return (true, $"✓ Logged in to {vm.SftpHost}:{port}; {inPath} is readable ({cnt} file(s)).{pin}");
                             }
                             catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
                         });
@@ -648,11 +755,33 @@ namespace CareConnect.Controllers
         }
 
         // DEF-05: Protocol-aware ping — TCP connect for MLLP, HTTP HEAD otherwise
-        [HttpPost]
+        [HttpPost, ValidateAntiForgeryToken]
         public async Task<IActionResult> PingDestination([FromBody] PingDestinationVm vm)
         {
             if (string.IsNullOrWhiteSpace(vm?.Url))
                 return Json(new { ok = false, message = "Destination URL is empty." });
+
+            // Security: this endpoint connects out from the server, so apply the same policy as saving.
+            {
+                var target = vm.Url.Trim();
+                string? pol = null;
+                if (string.Equals(vm.Protocol, "FolderWatch", StringComparison.OrdinalIgnoreCase))
+                    pol = ConnectorSecurity.CheckFolder(_cfg, target, out _);
+                else if (string.Equals(vm.Protocol, "MLLP", StringComparison.OrdinalIgnoreCase))
+                {
+                    var a = target.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase) ? target[7..] : target;
+                    var ci0 = a.LastIndexOf(':');
+                    pol = ci0 > 0 ? ConnectorSecurity.CheckHost(a[..ci0].Trim()) : null;
+                }
+                else if (Uri.TryCreate(target, UriKind.Absolute, out var pu))
+                    pol = ConnectorSecurity.CheckHost(pu.Host);
+                if (pol != null)
+                {
+                    await AuditConnectorTestAsync("DESTINATION_TEST_BLOCKED", $"{vm.Protocol} {target}: {pol}", false);
+                    return Json(new { ok = false, message = "✗ " + pol });
+                }
+                await AuditConnectorTestAsync("DESTINATION_TEST", $"{vm.Protocol} {target}", true);
+            }
 
             try
             {
@@ -703,13 +832,23 @@ namespace CareConnect.Controllers
                                     new Renci.SshNet.PasswordAuthenticationMethod(vm.User.Trim(), vm.Password ?? ""))
                                 { Timeout = TimeSpan.FromSeconds(10) };
                                 using var sc = new Renci.SshNet.SftpClient(ci);
+                                string seenKey = "";
+                                sc.HostKeyReceived += (_, e) =>
+                                {
+                                    seenKey = ConnectorSecurity.Fingerprint(e.HostKey);
+                                    if (!string.IsNullOrWhiteSpace(vm.HostKey))
+                                        e.CanTrust = ConnectorSecurity.FingerprintMatches(vm.HostKey, e.HostKey);
+                                };
                                 sc.Connect();
                                 var rdir = Uri.UnescapeDataString(su.AbsolutePath);
                                 var exists = rdir == "/" || sc.Exists(rdir);
                                 sc.Disconnect();
-                                return (true, exists
+                                var pinTxt = string.IsNullOrWhiteSpace(vm.HostKey)
+                                    ? $" ⚠ Server not pinned — paste this into 'Host key fingerprint' to lock it: {seenKey}"
+                                    : " Host key matches the pinned fingerprint.";
+                                return (true, (exists
                                     ? $"✓ Logged in to {su.Host}:{sport}; folder {rdir} exists."
-                                    : $"✓ Logged in to {su.Host}:{sport}; folder {rdir} does not exist yet — it will be created on the first write.");
+                                    : $"✓ Logged in to {su.Host}:{sport}; folder {rdir} does not exist yet — it will be created on the first write.") + pinTxt);
                             }
                             catch (Exception ex) { return (false, $"✗ {ex.GetType().Name}: {ex.Message}"); }
                         });
@@ -892,6 +1031,7 @@ namespace CareConnect.Controllers
         public string? Protocol { get; set; }
         public string? User { get; set; }
         public string? Password { get; set; }
+        public string? HostKey { get; set; }
     }
 
     public class TestSourceVm
@@ -908,6 +1048,7 @@ namespace CareConnect.Controllers
         public string? SftpPassword { get; set; }
         public string? SftpPrivateKey { get; set; }
         public string? SftpInboundPath { get; set; }
+        public string? SftpHostKey { get; set; }
         public int? ChannelId { get; set; }
     }
 }

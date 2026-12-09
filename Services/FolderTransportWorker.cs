@@ -41,9 +41,11 @@ namespace CareConnect.Services
             _scopeFactory = scopeFactory;
             _log = log;
             _enabled = TransportSwitches.IsEnabled(config, "Folder");
+            _cfg = config;
         }
 
         private readonly bool _enabled;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
 
         protected override async Task ExecuteAsync(CancellationToken ct)
         {
@@ -102,6 +104,18 @@ namespace CareConnect.Services
             AppDbContext db,
             CancellationToken ct)
         {
+            // Security: every folder this channel touches must be inside the allowed roots.
+            foreach (var p in new[] { channel.InboundFolderPath, channel.OutboundFolderPath, channel.ProcessedFolderPath, channel.ErrorFolderPath })
+            {
+                if (string.IsNullOrWhiteSpace(p)) continue;
+                var why = ConnectorSecurity.CheckFolder(_cfg, p, out _);
+                if (why != null)
+                {
+                    _log.LogWarning("Channel {Id} ({Name}) skipped - folder {Path}: {Why}", channel.Id, channel.Name, p, why);
+                    return;
+                }
+            }
+
             var inbound   = channel.InboundFolderPath!;
             var outbound  = EnsureDir(channel.OutboundFolderPath  ?? Path.Combine(inbound, "..", "outbound"));
             var processed = EnsureDir(channel.ProcessedFolderPath ?? Path.Combine(inbound, "..", "processed"));
@@ -145,6 +159,17 @@ namespace CareConnect.Services
             _log.LogInformation(
                 "Channel {Id} ({Name}): processing file {File}",
                 channel.Id, channel.Name, fileName);
+
+            try
+            {
+                if (new FileInfo(filePath).Length > ConnectorSecurity.MaxFileBytes(_cfg))
+                {
+                    _log.LogWarning("Channel {Id}: {File} exceeds the size limit and was moved to the error folder.", channel.Id, fileName);
+                    File.Move(filePath, UniqueDestPath(errors, fileName), overwrite: true);
+                    return;
+                }
+            }
+            catch (Exception ex) { _log.LogError(ex, "Could not check/move oversized file {File}", filePath); return; }
 
             string rawContent;
             try
@@ -245,9 +270,7 @@ namespace CareConnect.Services
                     Status          = success ? MessageStatus.Delivered : MessageStatus.Failed,
                     LatencyMs       = (int)sw.ElapsedMilliseconds,
                     ErrorMessage    = success ? null : "Transform failed — see ErrorFolderPath",
-                    RawMessage      = rawContent.Length > 2000
-                                        ? rawContent[..2000]
-                                        : rawContent,
+                    RawMessage      = ConnectorSecurity.RedactRaw(rawContent, channel.MaskPhiInLogs),
                     ReceivedAt      = DateTime.UtcNow,
                     DeliveredAt     = success ? DateTime.UtcNow : null
                 });

@@ -46,6 +46,7 @@ namespace CareConnect.Services
             SecretProtector secrets)
         {
             _secrets      = secrets;
+            _cfg          = config;
             _scopeFactory = scopeFactory;
             _log          = log;
             _enabled      = TransportSwitches.IsEnabled(config, "Sftp");
@@ -53,6 +54,7 @@ namespace CareConnect.Services
 
         private readonly bool _enabled;
         private readonly SecretProtector _secrets;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
         private readonly HashSet<string> _stuck = new();   // processed but could not be moved: do not run twice
 
         protected override async Task ExecuteAsync(CancellationToken ct)
@@ -157,7 +159,7 @@ namespace CareConnect.Services
                     RetryCount      = Math.Max(0, attempts - 1),
                     LatencyMs       = (int)ms,
                     ErrorMessage    = ok ? null : (err ?? "Transform failed — file moved to error folder"),
-                    RawMessage      = raw.Length > 2000 ? raw[..2000] : raw,
+                    RawMessage      = ConnectorSecurity.RedactRaw(raw, channel.MaskPhiInLogs),
                     ReceivedAt      = DateTime.UtcNow,
                     DeliveredAt     = ok ? DateTime.UtcNow : null
                 });
@@ -184,9 +186,27 @@ namespace CareConnect.Services
             _log.LogDebug("SftpTransportWorker: polling channel {Id} ({Name}) at {Host}:{Port}{Path}",
                 channel.Id, channel.Name, host, port, inPath);
 
+            var hostPolicy = ConnectorSecurity.CheckHost(host);
+            if (hostPolicy != null)
+            {
+                _log.LogWarning("SftpTransportWorker: channel {Id} skipped - {Why}", channel.Id, hostPolicy);
+                _nextPoll[channel.Id] = DateTime.UtcNow.AddMinutes(5);
+                return;
+            }
+
             try
             {
                 using var client = CreateClient(channel, host, port, user);
+                client.HostKeyReceived += (_, e) =>
+                {
+                    if (!string.IsNullOrWhiteSpace(channel.SftpHostKey))
+                    {
+                        e.CanTrust = ConnectorSecurity.FingerprintMatches(channel.SftpHostKey, e.HostKey);
+                        if (!e.CanTrust)
+                            _log.LogError("SftpTransportWorker: channel {Id}: server host key {Fp} does NOT match the pinned fingerprint. Connection refused.",
+                                channel.Id, ConnectorSecurity.Fingerprint(e.HostKey));
+                    }
+                };
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(15);
                 client.Connect();
 
@@ -207,6 +227,14 @@ namespace CareConnect.Services
                     if (ct.IsCancellationRequested) break;
                     var key = $"{channel.Id}|{f.FullName}|{f.LastWriteTimeUtc.Ticks}|{f.Length}";
                     if (_stuck.Contains(key)) continue;   // already delivered once, only the move failed
+                    if (f.Length > ConnectorSecurity.MaxFileBytes(_cfg))
+                    {
+                        // Refuse oversized files (memory / denial-of-service protection): park in the error folder.
+                        try { client.RenameFile(f.FullName, $"{errPath.TrimEnd('/')}/{Path.GetFileNameWithoutExtension(f.Name)}_TOOBIG_{DateTime.UtcNow:yyyyMMddHHmmss}{Path.GetExtension(f.Name)}"); }
+                        catch { _stuck.Add(key); }
+                        await AuditAsync(channel, "SFTP_FILE_REJECTED", $"{f.FullName} is {f.Length} bytes, over the {ConnectorSecurity.MaxFileBytes(_cfg)} byte limit.", false);
+                        continue;
+                    }
                     var moved = await ProcessSftpFileAsync(client, channel, f.FullName, f.Name, procPath, errPath, outPath, ct);
                     if (!moved)
                     {
@@ -238,9 +266,10 @@ namespace CareConnect.Services
             var methods  = new List<AuthenticationMethod>();
             var password = _secrets.Unprotect(channel.SftpPassword);
 
-            if (!string.IsNullOrWhiteSpace(channel.SftpPrivateKey))
+            var privateKey = _secrets.Unprotect(channel.SftpPrivateKey);
+            if (!string.IsNullOrWhiteSpace(privateKey))
             {
-                using var ms = new MemoryStream(Encoding.UTF8.GetBytes(channel.SftpPrivateKey));
+                using var ms = new MemoryStream(Encoding.UTF8.GetBytes(privateKey));
                 var key = string.IsNullOrEmpty(password)
                     ? new PrivateKeyFile(ms)
                     : new PrivateKeyFile(ms, password);   // password doubles as key passphrase

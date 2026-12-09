@@ -3274,10 +3274,12 @@ WHEN NOT MATCHED THEN
         public RealTimeTransformationEngine(AppDbContext db, ClientMappingResolver resolver,
             AuditLoggingService audit, ChannelRuntimeManager runtime,
             ILogger<RealTimeTransformationEngine> logger,
-            System.Net.Http.IHttpClientFactory httpFactory, SecretProtector secrets)
-        { _db=db; _resolver=resolver; _audit=audit; _runtime=runtime; _log=logger; _httpFactory=httpFactory; _secrets=secrets; }
+            System.Net.Http.IHttpClientFactory httpFactory, SecretProtector secrets,
+            Microsoft.Extensions.Configuration.IConfiguration cfg)
+        { _cfg=cfg; _db=db; _resolver=resolver; _audit=audit; _runtime=runtime; _log=logger; _httpFactory=httpFactory; _secrets=secrets; }
 
         private readonly SecretProtector _secrets;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
 
         public async Task<TransformationResult> TransformAsync(int channelId, string rawXml, string outputFormat="HL7v2")
         {
@@ -3558,6 +3560,13 @@ WHEN NOT MATCHED THEN
                 if (channelId > 0 && !string.IsNullOrWhiteSpace(channel.DestinationUrl)
                     && (channel.DestProtocol == TransportProtocol.HttpPost || channel.DestProtocol == TransportProtocol.HttpGet))
                 {
+                    var httpPolicy = Uri.TryCreate(channel.DestinationUrl, UriKind.Absolute, out var hUri)
+                        ? ConnectorSecurity.CheckHttpDestination(_cfg, hUri) : null;
+                    if (httpPolicy != null)
+                    {
+                        result.DeliveryStatus = "Delivery failed — security policy: " + httpPolicy;
+                    }
+                    else
                     try
                     {
                         // Issue-9: Use IHttpClientFactory instead of new HttpClient() per message
@@ -3591,6 +3600,13 @@ WHEN NOT MATCHED THEN
                     {
                         result.DeliveryStatus = "Delivery failed — an MLLP destination carries HL7 v2 only; set the channel Output format to HL7 v2.";
                     }
+                    else if (ConnectorSecurity.CheckMllpDestination(_cfg,
+                                 (channel.DestinationUrl.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase) ? channel.DestinationUrl[7..] : channel.DestinationUrl)
+                                     is var mAddr && mAddr.LastIndexOf(':') > 0 ? mAddr[..mAddr.LastIndexOf(':')] : "",
+                                 channel.MllpDestUseTls) is string mllpPolicy)
+                    {
+                        result.DeliveryStatus = "Delivery failed — security policy: " + mllpPolicy;
+                    }
                     else
                     {
                         var sent = await MllpClientSender.SendAsync(
@@ -3609,7 +3625,16 @@ WHEN NOT MATCHED THEN
                 {
                     var outName = OutboundFileWriter.FileName(result.DetectedMessageType, outputFormat);
                     var outBody = result.Output ?? "";
+                    string? filePolicy = null;
                     if (channel.DestProtocol == TransportProtocol.FolderWatch)
+                        filePolicy = ConnectorSecurity.CheckFolder(_cfg, channel.DestinationUrl, out _);
+                    else if (Uri.TryCreate(channel.DestinationUrl.Trim(), UriKind.Absolute, out var dUri))
+                        filePolicy = ConnectorSecurity.CheckHost(dUri.Host);
+                    if (filePolicy != null)
+                    {
+                        result.DeliveryStatus = "Delivery failed — security policy: " + filePolicy;
+                    }
+                    else if (channel.DestProtocol == TransportProtocol.FolderWatch)
                     {
                         var w = await OutboundFileWriter.WriteFolderAsync(channel.DestinationUrl, outName, outBody);
                         result.DeliveryStatus = w.Ok ? $"Delivered — file written to {w.Detail}" : $"Delivery failed — {w.Detail}";
@@ -3617,7 +3642,7 @@ WHEN NOT MATCHED THEN
                     else
                     {
                         var w = await OutboundFileWriter.WriteSftpAsync(channel.DestinationUrl, channel.DestSftpUser,
-                                    _secrets.Unprotect(channel.DestSftpPassword), outName, outBody);
+                                    _secrets.Unprotect(channel.DestSftpPassword), outName, outBody, channel.DestSftpHostKey);
                         result.DeliveryStatus = w.Ok ? $"Delivered — file uploaded to {w.Detail}" : $"Delivery failed — {w.Detail}";
                     }
                 }

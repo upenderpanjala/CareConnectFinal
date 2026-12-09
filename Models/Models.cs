@@ -161,8 +161,9 @@ namespace CareConnect.Models
         public string? SftpUser { get; set; }
         [MaxLength(500)]
         public string? SftpPassword { get; set; }       // stored encrypted at rest via EncryptAtRest flag
-        [MaxLength(4000)]
-        public string? SftpPrivateKey { get; set; }     // PEM-format private key (alternative to password)
+        public string? SftpPrivateKey { get; set; }     // PEM-format private key; encrypted at rest (column is NVARCHAR(MAX))
+        [MaxLength(200)]
+        public string? SftpHostKey { get; set; }        // expected server fingerprint (SHA256:...); empty = not pinned
         [MaxLength(500)]
         public string? SftpInboundPath { get; set; }    // remote path to poll for inbound files
         [MaxLength(500)]
@@ -190,6 +191,7 @@ namespace CareConnect.Models
         // ── Outbound SFTP (DestProtocol == Sftp, DestinationUrl = sftp://host[:port]/folder) ──
         [MaxLength(100)] public string? DestSftpUser { get; set; }
         [MaxLength(500)] public string? DestSftpPassword { get; set; }   // encrypted at rest
+        [MaxLength(200)] public string? DestSftpHostKey { get; set; }    // expected server fingerprint (SHA256:...)
 
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]
