@@ -42,14 +42,18 @@ namespace CareConnect.Services
         public SftpTransportWorker(
             IServiceScopeFactory         scopeFactory,
             ILogger<SftpTransportWorker> log,
-            Microsoft.Extensions.Configuration.IConfiguration config)
+            Microsoft.Extensions.Configuration.IConfiguration config,
+            SecretProtector secrets)
         {
+            _secrets      = secrets;
             _scopeFactory = scopeFactory;
             _log          = log;
             _enabled      = TransportSwitches.IsEnabled(config, "Sftp");
         }
 
         private readonly bool _enabled;
+        private readonly SecretProtector _secrets;
+        private readonly HashSet<string> _stuck = new();   // processed but could not be moved: do not run twice
 
         protected override async Task ExecuteAsync(CancellationToken ct)
         {
@@ -201,7 +205,14 @@ namespace CareConnect.Services
                 foreach (var f in files)
                 {
                     if (ct.IsCancellationRequested) break;
-                    await ProcessSftpFileAsync(client, channel, f.FullName, f.Name, procPath, errPath, outPath, ct);
+                    var key = $"{channel.Id}|{f.FullName}|{f.LastWriteTimeUtc.Ticks}|{f.Length}";
+                    if (_stuck.Contains(key)) continue;   // already delivered once, only the move failed
+                    var moved = await ProcessSftpFileAsync(client, channel, f.FullName, f.Name, procPath, errPath, outPath, ct);
+                    if (!moved)
+                    {
+                        if (_stuck.Count > 5000) _stuck.Clear();
+                        _stuck.Add(key);
+                    }
                 }
 
                 client.Disconnect();
@@ -222,20 +233,21 @@ namespace CareConnect.Services
             }
         }
 
-        private static SftpClient CreateClient(HL7Channel channel, string host, int port, string user)
+        private SftpClient CreateClient(HL7Channel channel, string host, int port, string user)
         {
-            var methods = new List<AuthenticationMethod>();
+            var methods  = new List<AuthenticationMethod>();
+            var password = _secrets.Unprotect(channel.SftpPassword);
 
             if (!string.IsNullOrWhiteSpace(channel.SftpPrivateKey))
             {
                 using var ms = new MemoryStream(Encoding.UTF8.GetBytes(channel.SftpPrivateKey));
-                var key = string.IsNullOrEmpty(channel.SftpPassword)
+                var key = string.IsNullOrEmpty(password)
                     ? new PrivateKeyFile(ms)
-                    : new PrivateKeyFile(ms, channel.SftpPassword);   // password doubles as key passphrase
+                    : new PrivateKeyFile(ms, password);   // password doubles as key passphrase
                 methods.Add(new PrivateKeyAuthenticationMethod(user, key));
             }
-            if (!string.IsNullOrEmpty(channel.SftpPassword))
-                methods.Add(new PasswordAuthenticationMethod(user, channel.SftpPassword));
+            if (!string.IsNullOrEmpty(password))
+                methods.Add(new PasswordAuthenticationMethod(user, password));
 
             if (methods.Count == 0)
                 throw new InvalidOperationException("SFTP channel has neither a password nor a private key.");
@@ -245,7 +257,7 @@ namespace CareConnect.Services
 
         // ── Download, transform, move ─────────────────────────────────────────
 
-        private async Task ProcessSftpFileAsync(
+        private async Task<bool> ProcessSftpFileAsync(
             SftpClient client,
             HL7Channel channel,
             string     remotePath,
@@ -280,7 +292,7 @@ namespace CareConnect.Services
             if (!readOk)
             {
                 await AuditAsync(channel, "SFTP_READ_FAILED", $"Could not read {remotePath}; left in inbound for next poll.", false);
-                return; // leave on server, retry next cycle
+                return true; // nothing was delivered: allow a retry next cycle
             }
 
             bool    success     = false;
@@ -345,6 +357,7 @@ namespace CareConnect.Services
 
             var destDir  = success ? procPath : errPath;
             var destPath = $"{destDir.TrimEnd('/')}/{baseName}_{DateTime.UtcNow:yyyyMMddHHmmss}{Path.GetExtension(fileName)}";
+            bool moved = true;
             try
             {
                 client.RenameFile(remotePath, destPath);
@@ -354,6 +367,7 @@ namespace CareConnect.Services
             {
                 _log.LogError(ex, "SftpTransportWorker: could not move {Path} to {Dest}.", remotePath, destPath);
                 errorMsg = (errorMsg == null ? "" : errorMsg + "; ") + "could not move remote file: " + ex.Message;
+                moved = false;
             }
 
             sw.Stop();
@@ -361,6 +375,7 @@ namespace CareConnect.Services
             await AuditAsync(channel, success ? "SFTP_FILE_PROCESSED" : "SFTP_FILE_FAILED",
                 $"{remotePath} -> {destPath} ({attempts} attempt(s), {sw.ElapsedMilliseconds} ms)" +
                 (success ? "" : $": {errorMsg}"), success);
+            return moved;
         }
 
         // ── Helpers ───────────────────────────────────────────────────────────

@@ -101,6 +101,8 @@ builder.Services.Configure<CareConnect.Models.InboundStorageOptions>(
 // ── Transport workers ──────────────────────────────────────────────────────
 // FolderTransportWorker: polls InboundFolderPath on channels whose
 // SourceProtocol == FolderWatch.  Switch a channel to MLLP + port to go live.
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<SecretProtector>();   // encrypts SFTP / certificate passwords at rest
 builder.Services.AddHostedService<FolderTransportWorker>();
 // InboundHttpWorker: DEF-20 — listens on the SourcePort of every Active
 // channel whose SourceProtocol == HttpPost, transforms inbound messages,

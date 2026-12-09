@@ -41,6 +41,7 @@ namespace CareConnect.Services
         private readonly ILogger<MllpInboundWorker> _log;
         private readonly IPAddress _bind;
         private readonly bool _enabled;
+        private readonly SecretProtector _secrets;
 
         // channelId → (TcpListener, port, CancellationTokenSource for that listener loop)
         private sealed class ListenerState
@@ -94,8 +95,10 @@ namespace CareConnect.Services
         public MllpInboundWorker(
             IServiceScopeFactory       scopeFactory,
             ILogger<MllpInboundWorker> log,
-            Microsoft.Extensions.Configuration.IConfiguration config)
+            Microsoft.Extensions.Configuration.IConfiguration config,
+            SecretProtector secrets)
         {
+            _secrets = secrets;
             var addr = config["Mllp:BindAddress"];
             _bind = IPAddress.TryParse(addr, out var ip) ? ip : IPAddress.Any;
             _enabled = TransportSwitches.IsEnabled(config, "Mllp");
@@ -177,7 +180,7 @@ namespace CareConnect.Services
                                 ch.Id, ch.Name, ch.MllpCertPath);
                             continue;
                         }
-                        cert = new X509Certificate2(ch.MllpCertPath, ch.MllpCertPassword);
+                        cert = new X509Certificate2(ch.MllpCertPath, _secrets.Unprotect(ch.MllpCertPassword));
                     }
 
                     var tcpListener = new TcpListener(_bind, ch.SourcePort);

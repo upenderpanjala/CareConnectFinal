@@ -1,7 +1,18 @@
 @model ChannelVm
 @using CareConnect.Models
 @using Microsoft.AspNetCore.Mvc.Rendering
+@using CareConnect.Services
+@inject Microsoft.Extensions.Configuration.IConfiguration Cfg
 @{
+    var srcProtoItems = Html.GetEnumSelectList<TransportProtocol>().ToList();
+    foreach (var it in srcProtoItems)
+    {
+        if (int.Parse(it.Value) != (int)Model.SourceProtocol && TransportSwitches.CheckSource(Cfg, (TransportProtocol)int.Parse(it.Value)) != null)
+        {
+            it.Disabled = true;
+            it.Text += " (disabled in appsettings)";
+        }
+    }
     var clientList = new SelectList(
         (List<Client>)(ViewBag.Clients ?? new List<Client>()),
         "Id","Name", Model.ClientId);
@@ -155,7 +166,7 @@
             <div class="ch-sec-title">&#x1F4E5; Source Connector</div>
             <div class="chf">
                 <label asp-for="SourceProtocol"></label>
-                <select asp-for="SourceProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()" id="srcProto" onchange="onSrcProto(true)"></select><span asp-validation-for="SourceProtocol" class="chf-err"></span>
+                <select asp-for="SourceProtocol" asp-items="srcProtoItems" id="srcProto" onchange="onSrcProto(true)"></select><span asp-validation-for="SourceProtocol" class="chf-err"></span>
             </div>
             <div class="ch-2col">
                 @* CH-05: default to localhost (not 0.0.0.0) — binding all interfaces is insecure without VPN/firewall *@

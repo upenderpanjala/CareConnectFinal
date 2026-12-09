@@ -19,10 +19,11 @@ namespace CareConnect.Controllers
         private readonly IAuditService                _audit;
 
         private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
+        private readonly SecretProtector _secrets;
 
         public ChannelController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit,
-                                 Microsoft.Extensions.Configuration.IConfiguration cfg)
-        { _db = db; _users = users; _audit = audit; _cfg = cfg; }
+                                 Microsoft.Extensions.Configuration.IConfiguration cfg, SecretProtector secrets)
+        { _db = db; _users = users; _audit = audit; _cfg = cfg; _secrets = secrets; }
 
         // TC-016/017: Returns null ONLY for SuperAdmin (sees all).
         // ChannelManager/ClientAdmin with no ClientId returns -1 (matches nothing) — not null.
@@ -415,7 +416,7 @@ namespace CareConnect.Controllers
             ch.SftpHost           = string.IsNullOrWhiteSpace(vm.SftpHost) ? null : vm.SftpHost.Trim();
             ch.SftpPort           = vm.SftpPort > 0 ? vm.SftpPort : 22;
             ch.SftpUser           = string.IsNullOrWhiteSpace(vm.SftpUser) ? null : vm.SftpUser.Trim();
-            if (!string.IsNullOrWhiteSpace(vm.SftpPassword))   ch.SftpPassword   = vm.SftpPassword;
+            if (!string.IsNullOrWhiteSpace(vm.SftpPassword))   ch.SftpPassword   = _secrets.Protect(vm.SftpPassword);
             if (!string.IsNullOrWhiteSpace(vm.SftpPrivateKey)) ch.SftpPrivateKey = vm.SftpPrivateKey;
             ch.SftpInboundPath    = string.IsNullOrWhiteSpace(vm.SftpInboundPath)   ? null : vm.SftpInboundPath.Trim();
             ch.SftpProcessedPath  = string.IsNullOrWhiteSpace(vm.SftpProcessedPath) ? null : vm.SftpProcessedPath.Trim();
@@ -425,7 +426,7 @@ namespace CareConnect.Controllers
             ch.MllpAllowedIps          = string.IsNullOrWhiteSpace(vm.MllpAllowedIps) ? null : vm.MllpAllowedIps.Trim();
             ch.MllpUseTls              = vm.MllpUseTls;
             ch.MllpCertPath            = string.IsNullOrWhiteSpace(vm.MllpCertPath) ? null : vm.MllpCertPath.Trim();
-            if (!string.IsNullOrWhiteSpace(vm.MllpCertPassword)) ch.MllpCertPassword = vm.MllpCertPassword;
+            if (!string.IsNullOrWhiteSpace(vm.MllpCertPassword)) ch.MllpCertPassword = _secrets.Protect(vm.MllpCertPassword);
             ch.MllpMaxConnections      = Math.Max(0, vm.MllpMaxConnections);
             ch.MllpIdleTimeoutSeconds  = Math.Max(0, vm.MllpIdleTimeoutSeconds);
             ch.MllpDestUseTls          = vm.MllpDestUseTls;
