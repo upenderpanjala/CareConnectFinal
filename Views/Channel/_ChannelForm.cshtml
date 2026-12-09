@@ -300,6 +300,15 @@
             <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
             <div class="chf"><label asp-for="DestProtocol"></label><select asp-for="DestProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()"></select></div>
             <div class="chf"><label asp-for="DestinationUrl"></label><input asp-for="DestinationUrl" placeholder="https://fhir.server.io/api"/><span asp-validation-for="DestinationUrl" class="chf-err"></span></div>
+            <div class="chf" id="file-dest-opts" style="display:none">
+                <div class="chf-hint" id="file-dest-hint"></div>
+                <div id="sftp-dest-creds" style="display:none">
+                    <div class="ch-2col">
+                        <div class="chf"><label asp-for="DestSftpUser"></label><input asp-for="DestSftpUser" autocomplete="off"/><span asp-validation-for="DestSftpUser" class="chf-err"></span></div>
+                        <div class="chf"><label asp-for="DestSftpPassword"></label><input asp-for="DestSftpPassword" type="password" autocomplete="new-password" placeholder="(leave blank to keep the saved password)"/></div>
+                    </div>
+                </div>
+            </div>
             <div class="chf" id="mllp-dest-opts">
                 <div class="chf-hint">For an <strong>MLLP</strong> destination: enter <code>host:port</code> above and set Output format to HL7 v2. Each message is sent and the remote ACK is checked.</div>
                 <label><input asp-for="MllpDestUseTls" type="checkbox"/> Send over TLS (recommended for any public port)</label>

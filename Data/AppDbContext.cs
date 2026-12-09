@@ -551,6 +551,8 @@ namespace CareConnect.Data
                 ("MllpIdleTimeoutSeconds", "INT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
                 ("MllpDestUseTls",         "BIT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
                 ("MllpDestSkipCertCheck",  "BIT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
+                ("DestSftpUser",           "NVARCHAR(100) NULL",         "TEXT"),
+                ("DestSftpPassword",       "NVARCHAR(500) NULL",         "TEXT"),
             };
             foreach (var (col, sqlServerType, sqliteType) in columns)
             {

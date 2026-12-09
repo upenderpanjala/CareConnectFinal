@@ -120,6 +120,20 @@ namespace CareConnect.Controllers
                         ModelState.AddModelError("DestinationUrl",
                             "MLLP destination must be in host:port format (e.g. 127.0.0.1:2575 or myhospital.org:6661).");
                 }
+                else if (vm.DestProtocol == TransportProtocol.FolderWatch)
+                {
+                    if (!Path.IsPathFullyQualified(vm.DestinationUrl.Trim()))
+                        ModelState.AddModelError("DestinationUrl",
+                            "Folder destination must be a full path, e.g. D:\\CareConnectSFTP\\outbound or \\\\server\\share\\hl7.");
+                }
+                else if (vm.DestProtocol == TransportProtocol.Sftp)
+                {
+                    if (!(Uri.TryCreate(vm.DestinationUrl.Trim(), UriKind.Absolute, out var sftpUri) &&
+                          sftpUri.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase) && sftpUri.Host.Length > 0))
+                        ModelState.AddModelError("DestinationUrl", "SFTP destination must look like sftp://host:22/remote/folder.");
+                    else if (string.IsNullOrWhiteSpace(vm.DestSftpUser))
+                        ModelState.AddModelError("DestSftpUser", "SFTP destination needs a username.");
+                }
                 else if (!(Uri.TryCreate(vm.DestinationUrl, UriKind.Absolute, out var destUri) &&
                           (destUri.Scheme == Uri.UriSchemeHttp || destUri.Scheme == Uri.UriSchemeHttps)))
                 {
@@ -213,6 +227,20 @@ namespace CareConnect.Controllers
                     if (!mllpOk)
                         ModelState.AddModelError("DestinationUrl",
                             "MLLP destination must be in host:port format (e.g. 127.0.0.1:2575 or myhospital.org:6661).");
+                }
+                else if (vm.DestProtocol == TransportProtocol.FolderWatch)
+                {
+                    if (!Path.IsPathFullyQualified(vm.DestinationUrl.Trim()))
+                        ModelState.AddModelError("DestinationUrl",
+                            "Folder destination must be a full path, e.g. D:\\CareConnectSFTP\\outbound or \\\\server\\share\\hl7.");
+                }
+                else if (vm.DestProtocol == TransportProtocol.Sftp)
+                {
+                    if (!(Uri.TryCreate(vm.DestinationUrl.Trim(), UriKind.Absolute, out var sftpUri) &&
+                          sftpUri.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase) && sftpUri.Host.Length > 0))
+                        ModelState.AddModelError("DestinationUrl", "SFTP destination must look like sftp://host:22/remote/folder.");
+                    else if (string.IsNullOrWhiteSpace(vm.DestSftpUser))
+                        ModelState.AddModelError("DestSftpUser", "SFTP destination needs a username.");
                 }
                 else if (!(Uri.TryCreate(vm.DestinationUrl, UriKind.Absolute, out var destUri) &&
                           (destUri.Scheme == Uri.UriSchemeHttp || destUri.Scheme == Uri.UriSchemeHttps)))
@@ -431,6 +459,8 @@ namespace CareConnect.Controllers
             ch.MllpIdleTimeoutSeconds  = Math.Max(0, vm.MllpIdleTimeoutSeconds);
             ch.MllpDestUseTls          = vm.MllpDestUseTls;
             ch.MllpDestSkipCertCheck   = vm.MllpDestSkipCertCheck;
+            ch.DestSftpUser            = string.IsNullOrWhiteSpace(vm.DestSftpUser) ? null : vm.DestSftpUser.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.DestSftpPassword)) ch.DestSftpPassword = _secrets.Protect(vm.DestSftpPassword);
             // M-19: sender validation
             ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
             ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
@@ -471,6 +501,7 @@ namespace CareConnect.Controllers
             MllpIdleTimeoutSeconds = ch.MllpIdleTimeoutSeconds,
             MllpDestUseTls         = ch.MllpDestUseTls,
             MllpDestSkipCertCheck  = ch.MllpDestSkipCertCheck,
+            DestSftpUser           = ch.DestSftpUser,
             // M-19: sender validation
             AllowedSendingApplication = ch.AllowedSendingApplication,
             AllowedSendingFacility    = ch.AllowedSendingFacility,
@@ -539,6 +570,30 @@ namespace CareConnect.Controllers
                     }
                     sw.Stop();
                     return Json(new { ok = false, message = $"✗ Could not connect to {host}:{port} within 4 s. Host may be down or port closed." });
+                }
+                else if (string.Equals(vm.Protocol, "FolderWatch", StringComparison.OrdinalIgnoreCase))
+                {
+                    var dir = vm.Url.Trim();
+                    if (!Path.IsPathFullyQualified(dir))
+                        return Json(new { ok = false, message = "Folder must be a full path, e.g. D:\\CareConnectSFTP\\outbound." });
+                    if (!Directory.Exists(dir))
+                        return Json(new { ok = true, message = $"Folder does not exist yet — CareConnect will create it on the first write ({dir})." });
+                    var probe = Path.Combine(dir, ".cc_write_test_" + Guid.NewGuid().ToString("N")[..6]);
+                    await System.IO.File.WriteAllTextAsync(probe, "ok");
+                    System.IO.File.Delete(probe);
+                    return Json(new { ok = true, message = $"✓ Folder exists and is writable ({dir})" });
+                }
+                else if (string.Equals(vm.Protocol, "Sftp", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!(Uri.TryCreate(vm.Url.Trim(), UriKind.Absolute, out var su) && su.Scheme.Equals("sftp", StringComparison.OrdinalIgnoreCase)))
+                        return Json(new { ok = false, message = "SFTP address must look like sftp://host:22/remote/folder." });
+                    var sport = su.Port > 0 ? su.Port : 22;
+                    var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                    using var stcp = new TcpClient();
+                    var stask = stcp.ConnectAsync(su.Host, sport);
+                    if (await Task.WhenAny(stask, Task.Delay(4000)) == stask && stcp.Connected)
+                        return Json(new { ok = true, message = $"✓ TCP connection to {su.Host}:{sport} succeeded ({sw2.ElapsedMilliseconds} ms). Credentials are checked on the first real delivery." });
+                    return Json(new { ok = false, message = $"✗ Could not connect to {su.Host}:{sport} within 4 s." });
                 }
                 else
                 {

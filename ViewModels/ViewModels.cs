@@ -261,6 +261,10 @@ namespace CareConnect.ViewModels
         public bool MllpDestUseTls { get; set; }
         [Display(Name="Skip server certificate check (test only)")]
         public bool MllpDestSkipCertCheck { get; set; }
+        [MaxLength(100), Display(Name="SFTP username")]
+        public string? DestSftpUser { get; set; }
+        [MaxLength(500), Display(Name="SFTP password")]
+        public string? DestSftpPassword { get; set; }
 
         [MaxLength(500), Display(Name="Remote Error Path")]
         public string? SftpErrorPath { get; set; }

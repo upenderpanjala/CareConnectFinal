@@ -3274,8 +3274,10 @@ WHEN NOT MATCHED THEN
         public RealTimeTransformationEngine(AppDbContext db, ClientMappingResolver resolver,
             AuditLoggingService audit, ChannelRuntimeManager runtime,
             ILogger<RealTimeTransformationEngine> logger,
-            System.Net.Http.IHttpClientFactory httpFactory)
-        { _db=db; _resolver=resolver; _audit=audit; _runtime=runtime; _log=logger; _httpFactory=httpFactory; }
+            System.Net.Http.IHttpClientFactory httpFactory, SecretProtector secrets)
+        { _db=db; _resolver=resolver; _audit=audit; _runtime=runtime; _log=logger; _httpFactory=httpFactory; _secrets=secrets; }
+
+        private readonly SecretProtector _secrets;
 
         public async Task<TransformationResult> TransformAsync(int channelId, string rawXml, string outputFormat="HL7v2")
         {
@@ -3597,6 +3599,26 @@ WHEN NOT MATCHED THEN
                         result.DeliveryStatus = sent.Ok
                             ? $"Delivered to {channel.DestinationUrl} via MLLP{(channel.MllpDestUseTls ? "+TLS" : "")} — {sent.Detail}"
                             : $"Delivery failed — {sent.Detail}";
+                    }
+                }
+
+                // File destinations: write the transformed message to a folder (local / D: / network share)
+                // or upload it over SFTP. Failures use the "Delivery failed" prefix so retry + Monitoring react.
+                if (channelId > 0 && !string.IsNullOrWhiteSpace(channel.DestinationUrl)
+                    && (channel.DestProtocol == TransportProtocol.FolderWatch || channel.DestProtocol == TransportProtocol.Sftp))
+                {
+                    var outName = OutboundFileWriter.FileName(result.DetectedMessageType, outputFormat);
+                    var outBody = result.Output ?? "";
+                    if (channel.DestProtocol == TransportProtocol.FolderWatch)
+                    {
+                        var w = await OutboundFileWriter.WriteFolderAsync(channel.DestinationUrl, outName, outBody);
+                        result.DeliveryStatus = w.Ok ? $"Delivered — file written to {w.Detail}" : $"Delivery failed — {w.Detail}";
+                    }
+                    else
+                    {
+                        var w = await OutboundFileWriter.WriteSftpAsync(channel.DestinationUrl, channel.DestSftpUser,
+                                    _secrets.Unprotect(channel.DestSftpPassword), outName, outBody);
+                        result.DeliveryStatus = w.Ok ? $"Delivered — file uploaded to {w.Detail}" : $"Delivery failed — {w.Detail}";
                     }
                 }
 

@@ -209,7 +209,9 @@ namespace CareConnect.Services
             sw.Stop();
 
             // Write output file.
-            if (success && !string.IsNullOrEmpty(outputText))
+            bool destHandlesFiles = !string.IsNullOrWhiteSpace(channel.DestinationUrl) &&
+                (channel.DestProtocol == TransportProtocol.FolderWatch || channel.DestProtocol == TransportProtocol.Sftp);
+            if (success && !destHandlesFiles && !string.IsNullOrEmpty(outputText))
             {
                 var outExt  = OutExtension(channel.OutputFormat);
                 var outFile = Path.Combine(outbound, Path.GetFileNameWithoutExtension(fileName) + outExt);

@@ -1575,3 +1575,39 @@ if(document.querySelector('.chtab-btn')) {
         try { sessionStorage.removeItem(key); } catch(e){}
     });
 })();
+
+/* ── Destination connector: show the right options for the chosen protocol ── */
+(function(){
+    function apply(){
+        var sel=document.querySelector('[name="DestProtocol"]');
+        var url=document.querySelector('[name="DestinationUrl"]');
+        if(!sel||!url)return;
+        var o=sel.options[sel.selectedIndex];
+        var p=((o&&o.text)||sel.value||'').trim();
+        var file=document.getElementById('file-dest-opts');
+        var hint=document.getElementById('file-dest-hint');
+        var creds=document.getElementById('sftp-dest-creds');
+        var mllp=document.getElementById('mllp-dest-opts');
+        var isFolder=p==='FolderWatch', isSftp=p==='Sftp', isMllp=p==='MLLP';
+        if(file)file.style.display=(isFolder||isSftp)?'block':'none';
+        if(creds)creds.style.display=isSftp?'block':'none';
+        if(mllp)mllp.style.display=isMllp?'block':'none';
+        if(isFolder){
+            url.placeholder='D:\\CareConnectSFTP\\outbound';
+            if(hint)hint.innerHTML='Each transformed message is written as a new file in this <strong>folder</strong> (a full path on a local drive or network share). The folder is created if missing.';
+        }else if(isSftp){
+            url.placeholder='sftp://sftp.partner.com:22/hl7/outbound';
+            if(hint)hint.innerHTML='Each transformed message is uploaded as a new file to this <strong>SFTP folder</strong>. Use <code>sftp://host:port/folder</code>.';
+        }else if(isMllp){
+            url.placeholder='203.0.113.10:6661';
+        }else{
+            url.placeholder='https://fhir.server.io/api';
+        }
+    }
+    function init(){
+        var sel=document.querySelector('[name="DestProtocol"]');
+        if(sel)sel.addEventListener('change',apply);
+        apply();
+    }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();

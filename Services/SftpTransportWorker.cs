@@ -336,7 +336,9 @@ namespace CareConnect.Services
 
             var baseName = Path.GetFileNameWithoutExtension(fileName);
 
-            if (success && output != null && outPath != null)
+            bool destHandlesFiles = !string.IsNullOrWhiteSpace(channel.DestinationUrl) &&
+                (channel.DestProtocol == TransportProtocol.FolderWatch || channel.DestProtocol == TransportProtocol.Sftp);
+            if (success && output != null && outPath != null && !destHandlesFiles)
             {
                 try
                 {

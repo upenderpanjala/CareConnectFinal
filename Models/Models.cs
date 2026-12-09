@@ -187,6 +187,10 @@ namespace CareConnect.Models
         public bool MllpDestUseTls { get; set; } = false;          // send over TLS
         public bool MllpDestSkipCertCheck { get; set; } = false;   // TEST ONLY: accept any server certificate
 
+        // ── Outbound SFTP (DestProtocol == Sftp, DestinationUrl = sftp://host[:port]/folder) ──
+        [MaxLength(100)] public string? DestSftpUser { get; set; }
+        [MaxLength(500)] public string? DestSftpPassword { get; set; }   // encrypted at rest
+
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]
         public string? ComplianceAlertEmail { get; set; }
