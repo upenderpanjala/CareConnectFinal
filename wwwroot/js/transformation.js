@@ -783,7 +783,13 @@ function runSmartTransform() {
         var dl2 = document.getElementById('download-out-btn'); if (dl2) dl2.style.display = data.success ? '' : 'none';
         // The Output panel can be off-screen on narrow windows: surface errors as a toast and scroll the panel into view.
         if (!data.success) {
-            showToast('\u2717 ' + String(data.errorMessage || 'Transformation failed').slice(0, 400), 'error');
+            var nBad = 0;
+            if (typeof window.tfHighlightBadMappings === 'function' && /mapping|required|missing/i.test(String(data.errorMessage || ''))) {
+                nBad = window.tfHighlightBadMappings(data.errorMessage);
+            }
+            if (typeof window.tfShowAlert === 'function') window.tfShowAlert(data.errorMessage, nBad);
+            else showToast('\u2717 ' + String(data.errorMessage || 'Transformation failed').slice(0, 400), 'error');
+            if (nBad) return;
             var op = document.getElementById('output-panel');
             if (op && op.scrollIntoView) op.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
         }
@@ -1177,3 +1183,130 @@ var _tfSampleBase = (typeof loadSampleInput === 'function') ? loadSampleInput : 
 loadSampleInput = function() {
     // Sample data removed — paste your own message
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   XML PATH SUGGESTIONS
+   Every "Your XML path" box gets a dropdown (datalist) of the leaf-node paths found in the
+   pasted XML. After a failed transform, rows whose path is empty or not present in the XML
+   are highlighted so the client can pick the right node.
+   ═══════════════════════════════════════════════════════════════ */
+(function () {
+    var xmlPaths = [];
+
+    function leafPaths(text) {
+        var out = [];
+        try {
+            var doc = new DOMParser().parseFromString(text, 'application/xml');
+            if (doc.getElementsByTagName('parsererror').length) return out;
+            (function walk(el, prefix) {
+                var kids = Array.prototype.slice.call(el.children);
+                var seen = {};
+                kids.forEach(function (k) {
+                    var n = k.nodeName;
+                    seen[n] = (seen[n] || 0) + 1;
+                    var seg = seen[n] > 1 ? n + '[' + seen[n] + ']' : n;
+                    var p = prefix ? prefix + '/' + seg : seg;
+                    if (k.children.length === 0) { if ((k.textContent || '').trim()) out.push(p); }
+                    else walk(k, p);
+                });
+            })(doc.documentElement, '');
+        } catch (e) { /* ignore */ }
+        return out;
+    }
+
+    function ensureList() {
+        var dl = document.getElementById('tf-xml-paths');
+        if (!dl) { dl = document.createElement('datalist'); dl.id = 'tf-xml-paths'; document.body.appendChild(dl); }
+        return dl;
+    }
+
+    function refresh() {
+        var ta = document.getElementById('tf-input');
+        var v = ta ? ta.value.trim() : '';
+        xmlPaths = v.charAt(0) === '<' ? leafPaths(v) : [];
+        var dl = ensureList();
+        dl.innerHTML = '';
+        xmlPaths.forEach(function (p) { var o = document.createElement('option'); o.value = p; dl.appendChild(o); });
+        attach();
+    }
+
+    function attach() {
+        document.querySelectorAll('.tf-client-input').forEach(function (i) {
+            if (i.getAttribute('list') !== 'tf-xml-paths') {
+                i.setAttribute('list', 'tf-xml-paths');
+                if (!i.title) i.title = 'Type or pick a node from your pasted XML (clear the box to see all nodes)';
+            }
+        });
+    }
+
+    // Pinned alert (always visible, even when the Output panel is off-screen on narrow windows).
+    window.tfShowAlert = function (msg, badCount) {
+        var el = document.getElementById('tf-alert');
+        if (!el) {
+            el = document.createElement('div'); el.id = 'tf-alert';
+            el.setAttribute('role', 'alert');
+            el.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99999;width:min(560px,92vw);' +
+                'background:#450A0A;border:1px solid #EF4444;border-left:5px solid #EF4444;color:#FEE2E2;border-radius:10px;' +
+                'padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.45);font:13px/1.45 system-ui,sans-serif;';
+            document.body.appendChild(el);
+        }
+        el.innerHTML = '';
+        var t = document.createElement('div'); t.style.cssText = 'font-weight:700;margin-bottom:4px;display:flex;justify-content:space-between;gap:8px';
+        var ts = document.createElement('span'); ts.textContent = '\u26A0 Mapping problem';
+        var x = document.createElement('button'); x.textContent = '\u2715'; x.setAttribute('aria-label', 'Close');
+        x.style.cssText = 'background:none;border:0;color:#FEE2E2;cursor:pointer;font-size:14px';
+        x.onclick = function () { el.remove(); };
+        t.appendChild(ts); t.appendChild(x); el.appendChild(t);
+        var m = document.createElement('div'); m.textContent = String(msg || 'Transformation failed').slice(0, 600); el.appendChild(m);
+        if (badCount) {
+            var h = document.createElement('div'); h.style.cssText = 'margin-top:6px;color:#FCA5A5';
+            h.textContent = badCount + ' mapping row(s) marked red. Pick the right node from the dropdown in the "Your XML path" box.';
+            el.appendChild(h);
+        }
+        return el;
+    };
+
+    // Called after a failed transform: mark rows whose path is empty or not found in the pasted XML.
+    // Which mapping rows does an error message talk about? (e.g. 'Patient Account/MRN', 'Date of Birth')
+    function priorityPattern(msg) {
+        var m = String(msg || ''), parts = [];
+        if (/MRN|Account/i.test(m)) parts.push('AccountNumber|MedicalRecordNumber');
+        if (/Date of Birth|DOB/i.test(m)) parts.push('DateOfBirth');
+        if (/Last Name/i.test(m)) parts.push('PersonName\\/LastName');
+        if (/First Name/i.test(m)) parts.push('PersonName\\/FirstName');
+        if (/Gender/i.test(m)) parts.push('\\/Gender');
+        if (/Appointment Date|Date\/Time/i.test(m)) parts.push('AppointmentDateTime|AppointmentStartTime');
+        if (/Provider/i.test(m)) parts.push('ProviderCode');
+        return parts.length ? new RegExp(parts.join('|'), 'i') : null;
+    }
+
+    window.tfHighlightBadMappings = function (msg) {
+        if (!xmlPaths.length) return 0;
+        var known = {}; xmlPaths.forEach(function (p) { known[p] = 1; });
+        var first = null, bad = 0, pri = priorityPattern(msg), firstPri = null;
+        document.querySelectorAll('#map-rows tr[data-propm]').forEach(function (row) {
+            var inp = row.querySelector('.tf-client-input');
+            if (!inp) return;
+            var v = inp.value.trim();
+            var isBad = !v || (!known[v] && !known[v.replace(/\[1\]/g, '')] && v.indexOf('[n]') < 0 && v.indexOf('...') < 0 && !/^[A-Z]{2,3}\.\d+/.test(v));
+            inp.style.borderColor = isBad ? '#EF4444' : '';
+            inp.style.background = isBad ? 'rgba(239,68,68,.08)' : '';
+            if (isBad) { bad++; if (!first) first = inp; if (pri && !firstPri && pri.test(row.dataset.propm || '')) firstPri = inp; }
+        });
+        if (firstPri) first = firstPri;
+        if (first) {
+            if (first.scrollIntoView) first.scrollIntoView({ block: 'center', inline: 'center' });
+            try { first.focus(); first.select(); } catch (e) { /* ignore */ }
+        }
+        return bad;
+    };
+
+    function init() {
+        var ta = document.getElementById('tf-input');
+        if (ta) { ['input', 'paste', 'change'].forEach(function (ev) { ta.addEventListener(ev, function () { setTimeout(refresh, 50); }); }); }
+        var rows = document.getElementById('map-rows');
+        if (rows && window.MutationObserver) new MutationObserver(attach).observe(rows, { childList: true, subtree: true });
+        refresh();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
