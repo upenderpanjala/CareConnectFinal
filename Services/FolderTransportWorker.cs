@@ -72,6 +72,8 @@ namespace CareConnect.Services
             _log.LogInformation("FolderTransportWorker stopped.");
         }
 
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DateTime> _nextPoll = new();
+
         // ── Main sweep ───────────────────────────────────────────────────────
 
         private async Task ProcessAllFolderChannelsAsync(CancellationToken ct)
@@ -92,6 +94,9 @@ namespace CareConnect.Services
             foreach (var channel in channels)
             {
                 if (ct.IsCancellationRequested) break;
+                // Each channel runs on its own interval (client-configurable on the channel form).
+                if (_nextPoll.TryGetValue(channel.Id, out var due) && DateTime.UtcNow < due) continue;
+                _nextPoll[channel.Id] = DateTime.UtcNow.AddSeconds(Math.Max(1, channel.FolderPollIntervalSeconds));
                 await ProcessChannelFolderAsync(channel, engine, db, ct);
             }
         }

@@ -1659,3 +1659,121 @@ function testSource(){
     function init(){watch('#srcProto','src','src-test-result');watch('[name="DestProtocol"]','dst','conn-result');}
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
+
+/* ── Private / public awareness + run schedule ─────────────────────────── */
+(function(){
+    function q(n){return document.querySelector('[name="'+n+'"]');}
+    function val(n){var e=q(n);return e?(e.value||'').trim():'';}
+    function hostOnly(s){
+        s=(s||'').trim();if(!s)return '';
+        s=s.replace(/^[a-z][a-z0-9+.-]*:\/\//i,'');           // scheme
+        s=s.split('/')[0].split('?')[0];                        // path
+        if(s.indexOf('@')>=0)s=s.split('@').pop();             // user@
+        if(s.charAt(0)==='['){var e=s.indexOf(']');return e>0?s.substring(1,e):s;}
+        var c=s.lastIndexOf(':');if(c>0&&s.indexOf(':')===c)s=s.substring(0,c); // host:port (not bare IPv6)
+        return s;
+    }
+    /* returns 'any' | 'local' | 'private' | 'public' | '' */
+    function scope(h){
+        if(!h)return '';
+        var l=h.toLowerCase();
+        if(l==='0.0.0.0'||l==='::')return 'any';
+        if(l==='localhost'||l==='::1'||/^127\./.test(l))return 'local';
+        var m=l.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+        if(m){var a=+m[1],b=+m[2];
+            if(a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===169&&b===254)||(a===100&&b>=64&&b<=127))return 'private';
+            return 'public';}
+        if(l.indexOf(':')>=0)return /^(fc|fd|fe80)/.test(l)?'private':'public';   // IPv6
+        if(l.indexOf('.')<0||/\.(local|lan|internal|corp|home)$/.test(l))return 'private'; // single-label / internal names
+        return 'public';
+    }
+    function badge(s){
+        return s==='public'?'<strong style="color:var(--amber,#b45309)">&#x1F310; Public internet</strong>'
+              :s==='private'?'<strong style="color:var(--green)">&#x1F512; Private network</strong>'
+              :s==='local'?'<strong style="color:var(--green)">&#x1F4BB; This machine</strong>'
+              :s==='any'?'<strong style="color:var(--amber,#b45309)">&#x1F4E1; All network interfaces</strong>':'';
+    }
+    function srcName(){var e=document.getElementById('srcProto');return e&&e.selectedIndex>=0?(e.options[e.selectedIndex].text||'').replace(/\s/g,''):'';}
+    function show(id,html){var e=document.getElementById(id);if(!e)return;e.style.display=html?'block':'none';e.innerHTML=html||'';}
+
+    function refreshSource(){
+        var p=srcName(), host='', html='', pub=false;
+        if(p==='Sftp'){host=val('SftpHost');}
+        else if(p==='MLLP'||p==='HttpPost'||p==='HttpGet'){host=val('SourceHost');}
+        var s=scope(host);
+        if(p==='Sftp'&&s){
+            pub=s==='public';
+            html=badge(s)+' &mdash; '+(pub
+              ?'a public SFTP server. Keep it safe: pin the <strong>host key</strong> (run <em>Test source</em>, paste the SHA256 fingerprint), prefer a <strong>private key</strong> login, and make sure this server may reach it outbound on port '+(val('SftpPort')||'22')+'.'
+              :'a server on your own network. No firewall change is needed if CareConnect can reach it. Pinning the host key is still recommended.');
+        }else if((p==='MLLP')&&s){
+            pub=(s==='public'||s==='any');
+            html=badge(s)+' &mdash; '+(s==='any'
+              ?'CareConnect listens on <strong>every</strong> network card of this server. If the port is forwarded from the internet, anyone can reach it &mdash; turn on <strong>TLS</strong> and the <strong>allowed sender IPs</strong> below.'
+              :s==='public'
+              ?'CareConnect will listen only on this public IP. It must be an address that belongs to this server. Open the port in your firewall and turn on <strong>TLS</strong> and <strong>allowed sender IPs</strong>.'
+              :'CareConnect listens only on this private address &mdash; reachable from your LAN or VPN, not from the internet.');
+        }else if((p==='HttpPost'||p==='HttpGet')&&s){
+            pub=(s==='public'||s==='any');
+            html=badge(s)+' &mdash; the HTTP listener binds all interfaces on this port; restrict it with a firewall or VPN and put TLS in front of it for patient data.';
+        }else if(p==='FolderWatch'||p==='FilePolling'){
+            html='&#x1F4C1; Local or network-share folder &mdash; the path must be inside an allowed folder root on this server.';
+        }
+        show('src-scope',html);
+        // MLLP: show the hint on the listen-IP field; open the safeguards box when public
+        var h=document.getElementById('srcHostHint');
+        if(h)h.textContent=p==='MLLP'?'IP address to listen on. 0.0.0.0 = every network card; a specific IP = only that card (private or public).':'';
+        var sg=document.getElementById('mllp-safeguards');
+        if(sg)sg.style.borderColor=pub&&p==='MLLP'?'var(--amber,#b45309)':'';
+    }
+    function refreshDest(){
+        var url=val('DestinationUrl'), pe=q('DestProtocol');
+        var p=pe&&pe.selectedIndex>=0?(pe.options[pe.selectedIndex].text||'').replace(/\s/g,''):'';
+        if(!url){show('dst-scope','');return;}
+        var isPath=/^[a-z]:[\\/]/i.test(url)||url.charAt(0)==='/'||url.indexOf('\\\\')===0;
+        if(isPath){show('dst-scope','&#x1F4C1; Folder on this server or a network share. It must be inside an allowed folder root.');return;}
+        var s=scope(hostOnly(url)), html='';
+        if(!s){show('dst-scope','');return;}
+        var pub=s==='public';
+        if(p==='MLLP'||/^[^/]+:\d+$/.test(url)&&p!=='Sftp'&&p!=='HttpPost'&&p!=='HttpGet')
+            html=badge(s)+' &mdash; MLLP to <code>host:port</code>. '+(pub?'This crosses the public internet: tick <strong>Send over TLS</strong> so patient data is encrypted, then run <em>Test destination</em> to check the handshake.':'Plain MLLP is acceptable inside your private network; TLS is still recommended.');
+        else if(p==='Sftp'||/^sftp:/i.test(url))
+            html=badge(s)+' &mdash; SFTP upload. '+(pub?'Pin the <strong>host key</strong> and prefer a <strong>private key</strong>; allow outbound port 22 (or the port in the URL).':'Files are uploaded to a server on your own network.');
+        else
+            html=badge(s)+' &mdash; '+(/^https:/i.test(url)?'HTTPS endpoint.':(pub?'<strong>Plain HTTP over the internet is not encrypted</strong> &mdash; use an <code>https://</code> URL for patient data.':'HTTP endpoint on your own network.'));
+        show('dst-scope',html);
+    }
+    function refreshSchedule(){
+        var p=srcName();
+        var poll=(p==='Sftp'||p==='FolderWatch'||p==='FilePolling');
+        var so=document.getElementById('sched-opts'), ln=document.getElementById('listen-note');
+        if(so)so.style.display=poll?'block':'none';
+        if(ln)ln.style.display=(p==='MLLP'||p==='HttpPost'||p==='HttpGet')?'block':'none';
+        // Only the visible schedule posts a value
+        var hid=document.getElementById('sched-secs');if(hid)hid.disabled=!poll&&false;
+    }
+    function syncSecs(){
+        var v=document.getElementById('sched-val'),u=document.getElementById('sched-unit'),h=document.getElementById('sched-secs');
+        if(!v||!u||!h)return;
+        var n=Math.max(1,parseInt(v.value,10)||1)*parseInt(u.value,10);
+        n=Math.min(86400,Math.max(1,n));h.value=n;
+        var t=document.getElementById('sched-hint');
+        if(t)t.textContent='Every '+(n%3600===0?n/3600+' hour(s)':n%60===0?n/60+' minute(s)':n+' second(s)')+', the engine checks the source, downloads new files, transforms them and writes the result. Allowed: 1 second to 24 hours.';
+    }
+    function loadSecs(){
+        var h=document.getElementById('sched-secs'),v=document.getElementById('sched-val'),u=document.getElementById('sched-unit');
+        if(!h||!v||!u)return;
+        var n=parseInt(h.value,10)||5, unit=n%3600===0?3600:n%60===0?60:1;
+        u.value=String(unit);v.value=Math.max(1,Math.round(n/unit));syncSecs();
+    }
+    function refreshAll(){refreshSource();refreshDest();refreshSchedule();}
+    function init(){
+        loadSecs();
+        ['sched-val','sched-unit'].forEach(function(id){var e=document.getElementById(id);if(e){e.addEventListener('input',syncSecs);e.addEventListener('change',syncSecs);}});
+        ['SourceHost','SftpHost','SftpPort','DestinationUrl','DestProtocol','SourceProtocol'].forEach(function(n){
+            var e=q(n);if(e){e.addEventListener('input',refreshAll);e.addEventListener('change',refreshAll);}});
+        var sp=document.getElementById('srcProto');if(sp)sp.addEventListener('change',refreshAll);
+        refreshAll();
+    }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();

@@ -166,11 +166,11 @@
             <div class="ch-sec-title">&#x1F4E5; Source Connector</div>
             <div class="chf">
                 <label asp-for="SourceProtocol"></label>
-                <select asp-for="SourceProtocol" asp-items="srcProtoItems" id="srcProto" onchange="onSrcProto(true)"></select><span asp-validation-for="SourceProtocol" class="chf-err"></span>
+                <select asp-for="SourceProtocol" asp-items="srcProtoItems" id="srcProto" onchange="onSrcProto(true)"></select><span asp-validation-for="SourceProtocol" class="chf-err"></span><div class="chf-hint">Internal folder on this server or a network share? Choose <strong>FolderWatch</strong> and enter the folder path.</div>
             </div>
             <div class="ch-2col">
                 @* CH-05: default to localhost (not 0.0.0.0) — binding all interfaces is insecure without VPN/firewall *@
-                <div class="chf"><label asp-for="SourceHost"></label><input asp-for="SourceHost" placeholder="127.0.0.1"/></div>
+                <div class="chf"><label asp-for="SourceHost" id="srcHostLbl"></label><input asp-for="SourceHost" placeholder="127.0.0.1"/><div class="chf-hint" id="srcHostHint"></div></div>
                 @* UAT-10: show port validation error (duplicate port, out-of-range) *@
                 <div class="chf"><label asp-for="SourcePort"></label><input asp-for="SourcePort" type="number" min="1" max="65535" id="srcPort"/><span asp-validation-for="SourcePort" class="chf-err"></span>
                 @* Bug 25 fix: warn that the listener binds all interfaces (http://+:port/) unless firewall restricts access *@
@@ -182,7 +182,7 @@
                     <div class="chf"><label>Start block</label><input type="text" value="0x0B" style="font-family:var(--mono)"/></div>
                     <div class="chf"><label>End block</label><input type="text" value="0x1C 0x0D" style="font-family:var(--mono)"/></div>
                 </div>
-                <div class="ch-note" style="margin:8px 0">
+                <div class="ch-note" id="mllp-safeguards" style="margin:8px 0">
                     &#x1F512; <strong>Public-port safeguards</strong> (all optional). Use these when this port is reachable from outside your network.
                 </div>
                 <div class="chf">
@@ -230,10 +230,6 @@
                     <div class="chf"><label asp-for="SftpErrorPath"></label><input asp-for="SftpErrorPath" placeholder="/hl7/errors"/></div>
                 </div>
                 <div class="chf"><label asp-for="SftpOutboundPath"></label><input asp-for="SftpOutboundPath" placeholder="(optional) /hl7/outbound"/><div class="chf-hint">Transformed output is uploaded here when set.</div></div>
-                <div class="chf" style="max-width:200px">
-                    <label asp-for="FolderPollIntervalSeconds">Poll interval (seconds)</label>
-                    <input asp-for="FolderPollIntervalSeconds" type="number" min="1" max="3600" placeholder="5"/>
-                </div>
             </div>
 
             <!-- ── Folder Watch (local testing) ── -->
@@ -265,10 +261,6 @@
                         <div class="chf-hint">Failed inputs are moved here for inspection.</div>
                     </div>
                 </div>
-                <div class="chf" style="max-width:200px">
-                    <label asp-for="FolderPollIntervalSeconds">Poll interval (seconds)</label>
-                    <input asp-for="FolderPollIntervalSeconds" type="number" min="1" max="3600" placeholder="5"/>
-                </div>
                 <div class="ch-note" style="margin-top:8px">
                     &#x2139; Folders are created automatically if they do not exist.
                     Leave <em>Outbound / Processed / Error</em> blank to use the default siblings of the inbound folder.
@@ -291,6 +283,24 @@
                     </div>
                 </div>
             </div>
+            <div id="sched-opts" style="display:none;margin-top:10px">
+                <div class="ch-sec-title" style="font-size:.8rem">&#x23F1; Run schedule</div>
+                <div class="ch-2col">
+                    <div class="chf">
+                        <label>Check for new files every</label>
+                        <div style="display:flex;gap:6px">
+                            <input type="number" id="sched-val" min="1" value="5" style="max-width:110px"/>
+                            <select id="sched-unit"><option value="1">seconds</option><option value="60">minutes</option><option value="3600">hours</option></select>
+                        </div>
+                        <input asp-for="FolderPollIntervalSeconds" type="hidden" id="sched-secs"/>
+                        <div class="chf-hint" id="sched-hint">The engine checks the source on this interval, downloads new files, transforms them and writes the result. Allowed: 1 second to 24 hours.</div>
+                    </div>
+                </div>
+            </div>
+            <div id="listen-note" class="ch-note" style="display:none;margin-top:10px">
+                &#x1F4E1; <strong>Always listening.</strong> This source accepts messages the moment they arrive &mdash; no interval is needed. The engine re-checks the listener every 30 seconds and restarts it if you change the settings.
+            </div>
+            <div id="src-scope" class="ch-note" style="margin-top:10px;display:none"></div>
             <div class="ch-checks">
                 <label><input type="checkbox" checked/> Send ACK on receive</label>
                 <label><input type="checkbox" checked/> Persistent connection</label>
@@ -303,7 +313,7 @@
         </div>
         <div class="ch-sec">
             <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
-            <div class="chf"><label asp-for="DestProtocol"></label><select asp-for="DestProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()"></select></div>
+            <div class="chf"><label asp-for="DestProtocol"></label><select asp-for="DestProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()"></select><div class="chf-hint">Write to an internal folder? Choose <strong>FolderWatch</strong> and enter the full folder path below (e.g. <code>D:\HL7\out</code>).</div></div>
             <div class="chf"><label asp-for="DestinationUrl"></label><input asp-for="DestinationUrl" placeholder="https://fhir.server.io/api"/><span asp-validation-for="DestinationUrl" class="chf-err"></span></div>
             <div class="chf" id="file-dest-opts" style="display:none">
                 <div class="chf-hint" id="file-dest-hint"></div>
@@ -316,6 +326,7 @@
                     </div>
                 </div>
             </div>
+            <div id="dst-scope" class="ch-note" style="margin:6px 0;display:none"></div>
             <div class="chf" id="mllp-dest-opts">
                 <div class="chf-hint">For an <strong>MLLP</strong> destination: enter <code>host:port</code> above and set Output format to HL7 v2. Each message is sent and the remote ACK is checked.</div>
                 <label><input asp-for="MllpDestUseTls" type="checkbox"/> Send over TLS (recommended for any public port)</label>

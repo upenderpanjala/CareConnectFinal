@@ -218,7 +218,7 @@ namespace CareConnect.ViewModels
         [MaxLength(500), Display(Name="Error Folder Path")]
         public string? ErrorFolderPath { get; set; }
 
-        [Range(1,3600), Display(Name="Poll Interval (seconds)")]
+        [Range(1,86400), Display(Name="Poll Interval (seconds)")]
         public int FolderPollIntervalSeconds { get; set; } = 5;
 
         // ── SFTP transport (used when SourceProtocol == Sftp) ─────────────────
