@@ -18,8 +18,8 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt"                  Version="7.5.1" />
     <!-- Scrutor: ILoggerProvider decoration for PHI masking filter -->
     <PackageReference Include="Scrutor"                                           Version="4.2.2" />
-    <!-- SSH.NET: SFTP transport — optional, loaded at runtime; install with:
-         dotnet add package SSH.NET --version 2024.1.0
+    <!-- SSH.NET: SFTP transport. Optional and loaded at runtime. To enable it, run the
+         command: dotnet add package SSH.NET (version 2024.1.0).
          SftpTransportWorker detects its absence and logs a helpful message. -->
   </ItemGroup>
 </Project>
