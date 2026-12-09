@@ -39,6 +39,7 @@ namespace CareConnect.Services
 
         private readonly IServiceScopeFactory       _scopeFactory;
         private readonly ILogger<MllpInboundWorker> _log;
+        private readonly IPAddress _bind;
 
         // channelId → (TcpListener, port, CancellationTokenSource for that listener loop)
         private sealed class ListenerState
@@ -91,8 +92,11 @@ namespace CareConnect.Services
 
         public MllpInboundWorker(
             IServiceScopeFactory       scopeFactory,
-            ILogger<MllpInboundWorker> log)
+            ILogger<MllpInboundWorker> log,
+            Microsoft.Extensions.Configuration.IConfiguration config)
         {
+            var addr = config["Mllp:BindAddress"];
+            _bind = IPAddress.TryParse(addr, out var ip) ? ip : IPAddress.Any;
             _scopeFactory = scopeFactory;
             _log          = log;
         }
@@ -173,7 +177,7 @@ namespace CareConnect.Services
                         cert = new X509Certificate2(ch.MllpCertPath, ch.MllpCertPassword);
                     }
 
-                    var tcpListener = new TcpListener(IPAddress.Any, ch.SourcePort);
+                    var tcpListener = new TcpListener(_bind, ch.SourcePort);
                     tcpListener.Start();
                     var listenerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     var state = new ListenerState
@@ -184,8 +188,8 @@ namespace CareConnect.Services
                     _listeners[ch.Id] = state;
 
                     _log.LogInformation(
-                        "MllpInboundWorker: MLLP listener started on port {Port} for channel {Id} ({Name}); TLS={Tls}, allow-list={Allow}, maxConn={Max}, idle={Idle}s.",
-                        ch.SourcePort, ch.Id, ch.Name, ch.MllpUseTls,
+                        "MllpInboundWorker: MLLP listener started on {Bind}:{Port} for channel {Id} ({Name}); TLS={Tls}, allow-list={Allow}, maxConn={Max}, idle={Idle}s.",
+                        _bind, ch.SourcePort, ch.Id, ch.Name, ch.MllpUseTls,
                         string.IsNullOrWhiteSpace(ch.MllpAllowedIps) ? "off" : "on",
                         ch.MllpMaxConnections, ch.MllpIdleTimeoutSeconds);
 

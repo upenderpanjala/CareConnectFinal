@@ -18,8 +18,11 @@ namespace CareConnect.Controllers
         private readonly UserManager<ApplicationUser> _users;
         private readonly IAuditService                _audit;
 
-        public ChannelController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit)
-        { _db = db; _users = users; _audit = audit; }
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
+
+        public ChannelController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit,
+                                 Microsoft.Extensions.Configuration.IConfiguration cfg)
+        { _db = db; _users = users; _audit = audit; _cfg = cfg; }
 
         // TC-016/017: Returns null ONLY for SuperAdmin (sees all).
         // ChannelManager/ClientAdmin with no ClientId returns -1 (matches nothing) — not null.
@@ -57,6 +60,18 @@ namespace CareConnect.Controllers
             var vm = new ChannelVm();
             if (callerCidGet.HasValue)
                 vm.ClientId = callerCidGet.Value;   // pre-select the caller's tenant
+
+            // Defaults from appsettings "Mllp" section (inbound port, outbound host:port, TLS)
+            if (int.TryParse(_cfg["Mllp:InboundPort"], out var inPort) && inPort is > 0 and <= 65535)
+                vm.SourcePort = inPort;
+            var outHost = _cfg["Mllp:OutboundHost"];
+            if (!string.IsNullOrWhiteSpace(outHost) &&
+                int.TryParse(_cfg["Mllp:OutboundPort"], out var outPort) && outPort is > 0 and <= 65535)
+            {
+                vm.DestProtocol   = TransportProtocol.MLLP;
+                vm.DestinationUrl = $"{outHost.Trim()}:{outPort}";
+            }
+            if (bool.TryParse(_cfg["Mllp:OutboundUseTls"], out var outTls)) vm.MllpDestUseTls = outTls;
             return View(vm);
         }
 
