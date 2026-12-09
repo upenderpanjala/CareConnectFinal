@@ -535,6 +535,18 @@ function _applyDirection() {
     // Sync underlying setDir (channel-form.js)
     const dirBtn = document.querySelector('.tf-dir-btn[data-dir="' + cfg.dir + '"]');
     if (dirBtn && typeof setDir === 'function') setDir(dirBtn);
+    else {
+        // No legacy direction buttons in this view: sync state directly.
+        curDir = cfg.dir;
+        var fmtByDir = { xml2hl7:'HL7v2', xml2fhir:'FHIRR4', xml2json:'JSON', xml2sql:'SQL',
+                         hl72xml:'XML', hl72fhir:'FHIRR4', hl72json:'JSON', hl72sql:'SQL' };
+        var wantFmt = fmtByDir[cfg.dir] || 'HL7v2';
+        document.querySelectorAll('.tf-fmt-pill').forEach(function(p){ p.classList.toggle('on', p.dataset.fmt === wantFmt); });
+        var ol = document.getElementById('out-label');
+        var nm = { HL7v2:'HL7 v2.x', FHIRR4:'FHIR R4 JSON', JSON:'Generic JSON', SQL:'SQL Script', XML:'XML' };
+        if (ol) ol.textContent = 'Output \u2014 ' + (nm[wantFmt] || wantFmt);
+        if (typeof loadMsgTypeMappings === 'function') loadMsgTypeMappings();
+    }
 
     // Update _selectedInputFmt so transforms use the right type
     _selectedInputFmt = cfg.inputFmt;

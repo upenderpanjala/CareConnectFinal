@@ -2474,9 +2474,12 @@ namespace CareConnect.Controllers
                 ("ADT^A03", "MSH|^~\\&|CareConnect|TEST|EHR|HOSP|20240101120200||ADT^A03^ADT_A03|MSG003|P|2.5.1\rEVN|A03|20240101120200\rPID|1||TEST001^^^TEST^MR||Smith^John^A||19800101|M\rPV1|1|I")
             };
 
+            // Unique control IDs per run so duplicate detection does not reject re-runs.
+            var runTag = DateTime.UtcNow.ToString("HHmmss");
             var results = new List<object>();
-            foreach (var (label, msg) in testMessages)
+            foreach (var (label, rawMsg) in testMessages)
             {
+                var msg = System.Text.RegularExpressions.Regex.Replace(rawMsg, @"\|(MSG\d{3})\|", m => "|" + m.Groups[1].Value + "-" + runTag + "|");
                 try
                 {
                     using var tcp = new System.Net.Sockets.TcpClient();
