@@ -2094,15 +2094,32 @@ namespace CareConnect.Services
                 if (!string.IsNullOrEmpty(patAcct) && patAcct != acct)
                     oruIdentifiers.Add(new { system = $"urn:facility:{sendFac}:account", value = patAcct });
                 var patGuidOru = Guid.NewGuid().ToString();
+                var oruPatient = new Dictionary<string, object> {
+                    ["resourceType"] = "Patient",
+                    ["id"] = oruPatId,  // #27: matches ADT facility-slug-prefixed id
+                    ["identifier"] = oruIdentifiers.ToArray(),
+                    ["name"] = new[]{ new { family = lname, given = new[]{ fname } } },
+                    ["gender"] = gender.ToLower() == "m" ? "male" : gender.ToLower() == "f" ? "female" : "unknown",
+                    ["birthDate"] = dob.Length >= 8 ? $"{dob[..4]}-{dob[4..6]}-{dob[6..8]}" : dob
+                };
+                var oSt = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress1");
+                var oCity = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
+                var oState = V(doc, "DemographicEntity/Patient/Person/PersonAddress/State");
+                var oZip = V(doc, "DemographicEntity/Patient/Person/PersonAddress/PostalCode");
+                if (!string.IsNullOrEmpty(oSt + oCity + oState + oZip))
+                {
+                    var oAddr = new Dictionary<string, object>();
+                    if (!string.IsNullOrEmpty(oSt))    oAddr["line"] = new[]{ oSt };
+                    if (!string.IsNullOrEmpty(oCity))  oAddr["city"] = oCity;
+                    if (!string.IsNullOrEmpty(oState)) oAddr["state"] = oState;
+                    if (!string.IsNullOrEmpty(oZip))   oAddr["postalCode"] = oZip;
+                    oruPatient["address"] = new object[]{ oAddr };
+                }
+                var oPhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number");
+                if (!string.IsNullOrEmpty(oPhone))
+                    oruPatient["telecom"] = new[]{ new { system = "phone", value = oPhone, use = "home" } };
                 var patEntry = new {
-                    resource = new {
-                        resourceType = "Patient",
-                        id = oruPatId,  // #27: matches ADT facility-slug-prefixed id
-                        identifier = oruIdentifiers.ToArray(),
-                        name = new[]{ new { family = lname, given = new[]{ fname } } },
-                        gender = gender.ToLower() == "m" ? "male" : gender.ToLower() == "f" ? "female" : "unknown",
-                        birthDate = dob.Length >= 8 ? $"{dob[..4]}-{dob[4..6]}-{dob[6..8]}" : dob
-                    },
+                    resource = oruPatient,
                     request = new { method = "PUT", url = $"Patient/{oruPatId}" },
                     fullUrl = $"urn:uuid:{patGuidOru}"
                 };
