@@ -538,6 +538,9 @@ function validateMappings() {
         showToast('\u26A0 No mapping rows loaded. Select a channel and message type first.', 'error');
         return false;
     }
+    // HL7 v2 input is parsed by the engine itself; the server ignores the client mapping table for it.
+    var _inEl = document.getElementById('tf-input');
+    if (_inEl && /^\s*MSH\|/.test(_inEl.value)) return true;
     // Unmapped rows are optional (e.g. IN1/GT1 rows when the message has no such
     // segment). Only block when NOTHING is mapped; otherwise just flag the blanks.
     var empty = [], filled = 0;
@@ -859,7 +862,8 @@ function getCleanClientMappings() {
         var v = raw[k];
         // Skip loop-path placeholders ([n], [j]) or ellipsis placeholders (...)
         if (!v || !v.trim()) return;
-        if (v.includes('[') || k.includes('[')) return;
+        // Numeric indexes like PersonPhoneNumber[1] are valid; only non-numeric placeholders ([n], [j]) are skipped
+        if (/\[(?!\d+\])[^\]]*\]/.test(v) || /\[(?!\d+\])[^\]]*\]/.test(k)) return;
         if (v.includes('...') || k.includes('...')) return;
         // Skip HL7 segment.field refs like PID.5, MSH.3 — they are not XML paths
         if (/^[A-Z]{2,3}\.\d+/.test(v.trim())) return;
