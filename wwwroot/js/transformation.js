@@ -750,8 +750,9 @@ function runSmartTransform() {
     var previewInputType = getInputFormatForServer();
     if (previewInputType === 'auto') previewInputType = input.trimStart().startsWith('MSH') ? 'HL7v2' : input.trimStart().startsWith('{') ? 'JSON' : 'XML';
     var previewFmtPill = document.querySelector('.tf-fmt-pill.on');
-    var previewOutputFmt = previewFmtPill ? previewFmtPill.dataset.fmt
-        : (curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2');
+    // Direction is authoritative; the "Output as" pill is only used when the direction doesn't imply a format (xml2hl7)
+    var previewOutputFmt = (curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':null)
+        || (previewFmtPill ? previewFmtPill.dataset.fmt : 'HL7v2');
 
     fetch('/Transformation/RunTransformation', {
         method: 'POST',
@@ -1050,7 +1051,8 @@ function runOnChannel() {
     setRuntimeStatus('Processing', '#06B6D4');
 
     var fmtPill = document.querySelector('.tf-fmt-pill.on');
-    var outputFmt = fmtPill ? fmtPill.dataset.fmt : (curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':'HL7v2');
+    var outputFmt = (curDir==='xml2fhir'||curDir==='hl72fhir'?'FHIRR4':curDir==='xml2json'||curDir==='hl72json'?'JSON':curDir==='xml2sql'||curDir==='hl72sql'?'SQL':curDir==='hl72xml'?'XML':null)
+        || (fmtPill ? fmtPill.dataset.fmt : 'HL7v2');
 
     fetch('/Transformation/RunTransformation', {
         method: 'POST',
