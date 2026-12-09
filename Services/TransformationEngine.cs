@@ -3601,9 +3601,7 @@ WHEN NOT MATCHED THEN
                         result.DeliveryStatus = "Delivery failed — an MLLP destination carries HL7 v2 only; set the channel Output format to HL7 v2.";
                     }
                     else if (ConnectorSecurity.CheckMllpDestination(_cfg,
-                                 (channel.DestinationUrl.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase) ? channel.DestinationUrl[7..] : channel.DestinationUrl)
-                                     is var mAddr && mAddr.LastIndexOf(':') > 0 ? mAddr[..mAddr.LastIndexOf(':')] : "",
-                                 channel.MllpDestUseTls) is string mllpPolicy)
+                                 ConnectorSecurity.HostOf(channel.DestinationUrl), channel.MllpDestUseTls) is string mllpPolicy)
                     {
                         result.DeliveryStatus = "Delivery failed — security policy: " + mllpPolicy;
                     }

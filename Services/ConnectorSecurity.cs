@@ -106,6 +106,15 @@ namespace CareConnect.Services
             return "Plain http:// to a public host would send patient data unencrypted. Use https:// (or set Security:AllowInsecureHttpDestination=true for a test).";
         }
 
+        /// <summary>Host part of "host:port" or "mllp://host:port" (empty when malformed).</summary>
+        public static string HostOf(string address)
+        {
+            var a = address.Trim();
+            if (a.StartsWith("mllp://", StringComparison.OrdinalIgnoreCase)) a = a[7..];
+            var i = a.LastIndexOf(':');
+            return i > 0 ? a[..i].Trim() : "";
+        }
+
         public static string? CheckMllpDestination(IConfiguration cfg, string host, bool useTls)
         {
             var hostErr = CheckHost(host);
