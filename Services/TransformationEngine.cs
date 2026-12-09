@@ -1760,7 +1760,7 @@ namespace CareConnect.Services
                     // NOTE: \u (4 hex digits) is required for U+FFFE/U+FFFF. In .NET regex \x takes
                     // exactly 2 digits, so "\xFFFE" meant \xFF + the letters F and E, which stripped
                     // every capital E and F from the XML and renamed <DemographicEntity>.
-                    @"[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]",
+                    @"[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]",
                     "");
                 // #2-PARSE-DIAG: Verify parsed doc has DemographicEntity; if not, dump xmlSafe snippet
                 var parsedDoc = XDocument.Parse(xmlSafe);
