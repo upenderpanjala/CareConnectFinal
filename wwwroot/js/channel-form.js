@@ -31,7 +31,8 @@ function validateTab(idx){
         var portFld=document.getElementById('srcPort');
         var proto=srcProtoName()||'MLLP';
         var destUrl=(document.querySelector('[name="DestinationUrl"]')||{}).value||'';
-        var destProto=(document.querySelector('[name="DestProtocol"]')||{}).value||'';
+        var destProtoEl=document.querySelector('[name="DestProtocol"]');
+        var destProto=destProtoEl&&destProtoEl.options&&destProtoEl.selectedIndex>=0?destProtoEl.options[destProtoEl.selectedIndex].text:((destProtoEl||{}).value||'');
         if(clientSel&&!clientSel.value)errs.push('Please select a Client / Organisation.');
         if(nameFld&&!nameFld.value.trim())errs.push('Channel Name is required.');
         // BUG-025: Listen host required for network protocols
@@ -130,7 +131,7 @@ function testConn(){
     var urlEl=document.querySelector('[name="DestinationUrl"]');
     var protEl=document.querySelector('[name="DestProtocol"]');
     var url=(urlEl?urlEl.value:'').trim();
-    var proto=(protEl?protEl.value:'HttpPost').trim();
+    var proto=(protEl?((protEl.options&&protEl.selectedIndex>=0?protEl.options[protEl.selectedIndex].text:'')||protEl.value):'HttpPost').trim();
     if(!url){el.style.color='var(--red)';el.textContent='\u26a0 Destination URL is empty \u2014 enter a URL first.';return;}
     el.style.color='var(--muted)';el.textContent='Pinging\u2026';
     var tok=document.querySelector('input[name="__RequestVerificationToken"]');
