@@ -71,6 +71,22 @@ function autoDetect() {
     // Store for validateMappings toast
     window._inputKind = inputKind;
 
+    // Keep the FROM/TO direction in step with what was pasted, so HL7 in does not
+    // silently produce HL7 out. Only acts when the pasted kind disagrees with FROM.
+    try {
+        if (typeof _dirFrom !== 'undefined' && typeof setDirFrom === 'function') {
+            var wantFrom = inputKind === 'hl7' ? 'hl7v2' : inputKind === 'xml' ? 'xml' : null;
+            if (wantFrom && _dirFrom !== wantFrom) {
+                var fp = document.querySelector('#dir-from-btns .tf-dir-pill[data-from="' + wantFrom + '"]');
+                if (fp) setDirFrom(fp);
+                if (wantFrom === 'hl7v2' && (_dirTo === 'hl7v2' || _dirTo === 'xml')) {
+                    var tp = document.querySelector('#dir-to-btns .tf-dir-pill[data-to="fhir"]');
+                    if (tp) setDirTo(tp);
+                }
+            }
+        }
+    } catch (e) { /* direction sync is best-effort */ }
+
     // When HL7 input detected, parse which segments are present and update buttons
     if (inputKind === 'hl7') {
         var presentSegs = {};
