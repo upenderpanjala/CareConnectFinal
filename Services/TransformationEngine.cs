@@ -1555,13 +1555,25 @@ namespace CareConnect.Services
                 // ── FT1/DG1 (DFT) ────────────────────────────────────────────
                 var ft1SvcDate   = Field(ft1, 4);
                 var ft1TransType = Field(ft1, 7);
-                var ft1ProcCode  = FieldComp(ft1, 25, 1);
-                var ft1ProcDesc  = FieldComp(ft1, 25, 2);
+                // FT1-25 (procedure code) is often unused; the CPT/charge code normally travels in FT1-7.
+                var ft1ProcCode  = FieldComp(ft1, 25, 1).Length > 0 ? FieldComp(ft1, 25, 1) : FieldComp(ft1, 7, 1);
+                var ft1ProcDesc  = FieldComp(ft1, 25, 2).Length > 0 ? FieldComp(ft1, 25, 2) : FieldComp(ft1, 7, 2);
                 var ft1Units     = Field(ft1, 10);
                 var ft1Amount    = Field(ft1, 22);
                 var ft1Insurance = Field(ft1, 20);
-                var dg1Code      = FieldComp(dg1, 3, 1);
-                var dg1Desc      = FieldComp(dg1, 3, 2);
+                // DG1-3 is the diagnosis; some senders only populate FT1-19 (diagnosis code).
+                var dg1Code      = FieldComp(dg1, 3, 1).Length > 0 ? FieldComp(dg1, 3, 1) : FieldComp(ft1, 19, 1);
+                var dg1Desc      = FieldComp(dg1, 3, 2).Length > 0 ? FieldComp(dg1, 3, 2) : FieldComp(ft1, 19, 2);
+                // PV1 attending (PV1-7) and referring (PV1-8) providers, IN1 detail, for ProPM-shaped output
+                var attCode  = FieldComp(pv1, 7, 1); var attLn = FieldComp(pv1, 7, 2); var attFn = FieldComp(pv1, 7, 3);
+                var refPvCode= FieldComp(pv1, 8, 1); var refPvLn = FieldComp(pv1, 8, 2); var refPvFn = FieldComp(pv1, 8, 3);
+                var in1CoCode  = FieldComp(in1, 3, 1);
+                var in1CoName  = FieldComp(in1, 4, 1).Length > 0 ? FieldComp(in1, 4, 1) : Field(in1, 4);
+                var in1GrpName = Field(in1, 9);
+                var in1PlanTyp = Field(in1, 15);
+                var in1InsLn   = FieldComp(in1, 16, 1); var in1InsFn = FieldComp(in1, 16, 2);
+                var in1Rel     = Field(in1, 17);
+                var in1Policy  = Field(in1, 36);
                 var in1GroupNum  = Field(in1, 8);
                 var in1PlanName  = Field(in1, 4);
                 var in2SubGrpNum = Field(in2, 1);
@@ -1614,7 +1626,11 @@ namespace CareConnect.Services
                 xml.AppendLine($"        <Language>{Esc(lang)}</Language>");
                 xml.AppendLine($"        <MaritalStatus>{Esc(marital)}</MaritalStatus>");
                 xml.AppendLine($"        <SSN>{Esc(ssn)}</SSN>");
+                // ProPM-shaped address/phone: processors read Person/PersonAddress and Person/PersonPhoneNumber.
+                xml.AppendLine($"        <PersonAddress><StreetAddress1>{Esc(addr1)}</StreetAddress1><City>{Esc(city)}</City><State>{Esc(state)}</State><PostalCode>{Esc(zip)}</PostalCode></PersonAddress>");
+                if (!string.IsNullOrEmpty(phone)) xml.AppendLine($"        <PersonPhoneNumber><Number>{Esc(phone)}</Number></PersonPhoneNumber>");
                 xml.AppendLine("      </Person>");
+                xml.AppendLine($"      <PatientClass>{Esc(patClass)}</PatientClass>");
                 xml.AppendLine("      <Address>");
                 xml.AppendLine($"        <Address1>{Esc(addr1)}</Address1>");
                 xml.AppendLine($"        <City>{Esc(city)}</City>");
@@ -1632,6 +1648,10 @@ namespace CareConnect.Services
                 xml.AppendLine($"      <VisitNumber>{Esc(visitNum)}</VisitNumber>");
                 xml.AppendLine($"      <AttendingDoctor>{Esc(attendingDr)}</AttendingDoctor>");
                 xml.AppendLine("    </Visit>");
+                if (!string.IsNullOrEmpty(attCode) || !string.IsNullOrEmpty(attLn))
+                    xml.AppendLine($"    <Provider><ProviderAccount><ProviderCode>{Esc(attCode)}</ProviderCode></ProviderAccount><Person><PersonName><LastName>{Esc(attLn)}</LastName><FirstName>{Esc(attFn)}</FirstName></PersonName></Person></Provider>");
+                if (!string.IsNullOrEmpty(refPvCode) || !string.IsNullOrEmpty(refPvLn))
+                    xml.AppendLine($"    <ReferringProvider><ReferringProviderAccount><ReferringProviderCode>{Esc(refPvCode)}</ReferringProviderCode></ReferringProviderAccount><Person><PersonName><LastName>{Esc(refPvLn)}</LastName><FirstName>{Esc(refPvFn)}</FirstName></PersonName></Person></ReferringProvider>");
                 xml.AppendLine("    <Event>");
                 xml.AppendLine($"      <EventTypeCode>{Esc(evtType)}</EventTypeCode>");
                 xml.AppendLine($"      <EventDateTime>{Esc(evtTs)}</EventDateTime>");
@@ -1655,6 +1675,30 @@ namespace CareConnect.Services
                     xml.AppendLine("    </Guarantor>");
                 }
                 xml.AppendLine("  </DemographicEntity>");
+
+                // ProPM-shaped insurance: Coverage/IN1 builders read Mainroot/IN/Insurance.
+                if (in1 != null)
+                {
+                    xml.AppendLine("  <IN>");
+                    xml.AppendLine("    <Insurance>");
+                    xml.AppendLine($"      <InsuranceCompanyCode>{Esc(in1CoCode)}</InsuranceCompanyCode>");
+                    xml.AppendLine($"      <InsuranceCompanyName>{Esc(in1CoName)}</InsuranceCompanyName>");
+                    xml.AppendLine($"      <GroupNumber>{Esc(in1GroupNum)}</GroupNumber>");
+                    xml.AppendLine($"      <GroupName>{Esc(in1GrpName)}</GroupName>");
+                    xml.AppendLine($"      <PlanType>{Esc(in1PlanTyp)}</PlanType>");
+                    xml.AppendLine($"      <PolicyNumber>{Esc(string.IsNullOrEmpty(in1Policy) ? FieldComp(in1, 2, 1) : in1Policy)}</PolicyNumber>");
+                    xml.AppendLine($"      <RelationshiptoPatient>{Esc(in1Rel)}</RelationshiptoPatient>");
+                    xml.AppendLine($"      <Person><PersonName><LastName>{Esc(in1InsLn)}</LastName><FirstName>{Esc(in1InsFn)}</FirstName></PersonName></Person>");
+                    xml.AppendLine("    </Insurance>");
+                    xml.AppendLine("  </IN>");
+                }
+                if (gt1 != null)
+                {
+                    xml.AppendLine("  <Gurantor>");   // sic: ProPM spelling used by the engine
+                    xml.AppendLine($"    <GuarantorRelationship>{Esc(gt1Rel)}</GuarantorRelationship>");
+                    xml.AppendLine($"    <Person><PersonName><LastName>{Esc(gt1LName)}</LastName><FirstName>{Esc(gt1FName)}</FirstName></PersonName></Person>");
+                    xml.AppendLine("  </Gurantor>");
+                }
 
                 // Observations (OBX segments)
                 if (obxs.Count > 0)
@@ -1730,6 +1774,15 @@ namespace CareConnect.Services
                 if (ft1 != null || dg1 != null)
                 {
                     xml.AppendLine("  <Billing>");
+                    // Flat ProPM-shaped children read by the Claim/SQL builders.
+                    xml.AppendLine($"    <PostingDate>{Esc(ft1SvcDate)}</PostingDate>");
+                    xml.AppendLine($"    <TransactionCode>{Esc(ft1ProcCode)}</TransactionCode>");
+                    xml.AppendLine($"    <TransactionType>{Esc(ft1TransType)}</TransactionType>");
+                    xml.AppendLine($"    <TransactionQuantity>{Esc(ft1Units)}</TransactionQuantity>");
+                    xml.AppendLine($"    <TransactionAmount>{Esc(ft1Amount)}</TransactionAmount>");
+                    xml.AppendLine($"    <ProcedureCode>{Esc(ft1ProcCode)}</ProcedureCode>");
+                    xml.AppendLine($"    <ICD10DiagnosisCodeIdentifier>{Esc(dg1Code)}</ICD10DiagnosisCodeIdentifier>");
+                    xml.AppendLine($"    <ICD10DiagnosisCodeText>{Esc(dg1Desc)}</ICD10DiagnosisCodeText>");
                     if (ft1 != null)
                     {
                         xml.AppendLine("    <Transaction>");
