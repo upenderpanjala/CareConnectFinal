@@ -183,6 +183,10 @@ namespace CareConnect.Models
         public int MllpMaxConnections { get; set; } = 0;        // 0 = unlimited
         public int MllpIdleTimeoutSeconds { get; set; } = 0;    // 0 = never drop idle connections
 
+        // ── Outbound MLLP (DestProtocol == MLLP, DestinationUrl = host:port) ──
+        public bool MllpDestUseTls { get; set; } = false;          // send over TLS
+        public bool MllpDestSkipCertCheck { get; set; } = false;   // TEST ONLY: accept any server certificate
+
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]
         public string? ComplianceAlertEmail { get; set; }

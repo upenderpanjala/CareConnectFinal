@@ -3580,6 +3580,26 @@ WHEN NOT MATCHED THEN
                     }
                 }
 
+                // Outbound MLLP delivery (host:port, optional TLS). Failures use the same
+                // "Delivery error:" / "Delivery failed" prefixes so retry + Monitoring react to them.
+                if (channelId > 0 && !string.IsNullOrWhiteSpace(channel.DestinationUrl)
+                    && channel.DestProtocol == TransportProtocol.MLLP)
+                {
+                    if (outputFormat != "HL7v2")
+                    {
+                        result.DeliveryStatus = "Delivery failed — an MLLP destination carries HL7 v2 only; set the channel Output format to HL7 v2.";
+                    }
+                    else
+                    {
+                        var sent = await MllpClientSender.SendAsync(
+                            channel.DestinationUrl, result.Output ?? "",
+                            channel.MllpDestUseTls, channel.MllpDestSkipCertCheck, 30);
+                        result.DeliveryStatus = sent.Ok
+                            ? $"Delivered to {channel.DestinationUrl} via MLLP{(channel.MllpDestUseTls ? "+TLS" : "")} — {sent.Detail}"
+                            : $"Delivery failed — {sent.Detail}";
+                    }
+                }
+
                 // BUG-04/BUG-06-FIX: For HL7 v2 input, Hl7XmlNormalize maps MSH-10→MessageControlId
                 // and PID-3→AccountNumber. If those are still empty (custom parser), fall back to raw paths.
                 var hdrCtrl = XmlTemplateParser.GetValue(doc,"MessageHeader/MessageControlId");

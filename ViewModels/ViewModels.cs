@@ -257,6 +257,10 @@ namespace CareConnect.ViewModels
         public int MllpMaxConnections { get; set; }
         [Range(0,86400), Display(Name="Idle timeout (seconds)")]
         public int MllpIdleTimeoutSeconds { get; set; }
+        [Display(Name="Send over TLS")]
+        public bool MllpDestUseTls { get; set; }
+        [Display(Name="Skip server certificate check (test only)")]
+        public bool MllpDestSkipCertCheck { get; set; }
 
         [MaxLength(500), Display(Name="Remote Error Path")]
         public string? SftpErrorPath { get; set; }

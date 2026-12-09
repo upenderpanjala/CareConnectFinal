@@ -289,6 +289,11 @@
             <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
             <div class="chf"><label asp-for="DestProtocol"></label><select asp-for="DestProtocol" asp-items="Html.GetEnumSelectList<TransportProtocol>()"></select></div>
             <div class="chf"><label asp-for="DestinationUrl"></label><input asp-for="DestinationUrl" placeholder="https://fhir.server.io/api"/><span asp-validation-for="DestinationUrl" class="chf-err"></span></div>
+            <div class="chf" id="mllp-dest-opts">
+                <div class="chf-hint">For an <strong>MLLP</strong> destination: enter <code>host:port</code> above and set Output format to HL7 v2. Each message is sent and the remote ACK is checked.</div>
+                <label><input asp-for="MllpDestUseTls" type="checkbox"/> Send over TLS (recommended for any public port)</label>
+                <label><input asp-for="MllpDestSkipCertCheck" type="checkbox"/> Skip server certificate check &mdash; <strong>test only</strong></label>
+            </div>
             <div class="ch-2col">
                 <div class="chf"><label>TLS version</label><select><option>TLS 1.2</option><option selected="selected">TLS 1.3</option></select></div>
                 <div class="chf"><label>Encoding</label><select><option selected="selected">ISO-8859-1</option><option>UTF-8</option><option>ASCII</option></select></div>

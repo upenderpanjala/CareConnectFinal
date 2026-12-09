@@ -549,6 +549,8 @@ namespace CareConnect.Data
                 ("MllpCertPassword",       "NVARCHAR(500)  NULL",        "TEXT"),
                 ("MllpMaxConnections",     "INT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
                 ("MllpIdleTimeoutSeconds", "INT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
+                ("MllpDestUseTls",         "BIT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
+                ("MllpDestSkipCertCheck",  "BIT NOT NULL DEFAULT 0",     "INTEGER NOT NULL DEFAULT 0"),
             };
             foreach (var (col, sqlServerType, sqliteType) in columns)
             {

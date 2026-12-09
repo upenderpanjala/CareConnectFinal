@@ -407,6 +407,8 @@ namespace CareConnect.Controllers
             if (!string.IsNullOrWhiteSpace(vm.MllpCertPassword)) ch.MllpCertPassword = vm.MllpCertPassword;
             ch.MllpMaxConnections      = Math.Max(0, vm.MllpMaxConnections);
             ch.MllpIdleTimeoutSeconds  = Math.Max(0, vm.MllpIdleTimeoutSeconds);
+            ch.MllpDestUseTls          = vm.MllpDestUseTls;
+            ch.MllpDestSkipCertCheck   = vm.MllpDestSkipCertCheck;
             // M-19: sender validation
             ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
             ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
@@ -445,6 +447,8 @@ namespace CareConnect.Controllers
             MllpCertPath           = ch.MllpCertPath,
             MllpMaxConnections     = ch.MllpMaxConnections,
             MllpIdleTimeoutSeconds = ch.MllpIdleTimeoutSeconds,
+            MllpDestUseTls         = ch.MllpDestUseTls,
+            MllpDestSkipCertCheck  = ch.MllpDestSkipCertCheck,
             // M-19: sender validation
             AllowedSendingApplication = ch.AllowedSendingApplication,
             AllowedSendingFacility    = ch.AllowedSendingFacility,
