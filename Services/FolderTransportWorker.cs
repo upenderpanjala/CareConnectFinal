@@ -35,14 +35,19 @@ namespace CareConnect.Services
 
         public FolderTransportWorker(
             IServiceScopeFactory scopeFactory,
-            ILogger<FolderTransportWorker> log)
+            ILogger<FolderTransportWorker> log,
+            Microsoft.Extensions.Configuration.IConfiguration config)
         {
             _scopeFactory = scopeFactory;
             _log = log;
+            _enabled = TransportSwitches.IsEnabled(config, "Folder");
         }
+
+        private readonly bool _enabled;
 
         protected override async Task ExecuteAsync(CancellationToken ct)
         {
+            if (!_enabled) { _log.LogInformation("FolderTransportWorker disabled (Transports:Folder:Enabled=false)."); return; }
             _log.LogInformation("FolderTransportWorker started.");
 
             while (!ct.IsCancellationRequested)

@@ -80,6 +80,9 @@ namespace CareConnect.Controllers
         {
             ViewData["Title"] = "New Channel";
 
+            var transportOffNew = TransportSwitches.CheckSource(_cfg, vm.SourceProtocol);
+            if (transportOffNew != null) ModelState.AddModelError("SourceProtocol", transportOffNew);
+
             // AUTHZ-01: non-SuperAdmin can only create channels for their own client
             var callerCid = await ClientIdAsync();
             if (callerCid.HasValue)
@@ -184,6 +187,9 @@ namespace CareConnect.Controllers
         public async Task<IActionResult> Edit(ChannelVm vm)
         {
             ViewData["Title"] = "Edit Channel";
+
+            var transportOff = TransportSwitches.CheckSource(_cfg, vm.SourceProtocol);
+            if (transportOff != null) ModelState.AddModelError("SourceProtocol", transportOff);
 
             // TC-030: Port range
             if (vm.SourcePort < 1 || vm.SourcePort > 65535)

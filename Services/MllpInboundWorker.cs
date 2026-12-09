@@ -40,6 +40,7 @@ namespace CareConnect.Services
         private readonly IServiceScopeFactory       _scopeFactory;
         private readonly ILogger<MllpInboundWorker> _log;
         private readonly IPAddress _bind;
+        private readonly bool _enabled;
 
         // channelId → (TcpListener, port, CancellationTokenSource for that listener loop)
         private sealed class ListenerState
@@ -97,12 +98,14 @@ namespace CareConnect.Services
         {
             var addr = config["Mllp:BindAddress"];
             _bind = IPAddress.TryParse(addr, out var ip) ? ip : IPAddress.Any;
+            _enabled = TransportSwitches.IsEnabled(config, "Mllp");
             _scopeFactory = scopeFactory;
             _log          = log;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            if (!_enabled) { _log.LogInformation("MllpInboundWorker disabled (Transports:Mllp:Enabled=false)."); return; }
             _log.LogInformation("MllpInboundWorker started.");
             while (!stoppingToken.IsCancellationRequested)
             {

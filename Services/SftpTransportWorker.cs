@@ -41,14 +41,19 @@ namespace CareConnect.Services
 
         public SftpTransportWorker(
             IServiceScopeFactory         scopeFactory,
-            ILogger<SftpTransportWorker> log)
+            ILogger<SftpTransportWorker> log,
+            Microsoft.Extensions.Configuration.IConfiguration config)
         {
             _scopeFactory = scopeFactory;
             _log          = log;
+            _enabled      = TransportSwitches.IsEnabled(config, "Sftp");
         }
+
+        private readonly bool _enabled;
 
         protected override async Task ExecuteAsync(CancellationToken ct)
         {
+            if (!_enabled) { _log.LogInformation("SftpTransportWorker disabled (Transports:Sftp:Enabled=false)."); return; }
             _log.LogInformation("SftpTransportWorker started.");
 
             while (!ct.IsCancellationRequested)

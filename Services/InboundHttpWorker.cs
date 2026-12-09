@@ -42,15 +42,20 @@ namespace CareConnect.Services
         public InboundHttpWorker(
             IServiceScopeFactory            scopeFactory,
             ILogger<InboundHttpWorker>      log,
-            IOptions<InboundStorageOptions> storageOptions)
+            IOptions<InboundStorageOptions> storageOptions,
+            Microsoft.Extensions.Configuration.IConfiguration config)
         {
+            _enabled = TransportSwitches.IsEnabled(config, "Http");
             _scopeFactory = scopeFactory;
             _log          = log;
             _storageOpts  = storageOptions.Value;
         }
 
+        private readonly bool _enabled;
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            if (!_enabled) { _log.LogInformation("InboundHttpWorker disabled (Transports:Http:Enabled=false)."); return; }
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
