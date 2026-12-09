@@ -1262,6 +1262,23 @@ loadSampleInput = function() {
             var h = document.createElement('div'); h.style.cssText = 'margin-top:6px;color:#FCA5A5';
             h.textContent = badCount + ' mapping row(s) marked red. Pick the right node from the dropdown in the "Your XML path" box.';
             el.appendChild(h);
+            var bar = document.createElement('div'); bar.style.cssText = 'margin-top:8px;display:flex;gap:8px;flex-wrap:wrap';
+            var mk = function (label, fn) {
+                var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+                b.style.cssText = 'background:#7F1D1D;border:1px solid #F87171;color:#FEE2E2;border-radius:6px;padding:5px 10px;cursor:pointer;font:600 12px system-ui,sans-serif';
+                b.onclick = fn; bar.appendChild(b);
+            };
+            mk('Go to first problem', function () {
+                var r = document.querySelector('#map-rows .tf-client-input[style*="239, 68, 68"], #map-rows .tf-client-input[style*="EF4444"]');
+                if (r) { r.scrollIntoView({ block: 'center', inline: 'center' }); r.focus(); r.select(); }
+            });
+            mk('Auto-map from my XML', function () {
+                var mapBtn = Array.prototype.slice.call(document.querySelectorAll('button')).filter(function (x) {
+                    return /Map/.test(x.textContent) && !/Save|Mapping|Mappings/.test(x.textContent);
+                })[0];
+                if (mapBtn) { mapBtn.click(); setTimeout(function () { var n = window.tfHighlightBadMappings(msg); if (n) window.tfShowAlert(msg, n); else { var a = document.getElementById('tf-alert'); if (a) a.remove(); } }, 600); }
+            });
+            el.appendChild(bar);
         }
         return el;
     };
