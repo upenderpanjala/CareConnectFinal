@@ -1586,6 +1586,11 @@ namespace CareConnect.Services
                 var stfCity      = FieldComp(stf, 11, 3);
                 var stfState     = FieldComp(stf, 11, 4);
                 var stfZip       = FieldComp(stf, 11, 5);
+                var stfSex       = Field(stf, 5);
+                var stfBirth     = Field(stf, 6);
+                var stfActive    = Field(stf, 7);
+                var stfDeptCd    = FieldComp(stf, 8, 1);
+                var stfSvcCd     = FieldComp(stf, 9, 1);
 
                 // ── FT1/DG1 (DFT) ────────────────────────────────────────────
                 var ft1SvcDate   = Field(ft1, 4);
@@ -1649,7 +1654,7 @@ namespace CareConnect.Services
                 var patAcct18 = acctNum18.Length > 0 ? acctNum18 : mrn;
                 // #2-DIAG: If mrn or lname is empty after all extraction attempts, embed the raw PID XML
                 // in the exception so the caller can see exactly what Hl7v2ToXml produced for PID.
-                if (string.IsNullOrEmpty(mrn) || string.IsNullOrEmpty(lname))
+                if ((string.IsNullOrEmpty(mrn) || string.IsNullOrEmpty(lname)) && stf == null && pra == null)
                 {
                     var pidXml = pid == null ? "<PID element missing from HL7Message root>"
                                              : pid.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
@@ -1811,6 +1816,17 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <State>{Esc(stfState)}</State>");
                     xml.AppendLine($"    <ZipCode>{Esc(stfZip)}</ZipCode>");
                     xml.AppendLine("  </StaffMember>");
+                    // ProcessMFN reads root-level ReferringProvider/... (ProPM shape)
+                    xml.AppendLine("  <ReferringProvider>");
+                    xml.AppendLine($"    <ReferringProviderAccount><ReferringProviderCode>{Esc(stfId)}</ReferringProviderCode></ReferringProviderAccount>");
+                    xml.AppendLine("    <Person>");
+                    xml.AppendLine($"      <PersonName><LastName>{Esc(stfLname)}</LastName><FirstName>{Esc(stfFname)}</FirstName><MiddleName>{Esc(FieldComp(stf, 3, 3))}</MiddleName></PersonName>");
+                    xml.AppendLine($"      <Gender>{Esc(stfSex)}</Gender><DateOfBirth>{Esc(stfBirth)}</DateOfBirth><Status>{Esc(stfActive)}</Status>");
+                    xml.AppendLine($"      <Department>{Esc(stfDeptCd)}</Department><Service>{Esc(stfSvcCd)}</Service>");
+                    xml.AppendLine($"      <PersonPhoneNumber><Number>{Esc(stfPhone)}</Number></PersonPhoneNumber>");
+                    xml.AppendLine($"      <PersonAddress><StreetAddress1>{Esc(stfAddr1)}</StreetAddress1><City>{Esc(stfCity)}</City><State>{Esc(stfState)}</State><PostalCode>{Esc(stfZip)}</PostalCode></PersonAddress>");
+                    xml.AppendLine("    </Person>");
+                    xml.AppendLine("  </ReferringProvider>");
                 }
 
                 // Billing (DFT)
