@@ -71,6 +71,32 @@ namespace CareConnect.Services
         /// Only mapped fields are written; unmapped fields are omitted.
         /// The result is a valid ProPM <Mainroot> document the engine can process directly.
         /// </summary>
+        private static XElement? GetElement(XDocument d, string path)
+        {
+            var cur = d.Root;
+            foreach (var rawPart in path.Split('/'))
+            {
+                if (cur == null) return null;
+                var m = Regex.Match(rawPart, @"^(.+)\[(\d+)\]$");
+                var tag = m.Success ? m.Groups[1].Value : rawPart;
+                var idx = m.Success ? int.Parse(m.Groups[2].Value) - 1 : 0;
+                var els = cur.Elements(tag).ToList();
+                if (!els.Any()) return null;
+                cur = els.Count > idx ? els[idx] : els[0];
+            }
+            return cur;
+        }
+
+        private static XElement GetOrCreateChild(XElement parent, string part)
+        {
+            var m = Regex.Match(part, @"^(.+)\[(\d+)\]$");
+            var tag = m.Success ? m.Groups[1].Value : part;
+            var n = m.Success ? int.Parse(m.Groups[2].Value) : 1;
+            var els = parent.Elements(tag).ToList();
+            while (els.Count < n) { var e = new XElement(tag); parent.Add(e); els.Add(e); }
+            return els[n - 1];
+        }
+
         public static XDocument RewriteClientXmlToProPM(XDocument clientDoc, Dictionary<string, string> mappings)
         {
             var root = new XElement("Mainroot");
@@ -79,30 +105,34 @@ namespace CareConnect.Services
                 var propmPath  = kv.Key.Trim();    // e.g. DemographicEntity/Patient/Person/MedicalRecordNumber
                 var clientPath = kv.Value.Trim();  // e.g. Patient/MRN
                 if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
-                // Skip loop-path placeholders ([n]) or ellipsis placeholders (...)
-                if (clientPath.Contains('[') || propmPath.Contains('[')) continue;
+                // Skip non-numeric loop placeholders ([n]) and ellipsis placeholders (...); numeric [1] indexes are valid
+                var badIdx = new System.Text.RegularExpressions.Regex(@"\[(?!\d+\])[^\]]*\]");
+                if (badIdx.IsMatch(clientPath) || badIdx.IsMatch(propmPath)) continue;
                 if (clientPath.Contains("...") || propmPath.Contains("...")) continue;
                 // Skip HL7 segment.field refs (e.g. PID.5, MSH.3) — not valid XML paths
                 if (System.Text.RegularExpressions.Regex.IsMatch(clientPath, @"^[A-Z]{2,3}\.\d+")) continue;
 
-                // Read value from client XML using their path
-                var value = GetValue(clientDoc, clientPath);
+                // Read value from client XML using their path. Only leaf elements count:
+                // auto-map can point at a parent node when the field is absent, and a parent's
+                // Value is the concatenated text of all its children.
+                var srcEl = GetElement(clientDoc, clientPath);
+                if (srcEl == null || srcEl.HasElements) continue;
+                var value = srcEl.Value.Trim();
                 if (string.IsNullOrEmpty(value)) continue;
 
-                // Write into ProPM structure, creating intermediate elements as needed
+                // Write into ProPM structure, creating intermediate elements as needed (supports Tag[n])
                 var parts = propmPath.Split('/');
                 XElement cur = root;
                 for (int i = 0; i < parts.Length - 1; i++)
-                {
-                    var existing = cur.Element(parts[i]);
-                    if (existing == null) { existing = new XElement(parts[i]); cur.Add(existing); }
-                    cur = existing;
-                }
-                // Set leaf value — if element exists, overwrite; otherwise create
-                var leaf = cur.Element(parts[^1]);
-                if (leaf == null) cur.Add(new XElement(parts[^1], value));
-                else leaf.Value = value;
+                    cur = GetOrCreateChild(cur, parts[i]);
+                var leaf = GetOrCreateChild(cur, parts[^1]);
+                leaf.Value = value;
             }
+            // Client XML that is already ProPM-shaped: carry repeating blocks that have no flat mapping rows.
+            if (clientDoc.Root?.Name.LocalName == "Mainroot")
+                foreach (var blk in new[]{"IN","Gurantor","Billing"})
+                    if (root.Element(blk) == null)
+                        foreach (var e in clientDoc.Root.Elements(blk)) root.Add(new XElement(e));
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         }
 
