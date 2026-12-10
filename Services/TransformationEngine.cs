@@ -1549,7 +1549,17 @@ namespace CareConnect.Services
                 var city     = FieldComp(pid, 11, 3);
                 var state    = FieldComp(pid, 11, 4);
                 var zip      = FieldComp(pid, 11, 5);
-                var phone    = Field(pid, 13);
+                // PID-13 (XTN): classic senders put the formatted number in XTN.1; newer ones use
+                // XTN.6 (area code) + XTN.7 (local number). Support both.
+                var phone    = FieldComp(pid, 13, 1);
+                if (string.IsNullOrEmpty(phone))
+                {
+                    var xtnArea  = FieldComp(pid, 13, 6);
+                    var xtnLocal = FieldComp(pid, 13, 7);
+                    if (!string.IsNullOrEmpty(xtnLocal)) phone = string.IsNullOrEmpty(xtnArea) ? xtnLocal : xtnArea + "-" + xtnLocal;
+                }
+                if (string.IsNullOrEmpty(phone)) phone = Field(pid, 13);
+                var pidMiddle = FieldComp(pid, 5, 3);
                 // #4: PID-18 is the visit/account number (distinct from PID-3 MRN).
                 // Extract it here so ProcessORU and ProcessADT can expose separate MRN and AccountNumber fields.
                 var acctNum18 = FieldComp(pid, 18, 1).Length > 0 ? FieldComp(pid, 18, 1) : Field(pid, 18);
@@ -1690,7 +1700,7 @@ namespace CareConnect.Services
                 }
                 xml.AppendLine($"      <Account><AccountNumber>{Esc(mrn)}</AccountNumber><PatientAccountNumber>{Esc(patAcct18)}</PatientAccountNumber><VisitAccountNumber>{Esc(visitNum)}</VisitAccountNumber></Account>");
                 xml.AppendLine("      <Person>");
-                xml.AppendLine($"        <PersonName><LastName>{Esc(lname)}</LastName><FirstName>{Esc(fname)}</FirstName></PersonName>");
+                xml.AppendLine($"        <PersonName><LastName>{Esc(lname)}</LastName><FirstName>{Esc(fname)}</FirstName><MiddleName>{Esc(pidMiddle)}</MiddleName></PersonName>");
                 xml.AppendLine($"        <DateOfBirth>{Esc(dob)}</DateOfBirth>");
                 xml.AppendLine($"        <Gender>{Esc(sex)}</Gender>");
                 xml.AppendLine($"        <Race>{Esc(race)}</Race>");
@@ -2815,7 +2825,8 @@ WHEN NOT MATCHED THEN
                     }, request = new{ method="PUT", url=$"Organization/{orgId}" }, fullUrl=$"urn:uuid:{orgGuid}" },
 
                     // FHIR-04: build Patient resource with telecom only when present (FHIR forbids null array values)
-                    BuildPatientEntry(acct, fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList),
+                    BuildPatientEntry(acct, fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList,
+                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/MaritalStatus") : ""),
 
                     // FHIR-05: Practitioner resource referenced by Encounter.participant
                     new { resource = new {
@@ -2942,7 +2953,7 @@ WHEN NOT MATCHED THEN
             string lname, string fname, string mname,
             string fhirG, string fhirD,
             string st1, string city, string state, string zip,
-            List<object> telecomList)
+            List<object> telecomList, string marital = "")
         {
             var identifier = new[]{ new{
                 use="usual",
@@ -2958,11 +2969,17 @@ WHEN NOT MATCHED THEN
             if (string.IsNullOrEmpty(facSlug)) facSlug = "unknown";
             var patId   = $"{facSlug}-{acct}";
             var request  = new{ method="PUT", url=$"Patient/{patId}" };
-            object resource;
-            if (telecomList.Count > 0)
-                resource = new{ resourceType="Patient", id=patId, identifier, name, gender=fhirG, birthDate=fhirD, address, telecom=telecomList.ToArray() };
-            else
-                resource = new{ resourceType="Patient", id=patId, identifier, name, gender=fhirG, birthDate=fhirD, address };
+            // Build as a dictionary so absent optional properties are omitted entirely (FHIR forbids nulls).
+            var res = new Dictionary<string, object?>
+            {
+                ["resourceType"] = "Patient", ["id"] = patId, ["identifier"] = identifier,
+                ["name"] = name, ["gender"] = fhirG, ["birthDate"] = fhirD
+            };
+            if (address != null) res["address"] = address;
+            if (telecomList.Count > 0) res["telecom"] = telecomList.ToArray();
+            if (!string.IsNullOrEmpty(marital))
+                res["maritalStatus"] = new{ coding = new[]{ new{ system = "http://terminology.hl7.org/CodeSystem/v3-MaritalStatus", code = marital } } };
+            object resource = res;
             return new{ resource, request, fullUrl=$"urn:uuid:{patGuid}" };
         }
 
