@@ -494,6 +494,15 @@ document.addEventListener('DOMContentLoaded', function() {
     };
     // Render initial segments for default type (ADT)
     renderSegButtons('ADT');
+    // When a channel is selected, start with its configured output format (same in the menu page and the channel tab)
+    var _chOut = '@(Model != null ? Model.OutputFormat.ToString() : "")';
+    var _chMap = { FHIRR4: 'fhir', HL7v2: 'hl7v2', JSON: 'json', SQL: 'sql' };
+    if (_chMap[_chOut]) {
+        _dirTo = _chMap[_chOut];
+        document.querySelectorAll('#dir-to-btns .tf-dir-pill').forEach(function (p) {
+            p.classList.toggle('on', p.dataset.to === _dirTo);
+        });
+    }
     // Apply initial direction (hides the redundant input-fmt-bar immediately)
     _applyDirection();
 });
