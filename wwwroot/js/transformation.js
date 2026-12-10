@@ -626,6 +626,7 @@ function runOnChannel() {
             outEl.textContent = (data.output || data.errorMessage || '').replace(/\r/g, '\n');
             outEl.style.color = data.success ? '#E2E8F0' : '#FCA5A5';
         }
+        var op = document.getElementById('output-panel'); if (op && op.scrollIntoView) op.scrollIntoView({behavior:'smooth', block:'nearest'});
         var sc = document.getElementById('tf-status');
         if (sc) { sc.textContent = data.success ? '\u2713 OK' : '\u2717 Error'; sc.className = 'tf-badge ' + (data.success ? 'tf-badge-green' : 'tf-badge-red'); sc.style.display = ''; }
         var cb = document.getElementById('copy-out-btn'); if (cb) cb.style.display = data.success ? '' : 'none';

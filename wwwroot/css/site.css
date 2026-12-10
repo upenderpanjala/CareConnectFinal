@@ -335,7 +335,7 @@ img { display: block; }
 /* ── STAT ROW ───────────────────────────────────────────── */
 .stat-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 1rem;
   margin-bottom: 1.5rem;
 }
