@@ -104,6 +104,7 @@ public class MessageRetryWorker : BackgroundService
             if (msg.RetryCount >= maxRetries)
             {
                 msg.Status       = MessageStatus.DeadLetter;
+                msg.OutputPayload = null;
                 msg.ErrorMessage = $"Dead-lettered after {msg.RetryCount} retry attempt(s). Last error: {msg.ErrorMessage}";
                 _log.LogWarning(
                     "MessageRetryWorker: message {MsgId} on channel {ChannelId} moved to DeadLetter after {Count} retries.",
@@ -126,6 +127,18 @@ public class MessageRetryWorker : BackgroundService
             var nextRetryAt = (msg.DeliveredAt ?? msg.ReceivedAt).AddSeconds(delaySeconds);
             if (DateTime.UtcNow < nextRetryAt) continue;
 
+            // The real output is kept (encrypted) while delivery fails. Without it there is nothing to
+            // send, and an empty probe must never be reported as "Delivered".
+            var secrets = scope.ServiceProvider.GetRequiredService<SecretProtector>();
+            var storedOutput = secrets.Unprotect(msg.OutputPayload);
+            if (string.IsNullOrEmpty(storedOutput))
+            {
+                msg.Status       = MessageStatus.DeadLetter;
+                msg.ErrorMessage = $"Cannot retry: the transformed output was not stored for this message. Last error: {msg.ErrorMessage}";
+                try { await db.SaveChangesAsync(ct); } catch { /* non-fatal */ }
+                continue;
+            }
+
             // Attempt re-delivery
             msg.RetryCount++;
             string? newError = null;
@@ -133,25 +146,16 @@ public class MessageRetryWorker : BackgroundService
             try
             {
                 var http = _httpFactory.CreateClient("CareConnectOutbound");
-                // We re-send the last stored output — if that's not available, we can only
-                // signal that we tried. For now we re-attempt an HTTP POST to the destination.
-                // A production implementation would store the output payload; here we re-POST
-                // a probe request if the payload is not stored, to at least confirm connectivity.
-                var payload  = string.Empty; // Output payload not persisted in MessageLog
-                var mediaType = "text/plain";
-                using var content = new System.Net.Http.StringContent(payload, System.Text.Encoding.UTF8, mediaType);
-
-                System.Net.Http.HttpResponseMessage response;
-                if (channel.DestProtocol == TransportProtocol.HttpGet)
-                    response = await http.GetAsync(channel.DestinationUrl, ct);
-                else
-                    response = await http.PostAsync(channel.DestinationUrl, content, ct);
+                using var retryReq = HttpDelivery.Build(channel, storedOutput, channel.OutputFormat.ToString(),
+                                                        secrets.Unprotect(channel.DestHttpAuthToken));
+                var response = await http.SendAsync(retryReq, ct);
 
                 if (response.IsSuccessStatusCode)
                 {
                     msg.Status      = MessageStatus.Delivered;
                     msg.DeliveredAt = DateTime.UtcNow;
                     msg.ErrorMessage = null;
+                    msg.OutputPayload = null;   // delivered: drop the stored copy
                     _log.LogInformation(
                         "MessageRetryWorker: message {MsgId} on channel {ChannelId} delivered on retry {Count}.",
                         msg.MessageId, msg.ChannelId, msg.RetryCount);
@@ -178,6 +182,7 @@ public class MessageRetryWorker : BackgroundService
             if (msg.Status == MessageStatus.Failed && msg.RetryCount >= maxRetries)
             {
                 msg.Status       = MessageStatus.DeadLetter;
+                msg.OutputPayload = null;   // minimise stored PHI once we stop retrying
                 msg.ErrorMessage = $"Dead-lettered after {msg.RetryCount} retry attempt(s). Last error: {newError}";
                 _log.LogWarning(
                     "MessageRetryWorker: message {MsgId} on channel {ChannelId} moved to DeadLetter.",

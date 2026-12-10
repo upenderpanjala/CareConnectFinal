@@ -123,6 +123,7 @@ namespace CareConnect.Data
             await ApplySftpTransportMigrationAsync(db);
             await ApplyMllpHardeningMigrationAsync(db);
             await WidenSftpKeyColumnAsync(db);
+            await ApplyRetryPayloadMigrationAsync(db);
 
             // Demo channel seeding disabled — production mode, no dummy channels
             // await ApplyDemoChannelsMigrationAsync(db);
@@ -579,6 +580,22 @@ namespace CareConnect.Data
                         ex.Message.Contains("already exists",          StringComparison.OrdinalIgnoreCase);
                     if (!alreadyExists) throw;
                 }
+            }
+        }
+
+        private static async Task ApplyRetryPayloadMigrationAsync(AppDbContext db)
+        {
+            bool isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+            var sql = isSqlite
+                ? "ALTER TABLE \"MessageLogs\" ADD COLUMN \"OutputPayload\" TEXT NULL;"
+                : "ALTER TABLE [MessageLogs] ADD [OutputPayload] NVARCHAR(MAX) NULL;";
+            try { await db.Database.ExecuteSqlRawAsync(sql); }
+            catch (Exception ex)
+            {
+                bool exists = ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase) ||
+                              ex.Message.Contains("Column names in each table must be unique", StringComparison.OrdinalIgnoreCase) ||
+                              ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase);
+                if (!exists) throw;
             }
         }
 

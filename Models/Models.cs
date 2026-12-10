@@ -281,6 +281,8 @@ namespace CareConnect.Models
 
         [MaxLength(2000)] public string? ErrorMessage { get; set; }
         [MaxLength(8000)] public string? RawMessage { get; set; }
+        /// <summary>Encrypted output kept ONLY while an HTTP delivery is failing, so a retry sends the real message. Cleared on success / dead-letter.</summary>
+        public string? OutputPayload { get; set; }
 
         public DateTime ReceivedAt { get; set; } = DateTime.UtcNow;
         public DateTime? DeliveredAt { get; set; }

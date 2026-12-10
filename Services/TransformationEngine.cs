@@ -3708,6 +3708,9 @@ WHEN NOT MATCHED THEN
                         SendingFacility=hdr.Fac ?? "", PatientMRN=auditMrn,
                         Status=msgStatus, LatencyMs=(int)sw.ElapsedMilliseconds,
                         ErrorMessage=deliveryFailed ? result.DeliveryStatus : null,
+                        OutputPayload = deliveryFailed && !string.IsNullOrEmpty(result.Output) &&
+                                        (channel.DestProtocol == TransportProtocol.HttpPost || channel.DestProtocol == TransportProtocol.HttpGet)
+                                        ? _secrets.Protect(result.Output) : null,
                         ReceivedAt=DateTime.UtcNow, DeliveredAt=delAt,
                         RetryCount=0
                     });
