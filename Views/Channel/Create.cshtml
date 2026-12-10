@@ -7,7 +7,7 @@
     <div>
         <a href="/Channel" class="back-link">&#x2190; Channels</a>
         <div class="fph-title">New Channel</div>
-        <div class="fph-sub">Transport &middot; Routing &middot; Retry &middot; Compliance &middot; Transformation</div>
+        <div class="fph-sub">Transport &middot; Retry &middot; Compliance &middot; Transformation</div>
     </div>
     <span class="badge @(Model.Status==ChannelStatus.Active?"badge-green":Model.Status==ChannelStatus.Error?"badge-red":Model.Status==ChannelStatus.Running?"badge-blue":Model.Status==ChannelStatus.Processing?"badge-cyan":Model.Status==ChannelStatus.Inactive||Model.Status==ChannelStatus.Retry?"badge-orange":"badge-muted")">@(Model.Status == ChannelStatus.Draft ? "Draft" : Model.Status.ToString())</span>
 </div>

@@ -4,7 +4,7 @@
    ================================================================= */
 
 /* ── Tabs ─────────────────────────────────────────────── */
-var TABS=['transport','routing','retry','compliance','transform'],curTab=0;
+var TABS=['transport','retry','compliance','transform'],curTab=0;
 document.querySelectorAll('.chtab-btn').forEach(function(b){b.addEventListener('click',function(){swTab(b.dataset.tab);});});
 /* channel-form.js is also loaded by the Transformation page — guard channel-only code */
 function swTab(name){
@@ -56,7 +56,7 @@ function validateTab(idx){
             var du2=((document.querySelector('[name="DestinationUrl"]')||{}).value||'').trim();
             if(du2&&!window.ccTest.dst)errs.push('Click "Test destination" and get a green result before continuing (or clear the destination if this channel has none).');
         }
-    }else if(idx===2){
+    }else if(idx===1){
         // Retry tab — BUG-026: MaxRetries <= 20, BUG-027: MaxDelay >= InitialDelay
         var maxR=parseInt((document.getElementById('max-retries')||{}).value);
         var initD=parseInt((document.getElementById('init-delay')||{}).value);

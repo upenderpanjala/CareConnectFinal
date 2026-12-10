@@ -122,7 +122,6 @@
 <div class="chtab-wrap">
 <div class="chtab-bar">
     <button type="button" class="chtab-btn on" data-tab="transport">&#x1F50C; Transport</button>
-    <button type="button" class="chtab-btn"    data-tab="routing">&#x1F500; Routing</button>
     <button type="button" class="chtab-btn"    data-tab="retry">&#x1F501; Retry</button>
     <button type="button" class="chtab-btn"    data-tab="compliance">&#x1F6E1; Compliance</button>
     <button type="button" class="chtab-btn"    data-tab="transform">&#x2699; Transformation</button>
@@ -387,27 +386,7 @@
     </div>
 </div>
 
-<!-- ══ TAB 2 · ROUTING ══ -->
-<div class="chtab-panel" id="tp-routing">
-    <div class="ch-sec">
-        <div class="ch-sec-title">Routing Rules <span style="font-size:.73rem;font-weight:400;color:var(--muted)">Top-to-bottom &middot; first match wins</span></div>
-        <div class="ch-rhdr"><span>Field</span><span>Operator</span><span>Value</span><span></span><span>Route to</span><span></span></div>
-        <div id="routing-rules">
-            <div class="ch-rrow"><select><option value="MSH.9.1" selected>MSH.9.1 (msg type)</option><option value="MSH.9.2">MSH.9.2 (event)</option><option value="PID.3">PID.3 (MRN)</option><option value="MSH.4">MSH.4 (facility)</option></select><select><option value="equals" selected>equals</option><option value="contains">contains</option></select><input type="text" value="ADT"/><span class="ch-rarr">&rarr;</span><select>@foreach(var d in destOptions){if(d=="FHIR Server"){<option value="@d" selected>@d</option>}else{<option value="@d">@d</option>}}</select><button type="button" class="ch-btn-del" onclick="this.closest('.ch-rrow').remove()">&times;</button></div>
-            <div class="ch-rrow"><select><option value="MSH.9.1" selected>MSH.9.1 (msg type)</option></select><select><option value="equals" selected>equals</option></select><input type="text" value="DFT"/><span class="ch-rarr">&rarr;</span><select>@foreach(var d in destOptions){if(d=="FHIR Server"){<option value="@d" selected>@d</option>}else{<option value="@d">@d</option>}}</select><button type="button" class="ch-btn-del" onclick="this.closest('.ch-rrow').remove()">&times;</button></div>
-        </div>
-        <button type="button" class="ch-btn" style="margin-top:8px" onclick="addRule()">+ Add rule</button>
-    </div>
-    <div class="ch-sec">
-        <div class="ch-sec-title">Pre-filter Script <span style="font-size:.73rem;font-weight:400;color:var(--muted)">return true = process &nbsp; false = discard</span></div>
-        <textarea asp-for="FilterScript" class="ch-code" rows="5"
-                  placeholder="// Pre-filter script: return true to process, false to discard&#10;var msgType = msg['MSH']['MSH.9']['MSH.9.1'].toString();&#10;var subType  = msg['MSH']['MSH.9']['MSH.9.2'].toString();&#10;return ['ADT','SIU','MFN','DFT','ORU'].indexOf(msgType) > -1;"></textarea>
-        <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
-            <button type="button" class="ch-btn" onclick="testFilter()">&#x25B6; Test ADT^A08</button>
-            <span id="filter-result" style="font-size:.8rem"></span>
-        </div>
-    </div>
-</div>
+<input type="hidden" asp-for="FilterScript"/>
 
 <!-- ══ TAB 3 · RETRY ══ -->
 <div class="chtab-panel" id="tp-retry">
