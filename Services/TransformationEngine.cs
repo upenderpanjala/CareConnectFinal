@@ -2182,7 +2182,7 @@ namespace CareConnect.Services
                     ["resourceType"] = "Patient",
                     ["id"] = oruPatId,  // #27: matches ADT facility-slug-prefixed id
                     ["identifier"] = oruIdentifiers.ToArray(),
-                    ["name"] = new[]{ new { family = lname, given = new[]{ fname } } },
+                    ["name"] = new[]{ new { family = lname, given = new[]{ fname, V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName") }.Where(g => !string.IsNullOrEmpty(g)).ToArray() } },
                     ["gender"] = gender.ToLower() == "m" ? "male" : gender.ToLower() == "f" ? "female" : "unknown",
                     ["birthDate"] = dob.Length >= 8 ? $"{dob[..4]}-{dob[4..6]}-{dob[6..8]}" : dob
                 };
@@ -2951,6 +2951,14 @@ WHEN NOT MATCHED THEN
 
         // FHIR-04: build Patient bundle entry without telecom property when list is empty
         // (FHIR JSON validation rejects null array values — omit the field entirely)
+        // CPT = 5 digits (or 4 digits + letter); HCPCS Level II = letter + 4 digits. Unknown -> null (omitted by serializer when ignoring nulls, else empty).
+        private static string? ClaimCodeSystem(string code)
+        {
+            if (Regex.IsMatch(code, @"^\d{5}$|^\d{4}[A-Za-z]$")) return "http://www.ama-assn.org/go/cpt";
+            if (Regex.IsMatch(code, @"^[A-Za-z]\d{4}$")) return "https://www.cms.gov/Medicare/Coding/HCPCSReleaseCodeSets";
+            return null;
+        }
+
         private static object BuildPatientEntry(
             string acct, string fac, string orgGuid, string patGuid,
             string lname, string fname, string mname,
@@ -3029,7 +3037,12 @@ WHEN NOT MATCHED THEN
                 quantity    = new{ value = decimal.TryParse(b.Element("TransactionQuantity")?.Value,out var qv)?qv:1m },
                 unitPrice   = new{ value = decimal.TryParse(b.Element("UnitCharge")?.Value,out var uv)?uv:0m, currency="USD" },
                 net         = new{ value = decimal.TryParse(b.Element("TransactionAmount")?.Value,out var nv)?nv:0m, currency="USD" },
-                productOrService = new{coding=new[]{new{code=b.Element("ProcedureCode")?.Value??""}},text=b.Element("TransactionCode")?.Value??""}
+                productOrService = new{
+                    coding=new[]{new{
+                        system = ClaimCodeSystem(b.Element("ProcedureCode")?.Value??""),
+                        code   = b.Element("ProcedureCode")?.Value??"",
+                        display= b.Element("TransactionType")?.Value??""}},
+                    text=b.Element("TransactionType")?.Value is { Length: > 0 } tt ? tt : (b.Element("TransactionCode")?.Value??"")}
             }).ToArray();
 
             // M-10: Compute Claim.total from all billing line TransactionAmount values
