@@ -134,7 +134,9 @@ else
                 <a href="/Channel/Edit/@c.Id"             class="btn btn-ghost btn-xs" style="text-decoration:none">✏ Edit</a>
                 <a href="/Channel/Monitor/@c.Id"          class="btn btn-ghost btn-xs" style="text-decoration:none">📡 Monitor</a>
                 <a href="/Transformation?channelId=@c.Id" class="btn btn-ghost btn-xs" style="text-decoration:none">⚙ Transform</a>
+                @if (User.IsInRole("SuperAdmin") || User.IsInRole("ClientAdmin")) {
                 <a href="/Compliance?channelId=@c.Id"     class="btn btn-ghost btn-xs" style="text-decoration:none">🛡 Compliance</a>
+                }
 
                 @if (c.Status == ChannelStatus.Active || c.Status == ChannelStatus.Running || c.Status == ChannelStatus.Processing)
                 {

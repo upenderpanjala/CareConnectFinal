@@ -1120,8 +1120,12 @@ namespace CareConnect.Controllers
                             InputSnippet=rawInputStripped.Length>500?rawInputStripped[..500]:rawInputStripped,
                             OutputSnippet=xmlOut.Length>500?xmlOut[..500]:xmlOut
                         });
-                        // Also write MessageLog for Monitoring KPIs (hl72xml path)
-                        if (vm!.ChannelId > 0)
+                        // Also write MessageLog for Monitoring KPIs (hl72xml path).
+                        // Skipped for FHIR/JSON/SQL output: those paths log after TransformAsync, and a
+                        // pre-written row with the same control ID made the engine's duplicate guard
+                        // reject every Run on Channel as "Duplicate message".
+                        bool engineLogsItself = outputFmt == "HL7_FHIRR4" || outputFmt == "HL7_JSON" || outputFmt == "HL7_SQL";
+                        if (vm!.ChannelId > 0 && !engineLogsItself)
                         {
                             var chk = await _db.Channels.FindAsync(vm.ChannelId);
                             if (chk != null)

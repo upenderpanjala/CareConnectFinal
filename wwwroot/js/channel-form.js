@@ -877,6 +877,13 @@ function autoFillClientPaths(text){
             // Fill if: exact field has non-empty value OR the segment exists (empty field still mappable)
             if(ref){
                 var seg=ref.split('.')[0];
+                // Rows under Guarantor / Insurance / NextOfKin may only map from their own segments.
+                // Without this, GT1/IN1 rows were filled with PID fields (same leaf name, e.g. DateOfBirth).
+                var ctxSegs=null;
+                if(/guarantor/i.test(propm)) ctxSegs=['GT1'];
+                else if(/insurance|insured/i.test(propm)) ctxSegs=['IN1','IN2','IN3'];
+                else if(/nextofkin|nk1/i.test(propm)) ctxSegs=['NK1'];
+                if(ctxSegs && ctxSegs.indexOf(seg)===-1) return;
                 if(segData[ref]||segExists[seg]){
                     inp.value=ref;
                     window._clientPathMap[propm]=ref;
