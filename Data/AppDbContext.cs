@@ -556,6 +556,13 @@ namespace CareConnect.Data
                 ("DestSftpPassword",       "NVARCHAR(500) NULL",         "TEXT"),
                 ("DestSftpHostKey",        "NVARCHAR(200) NULL",         "TEXT"),
                 ("DestSftpPrivateKey",     "NVARCHAR(MAX) NULL",         "TEXT"),
+                ("HttpSourceUrl",          "NVARCHAR(500) NULL",         "TEXT"),
+                ("SourceHttpAuthToken",    "NVARCHAR(MAX) NULL",         "TEXT"),
+                ("SourceHttpParamName",    "NVARCHAR(60) NULL",          "TEXT"),
+                ("DestHttpAuthHeader",     "NVARCHAR(60) NULL",          "TEXT"),
+                ("DestHttpAuthToken",      "NVARCHAR(MAX) NULL",         "TEXT"),
+                ("DestHttpBodyMode",       "NVARCHAR(20) NULL",          "TEXT"),
+                ("DestHttpParamName",      "NVARCHAR(60) NULL",          "TEXT"),
                 ("SftpHostKey",            "NVARCHAR(200) NULL",         "TEXT"),
             };
             foreach (var (col, sqlServerType, sqliteType) in columns)

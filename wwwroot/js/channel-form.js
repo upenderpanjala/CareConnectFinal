@@ -36,14 +36,17 @@ function validateTab(idx){
         if(clientSel&&!clientSel.value)errs.push('Please select a Client / Organisation.');
         if(nameFld&&!nameFld.value.trim())errs.push('Channel Name is required.');
         // BUG-025: Listen host required for network protocols
-        if(hostFld&&!hostFld.value.trim()&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp')
+        if(hostFld&&!hostFld.value.trim()&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp'&&proto!=='HttpGet')
             errs.push('Listen Host is required (e.g. 0.0.0.0 to bind all interfaces).');
-        if(portFld&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp'){
+        if(portFld&&proto!=='FilePolling'&&proto!=='FolderWatch'&&proto!=='Database'&&proto!=='Sftp'&&proto!=='HttpGet'){
+            
             var p=parseInt(portFld.value);
             if(isNaN(p)||p<1||p>65535)errs.push('Source Port must be between 1 and 65535.');
             // BUG-010: surface port-in-use errors visibly (cannot detect in browser; warn to check)
             if(p>0&&p<1024)errs.push('Warning: Port '+p+' is a privileged port and may require elevated permissions.');
         }
+        if(proto==='HttpGet'&&!((document.querySelector('[name="HttpSourceUrl"]')||{}).value||'').trim())
+            errs.push('Enter the URL CareConnect should read (HTTP GET source).');
         // BUG-028: HttpPost destination must have a URL
         if((destProto==='HttpPost'||destProto==='HttpGet')&&!destUrl.trim())
             errs.push('Destination URL is required for HTTP '+destProto.replace('Http','')+' protocol.');
@@ -158,7 +161,7 @@ function testConn(){
     var headers={'Content-Type':'application/json'};
     if(tok)headers['RequestVerificationToken']=tok.value;
     var du=document.querySelector('[name="DestSftpUser"]'),dp=document.querySelector('[name="DestSftpPassword"]');
-    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:'',hostKey:((document.querySelector('[name="DestSftpHostKey"]')||{}).value||''),privateKey:((document.querySelector('[name="DestSftpPrivateKey"]')||{}).value||''),useTls:!!(document.querySelector('[name="MllpDestUseTls"]')||{}).checked,skipCert:!!(document.querySelector('[name="MllpDestSkipCertCheck"]')||{}).checked})})
+    fetch('/Channel/PingDestination',{method:'POST',headers:headers,body:JSON.stringify({url:url,protocol:proto,user:du?du.value:'',password:dp?dp.value:'',hostKey:((document.querySelector('[name="DestSftpHostKey"]')||{}).value||''),privateKey:((document.querySelector('[name="DestSftpPrivateKey"]')||{}).value||''),authHeader:((document.querySelector('[name="DestHttpAuthHeader"]')||{}).value||''),authToken:((document.querySelector('[name="DestHttpAuthToken"]')||{}).value||''),useTls:!!(document.querySelector('[name="MllpDestUseTls"]')||{}).checked,skipCert:!!(document.querySelector('[name="MllpDestSkipCertCheck"]')||{}).checked})})
         .then(function(r){return r.json();})
         .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.dst=!!d.ok;})
         .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.dst=false;});
@@ -1645,7 +1648,8 @@ function testSource(){
         useTls:!!(document.querySelector('[name="MllpUseTls"]')||{}).checked,certPath:v('MllpCertPath'),
         inboundFolder:v('InboundFolderPath'),
         sftpHost:v('SftpHost'),sftpPort:parseInt(v('SftpPort'))||22,sftpUser:v('SftpUser'),sftpPassword:v('SftpPassword'),
-        sftpPrivateKey:v('SftpPrivateKey'),sftpInboundPath:v('SftpInboundPath'),sftpHostKey:v('SftpHostKey')};
+        sftpPrivateKey:v('SftpPrivateKey'),sftpInboundPath:v('SftpInboundPath'),sftpHostKey:v('SftpHostKey'),
+        httpUrl:v('HttpSourceUrl'),httpToken:v('SourceHttpAuthToken')};
     var idEl=document.querySelector('[name="Id"]');
     if(idEl&&parseInt(idEl.value)>0)body.channelId=parseInt(idEl.value);
     el.style.color='var(--muted)';el.textContent='Testing\u2026';
@@ -1713,7 +1717,8 @@ function testSource(){
     function refreshSource(){
         var p=srcName(), host='', html='', pub=false;
         if(p==='Sftp'){host=val('SftpHost');}
-        else if(p==='MLLP'||p==='HttpPost'||p==='HttpGet'){host=val('SourceHost');}
+        else if(p==='HttpGet'){host=hostOnly(val('HttpSourceUrl'));}
+        else if(p==='MLLP'||p==='HttpPost'){host=val('SourceHost');}
         var s=scope(host);
         if(p==='Sftp'&&s){
             pub=s==='public';
@@ -1727,7 +1732,10 @@ function testSource(){
               :s==='public'
               ?'CareConnect will listen only on this public IP. It must be an address that belongs to this server. Open the port in your firewall and turn on <strong>TLS</strong> and <strong>allowed sender IPs</strong>.'
               :'CareConnect listens only on this private address &mdash; reachable from your LAN or VPN, not from the internet.');
-        }else if((p==='HttpPost'||p==='HttpGet')&&s){
+        }else if(p==='HttpGet'&&s){
+            pub=s==='public';
+            html=badge(s)+' &mdash; '+(pub?'a URL on the public internet. Use <strong>https://</strong> and an access token. This server needs outbound internet access to it.':'a URL on your own network.');
+        }else if(p==='HttpPost'&&s){
             pub=(s==='public'||s==='any');
             html=badge(s)+' &mdash; the HTTP listener binds all interfaces on this port; restrict it with a firewall or VPN and put TLS in front of it for patient data.';
         }else if(p==='FolderWatch'||p==='FilePolling'){
@@ -1759,10 +1767,10 @@ function testSource(){
     }
     function refreshSchedule(){
         var p=srcName();
-        var poll=(p==='Sftp'||p==='FolderWatch'||p==='FilePolling');
+        var poll=(p==='Sftp'||p==='FolderWatch'||p==='FilePolling'||p==='HttpGet');
         var so=document.getElementById('sched-opts'), ln=document.getElementById('listen-note');
         if(so)so.style.display=poll?'block':'none';
-        if(ln)ln.style.display=(p==='MLLP'||p==='HttpPost'||p==='HttpGet')?'block':'none';
+        if(ln)ln.style.display=(p==='MLLP'||p==='HttpPost')?'block':'none';
         // Only the visible schedule posts a value
         var hid=document.getElementById('sched-secs');if(hid)hid.disabled=!poll&&false;
     }
@@ -1784,10 +1792,52 @@ function testSource(){
     function init(){
         loadSecs();
         ['sched-val','sched-unit'].forEach(function(id){var e=document.getElementById(id);if(e){e.addEventListener('input',syncSecs);e.addEventListener('change',syncSecs);}});
-        ['SourceHost','SftpHost','SftpPort','DestinationUrl','DestProtocol','SourceProtocol'].forEach(function(n){
+        ['SourceHost','SftpHost','SftpPort','HttpSourceUrl','DestinationUrl','DestProtocol','SourceProtocol'].forEach(function(n){
             var e=q(n);if(e){e.addEventListener('input',refreshAll);e.addEventListener('change',refreshAll);}});
         var sp=document.getElementById('srcProto');if(sp)sp.addEventListener('change',refreshAll);
         refreshAll();
+    }
+    if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+})();
+
+/* ── HTTP: source and destination behave differently ───────────────────── */
+(function(){
+    function q(n){return document.querySelector('[name="'+n+'"]');}
+    function sName(){var e=document.getElementById('srcProto');return e&&e.selectedIndex>=0?(e.options[e.selectedIndex].text||'').replace(/\s/g,''):'';}
+    function dName(){var e=q('DestProtocol');return e&&e.selectedIndex>=0?(e.options[e.selectedIndex].text||'').replace(/\s/g,''):'';}
+    function set(id,prop,v){var e=document.getElementById(id);if(e)e.style[prop]=v;}
+    function txt(id,h){var e=document.getElementById(id);if(e)e.innerHTML=h;}
+    function applySource(){
+        var p=sName(), post=p==='HttpPost', get=p==='HttpGet';
+        set('http-src-opts','display',(post||get)?'block':'none');
+        set('http-src-url-row','display',get?'block':'none');
+        set('http-src-param-row','display',post?'block':'none');
+        set('src-listen-block','display',get||p==='Sftp'||p==='FolderWatch'||p==='FilePolling'?'none':'');
+        set('http-bind-warn','display',post?'block':'none');
+        if(post){
+            txt('http-src-note','&#x1F4E5; <strong>HTTP POST &mdash; CareConnect waits for messages.</strong> The sender POSTs to <code>http://&lt;Listen Host&gt;:&lt;Listen Port&gt;/</code>. The message can be the raw <strong>body</strong>, a <strong>form field / query parameter</strong>, or an uploaded <strong>file</strong> &mdash; all three are accepted.');
+            txt('http-src-token-lbl','Access token senders must present');
+            txt('http-src-token-hint','Optional but recommended on any public address. Senders send <code>Authorization: Bearer &lt;token&gt;</code> or <code>X-API-Key: &lt;token&gt;</code>; others get 401.');
+        }else if(get){
+            txt('http-src-note','&#x1F4E5; <strong>HTTP GET &mdash; CareConnect goes and fetches.</strong> Enter the partner\'s URL and how often to check it. No port is opened on this server.');
+            txt('http-src-token-lbl','Access token to send');
+            txt('http-src-token-hint','Optional. Sent to the partner\'s URL as <code>Authorization: Bearer &lt;token&gt;</code>.');
+        }
+    }
+    function applyDest(){
+        var p=dName(), post=p==='HttpPost', get=p==='HttpGet';
+        set('http-dest-opts','display',(post||get)?'block':'none');
+        set('http-dest-mode-row','display',post?'':'none');
+        if(post)txt('http-dest-note','&#x1F4E4; <strong>HTTP POST &mdash; CareConnect sends.</strong> Choose how the receiver wants the message: as the request <strong>body</strong>, as a <strong>form parameter</strong>, or as an <strong>uploaded file</strong>.');
+        if(get)txt('http-dest-note','&#x1F4E4; <strong>HTTP GET &mdash; CareConnect calls the URL</strong> with the message in the query string (<code>?message=&hellip;</code>). Only suitable for short messages; use POST for anything large.');
+        var m=q('DestHttpBodyMode'),h=document.getElementById('http-dest-param-hint');
+        if(h)h.textContent=get?'Query-string parameter name (default: message).':(m&&m.value==='File'?'Name of the file field (default: file).':(m&&m.value==='Parameter'?'Name of the form field (default: message).':'Not used when the message is sent as the body.'));
+    }
+    function init(){
+        var sp=document.getElementById('srcProto');if(sp)sp.addEventListener('change',applySource);
+        var dp=q('DestProtocol');if(dp)dp.addEventListener('change',applyDest);
+        var dm=q('DestHttpBodyMode');if(dm)dm.addEventListener('change',applyDest);
+        applySource();applyDest();
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

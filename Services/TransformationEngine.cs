@@ -3573,14 +3573,8 @@ WHEN NOT MATCHED THEN
                         // new HttpClient() per message exhausts sockets under load (TIME_WAIT)
                         var http = _httpFactory.CreateClient("CareConnectOutbound");
                         var payload  = result.Output ?? "";
-                        var mediaType = outputFormat switch {
-                            "FHIRR4" => "application/fhir+json",
-                            "JSON"   => "application/json",
-                            "SQL"    => "text/plain",
-                            _        => "text/plain"
-                        };
-                        using var content = new System.Net.Http.StringContent(payload, System.Text.Encoding.UTF8, mediaType);
-                        var response = await http.PostAsync(channel.DestinationUrl, content);
+                        using var httpReq = HttpDelivery.Build(channel, payload, outputFormat, _secrets.Unprotect(channel.DestHttpAuthToken));
+                        var response = await http.SendAsync(httpReq);
                         result.DeliveryStatus = response.IsSuccessStatusCode
                             ? $"Delivered to {channel.DestinationUrl} — HTTP {(int)response.StatusCode}"
                             : $"Delivery failed — HTTP {(int)response.StatusCode}";

@@ -270,6 +270,20 @@ namespace CareConnect.ViewModels
         public string? DestSftpHostKey { get; set; }
         [MaxLength(4000), Display(Name="SFTP private key (PEM)")]
         public string? DestSftpPrivateKey { get; set; }
+        [MaxLength(500), Display(Name="HTTP source URL")]
+        public string? HttpSourceUrl { get; set; }
+        [MaxLength(2000), Display(Name="Access token")]
+        public string? SourceHttpAuthToken { get; set; }
+        [MaxLength(60), Display(Name="Field / parameter name")]
+        public string? SourceHttpParamName { get; set; }
+        [MaxLength(60), Display(Name="Auth header name")]
+        public string? DestHttpAuthHeader { get; set; }
+        [MaxLength(2000), Display(Name="Access token")]
+        public string? DestHttpAuthToken { get; set; }
+        [MaxLength(20), Display(Name="Send the message as")]
+        public string? DestHttpBodyMode { get; set; }
+        [MaxLength(60), Display(Name="Parameter / file field name")]
+        public string? DestHttpParamName { get; set; }
         [MaxLength(200), Display(Name="SFTP host key fingerprint")]
         public string? SftpHostKey { get; set; }
 

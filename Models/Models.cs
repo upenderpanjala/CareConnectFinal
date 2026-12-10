@@ -193,6 +193,16 @@ namespace CareConnect.Models
         [MaxLength(500)] public string? DestSftpPassword { get; set; }   // encrypted at rest
         [MaxLength(200)] public string? DestSftpHostKey { get; set; }    // expected server fingerprint (SHA256:...)
         public string? DestSftpPrivateKey { get; set; }                  // PEM private key; encrypted at rest
+        // ── HTTP connectors ──────────────────────────────────────────────────
+        // Source HttpGet: CareConnect polls this URL.  Source HttpPost: CareConnect listens on SourceHost:SourcePort.
+        [MaxLength(500)] public string? HttpSourceUrl { get; set; }
+        public string? SourceHttpAuthToken { get; set; }                 // encrypted: required from senders (POST) / sent when polling (GET)
+        [MaxLength(60)]  public string? SourceHttpParamName { get; set; }
+        // Destination: how the message is sent
+        [MaxLength(60)]  public string? DestHttpAuthHeader { get; set; }
+        public string? DestHttpAuthToken { get; set; }                   // encrypted
+        [MaxLength(20)]  public string? DestHttpBodyMode { get; set; }   // Body | Parameter | File
+        [MaxLength(60)]  public string? DestHttpParamName { get; set; }
 
         // #12: Compliance alert contact — persisted so the Compliance page doesn't revert on reload
         [MaxLength(200)]

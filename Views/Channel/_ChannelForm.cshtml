@@ -168,13 +168,34 @@
                 <label asp-for="SourceProtocol"></label>
                 <select asp-for="SourceProtocol" asp-items="srcProtoItems" id="srcProto" onchange="onSrcProto(true)"></select><span asp-validation-for="SourceProtocol" class="chf-err"></span><div class="chf-hint">Internal folder on this server or a network share? Choose <strong>FolderWatch</strong> and enter the folder path.</div>
             </div>
-            <div class="ch-2col">
+            <div class="ch-2col" id="src-listen-block">
                 @* CH-05: default to localhost (not 0.0.0.0) — binding all interfaces is insecure without VPN/firewall *@
                 <div class="chf"><label asp-for="SourceHost" id="srcHostLbl"></label><input asp-for="SourceHost" placeholder="127.0.0.1"/><div class="chf-hint" id="srcHostHint"></div></div>
                 @* UAT-10: show port validation error (duplicate port, out-of-range) *@
                 <div class="chf"><label asp-for="SourcePort"></label><input asp-for="SourcePort" type="number" min="1" max="65535" id="srcPort"/><span asp-validation-for="SourcePort" class="chf-err"></span>
                 @* Bug 25 fix: warn that the listener binds all interfaces (http://+:port/) unless firewall restricts access *@
-                <small style="color:var(--muted);font-size:.72rem">⚠ The HTTP listener binds <strong>all network interfaces</strong> (0.0.0.0) on this port. Restrict access via firewall or VPN — do not expose directly to the internet.</small>
+                <small id="http-bind-warn" style="color:var(--muted);font-size:.72rem;display:none">The HTTP listener uses the <strong>Listen Host</strong> IP above: <code>127.0.0.1</code> = this PC only, <code>0.0.0.0</code> = every network card. For internet access use an access token and put HTTPS in front of it.</small>
+                </div>
+            </div>
+            <div id="http-src-opts" style="display:none">
+                <div class="ch-note" id="http-src-note" style="margin-bottom:8px"></div>
+                <div class="chf" id="http-src-url-row" style="display:none">
+                    <label asp-for="HttpSourceUrl"></label>
+                    <input asp-for="HttpSourceUrl" placeholder="https://partner.example.com/api/hl7/outbox"/>
+                    <span asp-validation-for="HttpSourceUrl" class="chf-err"></span>
+                    <div class="chf-hint">CareConnect does a GET on this address every interval. Each new response is one message; an unchanged response is ignored.</div>
+                </div>
+                <div class="ch-2col">
+                    <div class="chf">
+                        <label asp-for="SourceHttpAuthToken" id="http-src-token-lbl"></label>
+                        <input asp-for="SourceHttpAuthToken" type="password" autocomplete="new-password" placeholder="(optional; leave blank to keep the saved token)"/>
+                        <div class="chf-hint" id="http-src-token-hint"></div>
+                    </div>
+                    <div class="chf" id="http-src-param-row">
+                        <label asp-for="SourceHttpParamName"></label>
+                        <input asp-for="SourceHttpParamName" placeholder="message"/>
+                        <div class="chf-hint">Only if the sender uses a form field or query parameter: its name. A raw body or an uploaded file works without any setting.</div>
+                    </div>
                 </div>
             </div>
             <div id="mllp-opts">
@@ -327,6 +348,24 @@
                 </div>
             </div>
             <div id="dst-scope" class="ch-note" style="margin:6px 0;display:none"></div>
+            <div id="http-dest-opts" style="display:none">
+                <div class="ch-note" id="http-dest-note" style="margin-bottom:8px"></div>
+                <div class="ch-2col">
+                    <div class="chf" id="http-dest-mode-row">
+                        <label asp-for="DestHttpBodyMode"></label>
+                        <select asp-for="DestHttpBodyMode"><option value="Body">Body (the raw message)</option><option value="Parameter">Form parameter</option><option value="File">File upload (multipart)</option></select>
+                    </div>
+                    <div class="chf">
+                        <label asp-for="DestHttpParamName"></label>
+                        <input asp-for="DestHttpParamName" placeholder="message  (file uploads: file)"/>
+                        <div class="chf-hint" id="http-dest-param-hint"></div>
+                    </div>
+                </div>
+                <div class="ch-2col">
+                    <div class="chf"><label asp-for="DestHttpAuthHeader"></label><input asp-for="DestHttpAuthHeader" placeholder="Authorization"/><div class="chf-hint">Header that carries the token (e.g. Authorization or X-API-Key).</div></div>
+                    <div class="chf"><label asp-for="DestHttpAuthToken"></label><input asp-for="DestHttpAuthToken" type="password" autocomplete="new-password" placeholder="(optional; leave blank to keep the saved token)"/><div class="chf-hint">Sent as <code>Bearer &lt;token&gt;</code> when the header is Authorization.</div></div>
+                </div>
+            </div>
             <div class="chf" id="mllp-dest-opts">
                 <div class="chf-hint">For an <strong>MLLP</strong> destination: enter <code>host:port</code> above and set Output format to HL7 v2. Each message is sent and the remote ACK is checked.</div>
                 <label><input asp-for="MllpDestUseTls" type="checkbox"/> Send over TLS (recommended for any public port)</label>

@@ -36,6 +36,8 @@ namespace CareConnect.Services
         private readonly Dictionary<int, (HttpListener Listener, int Port)> _listeners = new();
         // channelId → channel name (cached to avoid DB lookup in hot path)
         private readonly Dictionary<int, (string Name, int Port)> _channelMeta = new();
+        // channelId → listen host the listener was started with (restart when it changes)
+        private readonly Dictionary<int, string> _hosts = new();
         // channelId → active file-drop polling task (for channels in fallback mode)
         private readonly Dictionary<int, CancellationTokenSource> _filePollTokens = new();
 
@@ -123,7 +125,7 @@ namespace CareConnect.Services
                 if (_listeners.TryGetValue(ch.Id, out var existing))
                 {
                     // If port changed, restart — also cancel any existing file-poll for this channel
-                    if (existing.Port == ch.SourcePort) continue;
+                    if (existing.Port == ch.SourcePort && (_hosts.GetValueOrDefault(ch.Id) ?? "") == (ch.SourceHost?.Trim() ?? "")) continue;
                     try { existing.Listener.Stop(); existing.Listener.Close(); } catch { /* ignore */ }
                     _listeners.Remove(ch.Id);
                     if (_filePollTokens.TryGetValue(ch.Id, out var oldCts))
@@ -139,9 +141,14 @@ namespace CareConnect.Services
                 try
                 {
                     var listener = new HttpListener();
-                    // Use 127.0.0.1 instead of + to avoid requiring netsh urlacl admin registration.
-                    // TestController.Send already posts to 127.0.0.1, so loopback-only is correct.
-                    listener.Prefixes.Add($"http://127.0.0.1:{ch.SourcePort}/");
+                    // Listen on the IP the client entered (private or public NIC).  Blank / a name such as
+                    // "localhost" = loopback only.  0.0.0.0 = every interface.  Binding anything other than
+                    // loopback needs administrator rights or a one-time "netsh http add urlacl" on Windows.
+                    var hostIp = System.Net.IPAddress.TryParse((ch.SourceHost ?? "").Trim().Trim('[', ']'), out var ipp) ? ipp : System.Net.IPAddress.Loopback;
+                    var hostTxt = hostIp.Equals(System.Net.IPAddress.Any) ? "+"
+                                : hostIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? $"[{hostIp}]" : hostIp.ToString();
+                    listener.Prefixes.Add($"http://{hostTxt}:{ch.SourcePort}/");
+                    _hosts[ch.Id] = ch.SourceHost?.Trim() ?? "";
                     listener.Start();
                     _listeners[ch.Id]    = (listener, ch.SourcePort);
                     _channelMeta[ch.Id]  = (ch.Name, ch.SourcePort);
@@ -353,6 +360,53 @@ namespace CareConnect.Services
             }
         }
 
+        private static bool TokenOk(HttpListenerRequest req, string expected)
+        {
+            var given = req.Headers["X-API-Key"];
+            if (string.IsNullOrEmpty(given))
+            {
+                var auth = req.Headers["Authorization"] ?? "";
+                given = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..].Trim() : auth.Trim();
+            }
+            var a = Encoding.UTF8.GetBytes(given ?? ""); var b = Encoding.UTF8.GetBytes(expected.Trim());
+            return a.Length == b.Length && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b);
+        }
+
+        /// <summary>Reads the message from a raw body, a form field / query parameter, or an uploaded file.</summary>
+        private static async Task<string> ReadMessageAsync(HttpListenerRequest req, string param)
+        {
+            var ctype = req.ContentType ?? "";
+            if (ctype.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
+            {
+                var bm = System.Text.RegularExpressions.Regex.Match(ctype, "boundary=\"?([^\";]+)\"?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!bm.Success) return "";
+                using var ms = new MemoryStream();
+                await req.InputStream.CopyToAsync(ms);
+                var text = Encoding.UTF8.GetString(ms.ToArray());
+                foreach (var part in text.Split("--" + bm.Groups[1].Value))
+                {
+                    var i = part.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (i < 0) continue;
+                    var head = part[..i]; var content = part[(i + 4)..];
+                    if (content.EndsWith("\r\n")) content = content[..^2];
+                    if (head.Contains("filename=", StringComparison.OrdinalIgnoreCase) ||
+                        System.Text.RegularExpressions.Regex.IsMatch(head, "name=\"" + System.Text.RegularExpressions.Regex.Escape(param) + "\"", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        return content;
+                }
+                return "";
+            }
+            using var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8);
+            var raw = await reader.ReadToEndAsync();
+            if (ctype.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+                return System.Web.HttpUtility.ParseQueryString(raw)[param] ?? "";
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                var q = req.QueryString[param];
+                if (!string.IsNullOrEmpty(q)) return q;
+            }
+            return raw;
+        }
+
         private async Task ProcessRequestAsync(HttpListenerContext ctx, int channelId)
         {
             var req  = ctx.Request;
@@ -372,12 +426,30 @@ namespace CareConnect.Services
                 if (req.HttpMethod != "POST")
                 {
                     resp.StatusCode = 405;
-                    await WriteResponse(resp, "Method Not Allowed — send POST with HL7 v2 or ProPM XML body.");
+                    await WriteResponse(resp, "Method Not Allowed — send POST with HL7 v2 or ProPM XML (as the body, a form field, or an uploaded file).");
                     return;
                 }
 
-                using (var reader = new System.IO.StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
-                    body = await reader.ReadToEndAsync();
+                // Access token (optional): senders must present it as "Authorization: Bearer <token>" or "X-API-Key: <token>".
+                string? expectedToken; string paramName;
+                using (var aScope = _scopeFactory.CreateScope())
+                {
+                    var adb = aScope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var sec = aScope.ServiceProvider.GetRequiredService<SecretProtector>();
+                    var cfgRow = await adb.Channels.AsNoTracking().Where(c => c.Id == channelId)
+                        .Select(c => new { c.SourceHttpAuthToken, c.SourceHttpParamName }).FirstOrDefaultAsync();
+                    expectedToken = sec.Unprotect(cfgRow?.SourceHttpAuthToken);
+                    paramName = string.IsNullOrWhiteSpace(cfgRow?.SourceHttpParamName) ? "message" : cfgRow!.SourceHttpParamName!.Trim();
+                }
+                if (!string.IsNullOrEmpty(expectedToken) && !TokenOk(req, expectedToken))
+                {
+                    resp.StatusCode = 401;
+                    resp.AddHeader("WWW-Authenticate", "Bearer");
+                    await WriteResponse(resp, "Unauthorized — send the access token as 'Authorization: Bearer <token>' or 'X-API-Key: <token>'.");
+                    return;
+                }
+
+                body = await ReadMessageAsync(req, paramName);
 
                 if (string.IsNullOrWhiteSpace(body))
                 {

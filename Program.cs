@@ -108,6 +108,7 @@ builder.Services.AddHostedService<FolderTransportWorker>();
 // channel whose SourceProtocol == HttpPost, transforms inbound messages,
 // returns ACK to sender.
 builder.Services.AddHostedService<InboundHttpWorker>();
+builder.Services.AddHostedService<HttpPollTransportWorker>();
 // MllpInboundWorker: TCP socket listener for MLLP channels (SourceProtocol == MLLP).
 // Implements MLLP framing (0x0B start-block, 0x1C 0x0D end-block) for direct
 // EHR integration (Epic Bridges, Cerner, Meditech, etc. on port 2575 by default).

@@ -160,7 +160,9 @@ namespace CareConnect.Controllers
             // CH-08: Port collision — check globally (ports are OS-level, not per-tenant)
             if (vm.SourcePort > 0)
             {
-                var portInUse = await _db.Channels.AnyAsync(c => c.SourcePort == vm.SourcePort);
+                var listens = vm.SourceProtocol == TransportProtocol.MLLP || vm.SourceProtocol == TransportProtocol.HttpPost;
+                var portInUse = listens && await _db.Channels.AnyAsync(c => c.SourcePort == vm.SourcePort &&
+                                    (c.SourceProtocol == TransportProtocol.MLLP || c.SourceProtocol == TransportProtocol.HttpPost));
                 if (portInUse)
                     ModelState.AddModelError("SourcePort", "This source port is already in use by another channel. Each channel must listen on a unique port.");
             }
@@ -274,8 +276,10 @@ namespace CareConnect.Controllers
             // CH-08: Port collision — check globally, excluding self
             if (vm.SourcePort > 0)
             {
-                var portInUse = await _db.Channels.AnyAsync(c =>
-                    c.SourcePort == vm.SourcePort && c.Id != vm.Id);
+                var listensE = vm.SourceProtocol == TransportProtocol.MLLP || vm.SourceProtocol == TransportProtocol.HttpPost;
+                var portInUse = listensE && await _db.Channels.AnyAsync(c =>
+                    c.SourcePort == vm.SourcePort && c.Id != vm.Id &&
+                    (c.SourceProtocol == TransportProtocol.MLLP || c.SourceProtocol == TransportProtocol.HttpPost));
                 if (portInUse)
                     ModelState.AddModelError("SourcePort", "This source port is already in use by another channel. Each channel must listen on a unique port.");
             }
@@ -472,6 +476,14 @@ namespace CareConnect.Controllers
             ch.MllpDestSkipCertCheck   = vm.MllpDestSkipCertCheck;
             ch.DestSftpUser            = string.IsNullOrWhiteSpace(vm.DestSftpUser) ? null : vm.DestSftpUser.Trim();
             if (!string.IsNullOrWhiteSpace(vm.DestSftpPassword)) ch.DestSftpPassword = _secrets.Protect(vm.DestSftpPassword);
+            // HTTP connectors (tokens only overwritten when typed)
+            ch.HttpSourceUrl        = string.IsNullOrWhiteSpace(vm.HttpSourceUrl) ? null : vm.HttpSourceUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.SourceHttpAuthToken)) ch.SourceHttpAuthToken = _secrets.Protect(vm.SourceHttpAuthToken.Trim());
+            ch.SourceHttpParamName  = string.IsNullOrWhiteSpace(vm.SourceHttpParamName) ? null : vm.SourceHttpParamName.Trim();
+            ch.DestHttpAuthHeader   = string.IsNullOrWhiteSpace(vm.DestHttpAuthHeader) ? null : vm.DestHttpAuthHeader.Trim();
+            if (!string.IsNullOrWhiteSpace(vm.DestHttpAuthToken)) ch.DestHttpAuthToken = _secrets.Protect(vm.DestHttpAuthToken.Trim());
+            ch.DestHttpBodyMode     = vm.DestHttpBodyMode is "Body" or "Parameter" or "File" ? vm.DestHttpBodyMode : null;
+            ch.DestHttpParamName    = string.IsNullOrWhiteSpace(vm.DestHttpParamName) ? null : vm.DestHttpParamName.Trim();
             // M-19: sender validation
             ch.AllowedSendingApplication = string.IsNullOrWhiteSpace(vm.AllowedSendingApplication) ? null : vm.AllowedSendingApplication.Trim();
             ch.AllowedSendingFacility    = string.IsNullOrWhiteSpace(vm.AllowedSendingFacility)    ? null : vm.AllowedSendingFacility.Trim();
@@ -480,6 +492,8 @@ namespace CareConnect.Controllers
         private static ChannelVm ToVm(HL7Channel ch) => new()
         {
             Id = ch.Id, ClientId = ch.ClientId, Name = ch.Name, Description = ch.Description,
+            HttpSourceUrl = ch.HttpSourceUrl, SourceHttpParamName = ch.SourceHttpParamName,
+            DestHttpAuthHeader = ch.DestHttpAuthHeader, DestHttpBodyMode = ch.DestHttpBodyMode, DestHttpParamName = ch.DestHttpParamName,
             Status = ch.Status, SourceProtocol = ch.SourceProtocol,
             SourceHost = ch.SourceHost, SourcePort = ch.SourcePort,
             DestProtocol = ch.DestProtocol, DestinationUrl = ch.DestinationUrl,
@@ -578,6 +592,18 @@ namespace CareConnect.Controllers
                 if (e != null) ModelState.AddModelError(nameof(vm.SftpHost), e);
             }
 
+            if (vm.SourceProtocol == TransportProtocol.HttpGet)
+            {
+                if (!Uri.TryCreate(vm.HttpSourceUrl?.Trim(), UriKind.Absolute, out var gu) ||
+                    (gu.Scheme != Uri.UriSchemeHttp && gu.Scheme != Uri.UriSchemeHttps))
+                    ModelState.AddModelError(nameof(vm.HttpSourceUrl), "Enter the full http:// or https:// URL that CareConnect should read (GET).");
+                else
+                {
+                    var e = ConnectorSecurity.CheckHttpDestination(_cfg, gu);
+                    if (e != null) ModelState.AddModelError(nameof(vm.HttpSourceUrl), e);
+                }
+            }
+
             var dest = vm.DestinationUrl?.Trim();
             if (string.IsNullOrEmpty(dest)) return;
             switch (vm.DestProtocol)
@@ -656,9 +682,30 @@ namespace CareConnect.Controllers
             {
                 switch (proto)
                 {
+                    case "HttpGet":
+                    {
+                        if (!Uri.TryCreate((vm.HttpUrl ?? "").Trim(), UriKind.Absolute, out var gu) ||
+                            (gu.Scheme != Uri.UriSchemeHttp && gu.Scheme != Uri.UriSchemeHttps))
+                            return Json(new { ok = false, message = "✗ Enter the full http:// or https:// URL to read." });
+                        var gp = ConnectorSecurity.CheckHttpDestination(_cfg, gu);
+                        if (gp != null) return Json(new { ok = false, message = "✗ " + gp });
+                        var scopeG = ConnectorSecurity.IsLocalOrPrivateHost(gu.Host) ? "private network" : "public internet";
+                        using var gh = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
+                        using var greq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, gu);
+                        HttpDelivery.AddAuth(greq, null, string.IsNullOrWhiteSpace(vm.HttpToken)
+                            ? (vm.ChannelId != null ? _secrets.Unprotect((await _db.Channels.AsNoTracking().Where(c => c.Id == vm.ChannelId).Select(c => c.SourceHttpAuthToken).FirstOrDefaultAsync())) : null)
+                            : vm.HttpToken);
+                        var gsw = System.Diagnostics.Stopwatch.StartNew();
+                        using var gr = await gh.SendAsync(greq, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+                        var code = (int)gr.StatusCode;
+                        var okG = gr.IsSuccessStatusCode;
+                        var hint = code == 401 || code == 403 ? " The server wants an access token — enter it above."
+                                 : code == 404 ? " Nothing there yet; CareConnect treats this as 'no new message'." : "";
+                        var plain = gu.Scheme == Uri.UriSchemeHttp && scopeG == "public internet" ? " ⚠ Plain http:// on the public internet is not encrypted." : "";
+                        return Json(new { ok = okG || code == 404 || code == 204, message = $"{(okG || code == 404 || code == 204 ? "✓" : "✗")} GET {gu.Host} returned {code} {gr.ReasonPhrase} ({scopeG}, {gsw.ElapsedMilliseconds} ms).{hint}{plain}" });
+                    }
                     case "MLLP":
                     case "HttpPost":
-                    case "HttpGet":
                     {
                         if (vm.Port < 1 || vm.Port > 65535)
                             return Json(new { ok = false, message = "✗ Port must be between 1 and 65535." });
@@ -688,7 +735,7 @@ namespace CareConnect.Controllers
                             if (mine) return Json(new { ok = true, message = $"✓ Port {vm.Port} is already being listened on by this channel." });
                             return Json(new { ok = false, message = $"✗ Cannot listen on {bind}:{vm.Port} — {sx.Message}. The port may be in use or need administrator rights." });
                         }
-                        return Json(new { ok = true, message = $"✓ Port {vm.Port} is free and can be listened on ({bind}). Remember to open it in the firewall if senders are outside this PC." });
+                        return Json(new { ok = true, message = $"✓ Port {vm.Port} is free and can be listened on ({bind}). Remember to open it in the firewall if senders are outside this PC." + (proto == "HttpPost" && !System.Net.IPAddress.IsLoopback(bind) ? " On Windows, listening on a non-local address for HTTP needs administrator rights or: netsh http add urlacl url=http://+:" + vm.Port + "/ user=<service account>." : "") });
                     }
                     case "FolderWatch":
                     {
@@ -893,9 +940,17 @@ namespace CareConnect.Controllers
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     using var http = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false });
                     http.Timeout = TimeSpan.FromSeconds(5);
-                    var resp = await http.SendAsync(new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, uri));
+                    var preq = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, uri);
+                    HttpDelivery.AddAuth(preq, vm.AuthHeader, vm.AuthToken);
+                    var resp = await http.SendAsync(preq);
                     sw.Stop();
-                    return Json(new { ok = true, message = $"✓ {(int)resp.StatusCode} {resp.ReasonPhrase} ({sw.ElapsedMilliseconds} ms)" });
+                    var pc = (int)resp.StatusCode;
+                    var pscope = ConnectorSecurity.IsLocalOrPrivateHost(uri.Host) ? "private network" : "public internet";
+                    var pnote = pc == 401 || pc == 403 ? " Reachable, but it asked for credentials — enter the access token."
+                              : pc == 405 ? " Reachable (the server just doesn't allow HEAD, which is fine)."
+                              : "";
+                    var pplain = uri.Scheme == Uri.UriSchemeHttp && pscope == "public internet" ? " ⚠ Plain http:// is not encrypted — use https:// for patient data." : "";
+                    return Json(new { ok = true, message = $"✓ {pc} {resp.ReasonPhrase} ({pscope}, {sw.ElapsedMilliseconds} ms).{pnote}{pplain}" });
                 }
             }
             catch (Exception ex)
@@ -1058,6 +1113,8 @@ namespace CareConnect.Controllers
         public string? Password { get; set; }
         public string? HostKey { get; set; }
         public string? PrivateKey { get; set; }
+        public string? AuthHeader { get; set; }
+        public string? AuthToken { get; set; }
         public bool UseTls { get; set; }
         public bool SkipCert { get; set; }
     }
@@ -1077,6 +1134,8 @@ namespace CareConnect.Controllers
         public string? SftpPrivateKey { get; set; }
         public string? SftpInboundPath { get; set; }
         public string? SftpHostKey { get; set; }
+        public string? HttpUrl { get; set; }
+        public string? HttpToken { get; set; }
         public int? ChannelId { get; set; }
     }
 }
