@@ -1838,6 +1838,23 @@ function testSource(){
         var dp=q('DestProtocol');if(dp)dp.addEventListener('change',applyDest);
         var dm=q('DestHttpBodyMode');if(dm)dm.addEventListener('change',applyDest);
         applySource();applyDest();
+        // Authentication kind -> header name (token value stays in its own field)
+        var kind=document.getElementById('http-auth-kind'),hdr=q('DestHttpAuthHeader');
+        function showKind(){
+            if(!kind||!hdr)return;
+            var row=document.getElementById('http-auth-header-row'),h=document.getElementById('http-auth-hint');
+            if(kind.value==='bearer')hdr.value='Authorization';
+            else if(kind.value==='apikey')hdr.value='X-API-Key';
+            else if(kind.value==='none'){hdr.value='';}
+            if(row)row.style.display=kind.value==='custom'?'block':'none';
+            if(h)h.textContent=kind.value==='none'?'No authentication header is sent.':kind.value==='bearer'?'Sent as Authorization: Bearer <token>.':kind.value==='apikey'?'Sent as X-API-Key: <key>.':'Sent in the header named above, value exactly as typed.';
+        }
+        if(kind&&hdr){
+            var cur=(hdr.value||'').trim().toLowerCase();
+            kind.value=cur===''?'none':cur==='authorization'?'bearer':cur==='x-api-key'?'apikey':'custom';
+            var row0=document.getElementById('http-auth-header-row');if(row0)row0.style.display=kind.value==='custom'?'block':'none';
+            kind.addEventListener('change',showKind);
+        }
     }
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

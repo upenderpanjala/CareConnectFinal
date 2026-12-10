@@ -362,8 +362,12 @@
                     </div>
                 </div>
                 <div class="ch-2col">
-                    <div class="chf"><label asp-for="DestHttpAuthHeader"></label><input asp-for="DestHttpAuthHeader" placeholder="Authorization"/><div class="chf-hint">Header that carries the token (e.g. Authorization or X-API-Key).</div></div>
-                    <div class="chf"><label asp-for="DestHttpAuthToken"></label><input asp-for="DestHttpAuthToken" type="password" autocomplete="new-password" placeholder="(optional; leave blank to keep the saved token)"/><div class="chf-hint">Sent as <code>Bearer &lt;token&gt;</code> when the header is Authorization.</div></div>
+                    <div class="chf">
+                        <label>Authentication</label>
+                        <select id="http-auth-kind"><option value="none">None</option><option value="bearer">Bearer token (Authorization header)</option><option value="apikey">API key (X-API-Key header)</option><option value="custom">Custom header</option></select>
+                        <div id="http-auth-header-row" style="display:none;margin-top:6px"><input asp-for="DestHttpAuthHeader" placeholder="Header name, e.g. X-Auth-Token"/></div>
+                    </div>
+                    <div class="chf"><label asp-for="DestHttpAuthToken"></label><input asp-for="DestHttpAuthToken" type="password" autocomplete="new-password" placeholder="Token or key (leave blank to keep the saved one)"/><div class="chf-hint" id="http-auth-hint">Stored encrypted. Never shown again after saving.</div></div>
                 </div>
             </div>
             <div class="chf" id="mllp-dest-opts">
