@@ -1119,6 +1119,9 @@ namespace CareConnect.Services
             // M-09: Use LOINC when code is mapped; otherwise use local CareConnect code system
             if (LoincMap.TryGetValue(testCode, out var loincCode))
                 return ("http://loinc.org", loincCode, testName);
+            // Codes already in LOINC format (e.g. 718-7, 4544-3 from OBX-3 with identifier LN) are LOINC codes.
+            if (Regex.IsMatch(testCode ?? "", @"^\d{1,5}-\d$"))
+                return ("http://loinc.org", testCode!, testName);
             // #14/#24: urn:oid: requires all-numeric arcs; use a local URI system instead
             return ("urn:careconnect:lab-codes", testCode, testName);
         }
