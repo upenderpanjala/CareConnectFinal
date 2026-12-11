@@ -1,0 +1,92 @@
+@model List<CareConnect.Models.MessageJob>
+@{ ViewData["Title"] = "Message Jobs"; }
+<form id="__AntiForgeryForm" style="display:none">@Html.AntiForgeryToken()</form>
+
+<div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
+  <div>
+    <div style="font-size:1.1rem;font-weight:700;color:var(--blue)">&#x23F0; Message Jobs</div>
+    <div style="font-size:.8rem;color:var(--muted);margin-top:2px">
+      Saved Message Builder jobs: each one reads the client's data on a schedule and saves it to the client's database. Times are server local time.
+    </div>
+  </div>
+  <a href="/MessageBuilder" class="mb-btn-primary" style="text-decoration:none;padding:7px 18px;background:var(--blue);color:#fff;border-radius:7px;font-size:.82rem;font-weight:600">+ New job (open Message Builder)</a>
+</div>
+
+@if (Model.Count == 0)
+{
+  <div class="card" style="padding:28px;text-align:center;color:var(--muted)">
+    No jobs yet. Build a message in the Message Builder, then click <b>Save as scheduled job</b>.
+  </div>
+}
+else
+{
+  <div class="card" style="overflow-x:auto">
+    <table style="width:100%;border-collapse:collapse;font-size:.82rem">
+      <thead>
+        <tr style="text-align:left;color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.03em">
+          <th style="padding:10px 12px">Job</th><th>Reads from</th><th>Saves to</th><th>Schedule</th><th>Next run</th><th>Last run</th><th style="text-align:right;padding-right:12px">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+      @foreach (var j in Model)
+      {
+        var sched = j.ScheduleType == "Interval" ? $"Every {j.IntervalMinutes} min"
+                  : j.ScheduleType == "Weekly" ? $"{((DayOfWeek)j.ScheduleDay)} {j.ScheduleTime}" : $"Daily {j.ScheduleTime}";
+        var statusColor = j.LastStatus == "Success" ? "#1a8754" : j.LastStatus == "Failed" ? "#c0392b" : j.LastStatus == "Partial" ? "#b9770e" : "var(--muted)";
+        <tr data-id="@j.Id" style="border-top:1px solid var(--border);vertical-align:top">
+          <td style="padding:10px 12px"><b>@j.Name</b>@if (!j.IsEnabled){<span style="margin-left:6px;font-size:.7rem;background:var(--bg2);border-radius:10px;padding:1px 8px;color:var(--muted)">paused</span>}<div style="color:var(--muted);font-size:.74rem">@j.Description</div></td>
+          <td>@j.SourceType<div style="color:var(--muted);font-size:.74rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@j.SourceLocation">@j.SourceLocation</div></td>
+          <td>@j.TargetTable<div style="color:var(--muted);font-size:.74rem">@j.DbServer / @j.DbName</div></td>
+          <td>@sched</td>
+          <td>@(j.IsEnabled && j.NextRunAt != null ? j.NextRunAt.Value.ToString("yyyy-MM-dd HH:mm") : "—")</td>
+          <td>
+            @if (j.LastRunAt != null)
+            {
+              <span style="color:@statusColor;font-weight:600">@j.LastStatus</span><div style="color:var(--muted);font-size:.74rem">@j.LastRunAt.Value.ToString("yyyy-MM-dd HH:mm")</div>
+              <div style="font-size:.74rem;max-width:260px">@j.LastMessage</div>
+            }
+            else { <span style="color:var(--muted)">never</span> }
+          </td>
+          <td style="text-align:right;padding-right:12px;white-space:nowrap">
+            <button class="mb-btn-xs" onclick="jobRun(@j.Id, this)">&#x25B6; Run now</button>
+            <button class="mb-btn-xs-sec" onclick="jobHistory(@j.Id)">History</button>
+            <a class="mb-btn-xs-sec" style="text-decoration:none;display:inline-block" href="/MessageBuilder?job=@j.Id">Edit</a>
+            <button class="mb-btn-xs-sec" onclick="jobToggle(@j.Id)">@(j.IsEnabled ? "Pause" : "Resume")</button>
+            <button class="mb-btn-xs-sec" style="color:#c0392b" data-name="@j.Name" onclick="jobDelete(@j.Id, this.dataset.name)">Delete</button>
+          </td>
+        </tr>
+        <tr id="hist-@j.Id" style="display:none"><td colspan="7" style="background:var(--bg2);padding:10px 14px" id="histbody-@j.Id"></td></tr>
+      }
+      </tbody>
+    </table>
+  </div>
+}
+<div id="mj-toast" style="position:fixed;bottom:20px;right:20px;padding:10px 16px;border-radius:8px;color:#fff;font-size:.82rem;display:none;z-index:9999;max-width:420px"></div>
+
+<style>
+.mb-btn-primary{padding:7px 18px;background:var(--blue);color:#fff;border:none;border-radius:7px;font-size:.82rem;font-weight:600;cursor:pointer}
+.mb-btn-xs{padding:4px 10px;background:var(--blue);color:#fff;border:none;border-radius:5px;font-size:.74rem;font-weight:600;cursor:pointer}
+.mb-btn-xs-sec{padding:4px 10px;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:5px;font-size:.74rem;font-weight:600;cursor:pointer}
+</style>
+<script>
+function mjTok(){ var t=document.querySelector('input[name="__RequestVerificationToken"]'); return t?t.value:''; }
+function mjToast(m,ok){ var t=document.getElementById('mj-toast'); t.textContent=m; t.style.background=ok?'#1a8754':'#c0392b'; t.style.display='block'; setTimeout(function(){t.style.display='none';},5000); }
+function mjPost(url){ return fetch(url,{method:'POST',headers:{'RequestVerificationToken':mjTok()}}).then(function(r){return r.json();}); }
+function jobRun(id,btn){ btn.disabled=true; btn.textContent='Running…';
+  mjPost('/MessageJobs/RunNow?id='+id).then(function(r){ mjToast((r.status||'Done')+': '+(r.message||''), r.ok); setTimeout(function(){location.reload();},1800); })
+  .catch(function(){ mjToast('Run failed.',false); btn.disabled=false; btn.textContent='▶ Run now'; }); }
+function jobToggle(id){ mjPost('/MessageJobs/Toggle?id='+id).then(function(){ location.reload(); }); }
+function jobDelete(id,name){ if(!confirm('Delete the job "'+name+'" and its run history? Data already saved to the client database is not touched.')) return;
+  mjPost('/MessageJobs/Delete?id='+id).then(function(){ location.reload(); }); }
+function jobHistory(id){
+  var row=document.getElementById('hist-'+id), body=document.getElementById('histbody-'+id);
+  if(row.style.display!=='none'){ row.style.display='none'; return; }
+  body.textContent='Loading…'; row.style.display='table-row';
+  fetch('/MessageJobs/Runs?id='+id).then(function(r){return r.json();}).then(function(runs){
+    if(!runs.length){ body.textContent='No runs yet.'; return; }
+    var h='<table style="width:100%;font-size:.76rem;border-collapse:collapse"><tr style="color:var(--muted);text-align:left"><th>Started</th><th>By</th><th>Status</th><th>Read</th><th>Saved</th><th>Rejected</th><th>Details</th></tr>';
+    runs.forEach(function(r){ var m=(r.message||'').replace(/</g,'&lt;');
+      h+='<tr style="border-top:1px solid var(--border)"><td>'+r.started+'</td><td>'+r.triggeredBy+'</td><td><b>'+r.status+'</b></td><td>'+r.rowsRead+'</td><td>'+r.rowsSaved+'</td><td>'+r.rowsRejected+'</td><td style="max-width:420px">'+m+'</td></tr>'; });
+    body.innerHTML=h+'</table>'; });
+}
+</script>

@@ -58,6 +58,13 @@
         Msg Builder
       </a>
       }
+      @if (User.IsInRole("SuperAdmin") || User.IsInRole("ClientAdmin"))
+      {
+      <a href="/MessageJobs" class="nav-item @(ViewContext.RouteData.Values["controller"]?.ToString()=="MessageJobs"?"active":"")">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+        Message Jobs
+      </a>
+      }
 
       <div class="nav-section-label" style="margin-top:8px">Operations</div>
       <a href="/Monitoring" class="nav-item @(ViewContext.RouteData.Values["controller"]?.ToString()=="Monitoring"?"active":"")">

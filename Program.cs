@@ -83,6 +83,7 @@ builder.Services.AddScoped<ClientMappingResolver>();
 builder.Services.AddScoped<ChannelRuntimeManager>();
 builder.Services.AddScoped<AuditLoggingService>();
 builder.Services.AddScoped<RealTimeTransformationEngine>();
+builder.Services.AddScoped<MessageJobRunner>();
 
 // Issue-9: Register IHttpClientFactory — reuses connections across messages instead of
 // creating/disposing an HttpClient per message (which exhausts sockets under load).
@@ -119,6 +120,7 @@ builder.Services.AddHostedService<SftpTransportWorker>();
 // MessageRetryWorker: polls every 10 s for Failed MessageLog rows, re-attempts
 // outbound delivery with per-channel backoff, moves to DeadLetter after MaxRetries.
 builder.Services.AddHostedService<MessageRetryWorker>();
+builder.Services.AddHostedService<MessageJobWorker>();
 // LocalEchoServer: lightweight HTTP echo listener on localhost:5999 for local testing.
 // Point a channel's Delivery URL to http://localhost:5999/echo during demos/dev.
 // Enabled by default in Development/QA; disable via LocalEcho:Enabled=false in appsettings.

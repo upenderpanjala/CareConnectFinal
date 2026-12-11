@@ -22,6 +22,87 @@
 </div>
 
 <!-- Toast -->
+
+<!-- Scheduled job (read data on a schedule and save it to the client's database) -->
+<div id="job-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:9000;overflow:auto;padding:24px">
+  <div style="background:var(--white);max-width:760px;margin:0 auto;border-radius:12px;padding:18px 22px;box-shadow:0 20px 50px rgba(0,0,0,.3)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <div style="font-size:1rem;font-weight:700;color:var(--blue)">&#x1F550; Scheduled job: read data and save to the database</div>
+      <button class="mb-btn-xs-sec" onclick="closeJobPanel()">Close</button>
+    </div>
+    <div style="font-size:.76rem;color:var(--muted);margin-bottom:10px">Uses the fields above as the layout of the data. Each field's <b>DB Column</b> says which column it is saved to. A client can have many jobs.</div>
+
+    <div class="jb-sec">1. Job</div>
+    <div class="jb-grid">
+      <label>Name</label><input id="jb-name" class="mb-inp" placeholder="e.g. Daily patient load"/>
+      <label>Description</label><input id="jb-desc" class="mb-inp" placeholder="optional"/>
+    </div>
+
+    <div class="jb-sec">2. Where the data comes from</div>
+    <div class="jb-grid">
+      <label>Source</label>
+      <select id="jb-src" class="mb-sel" onchange="jobSrcChanged()">
+        <option value="Folder">Folder on the server (files)</option>
+        <option value="HttpGet">HTTPS API: GET</option>
+        <option value="HttpPost">HTTPS API: POST</option>
+      </select>
+      <label id="jb-loc-lbl">Folder path</label><input id="jb-loc" class="mb-inp" placeholder="C:\ClientData\inbound"/>
+      <label class="jb-folder">File name pattern</label><input id="jb-pat" class="mb-inp jb-folder" value="*.json"/>
+      <label>Data format</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="jb-fmt" class="mb-sel" onchange="jobFmtChanged()"><option value="Json">JSON</option><option value="Csv">CSV</option><option value="Delimited">Delimited text</option></select>
+        <span class="jb-delim" style="display:none">Delimiter <input id="jb-delim" class="mb-inp" value="|" style="width:46px"/></span>
+        <label class="jb-delim" style="display:none"><input type="checkbox" id="jb-hdr" checked/> First line is a header</label>
+      </div>
+      <label class="jb-api">Auth header</label><input id="jb-auth" type="password" class="mb-inp jb-api" placeholder="optional, e.g. Authorization: Bearer ..." autocomplete="new-password"/>
+      <label class="jb-post">POST body</label><input id="jb-body" class="mb-inp jb-post" placeholder="optional JSON body"/>
+    </div>
+
+    <div class="jb-sec">3. Client database (SQL Server)</div>
+    <div class="jb-grid">
+      <label>Server</label>
+      <div style="display:flex;gap:8px"><input id="jb-dbserver" class="mb-inp" style="flex:1" placeholder="sql.client.local or 10.0.0.5"/><input id="jb-dbport" class="mb-inp" style="width:80px" placeholder="1433"/></div>
+      <label>Database</label><input id="jb-dbname" class="mb-inp"/>
+      <label>User</label><input id="jb-dbuser" class="mb-inp" autocomplete="off"/>
+      <label>Password</label><input id="jb-dbpw" type="password" class="mb-inp" autocomplete="new-password" placeholder=""/>
+      <label>Table</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="jb-table" class="mb-inp" placeholder="dbo.Patients"/>
+        <label style="font-weight:400"><input type="checkbox" id="jb-create"/> create the table if it is missing</label>
+      </div>
+      <label>Key column</label><input id="jb-key" class="mb-inp" placeholder="optional: update the row when this value already exists"/>
+      <label></label><label style="font-weight:400"><input type="checkbox" id="jb-trust" checked/> Trust the server certificate</label>
+    </div>
+
+    <div class="jb-sec">4. When to run (server time)</div>
+    <div class="jb-grid">
+      <label>Repeat</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="jb-sched" class="mb-sel" onchange="jobSchedChanged()"><option value="Daily">Every day</option><option value="Weekly">Every week</option><option value="Interval">Every few minutes</option></select>
+        <select id="jb-day" class="mb-sel" style="display:none"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select>
+        <span id="jb-time-wrap">at <input id="jb-time" type="time" class="mb-inp" value="02:00"/></span>
+        <span id="jb-int-wrap" style="display:none">every <input id="jb-int" type="number" min="5" class="mb-inp" value="60" style="width:70px"/> minutes</span>
+        <label style="font-weight:400"><input type="checkbox" id="jb-on" checked/> enabled</label>
+      </div>
+    </div>
+
+    <div id="jb-status" style="margin-top:10px;font-size:.8rem;min-height:18px"></div>
+    <pre id="jb-preview" style="display:none;background:var(--bg2);border:1px solid var(--border);border-radius:7px;padding:8px;font-size:.72rem;max-height:160px;overflow:auto;white-space:pre-wrap"></pre>
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="mb-btn-secondary" onclick="jobPreview()">&#x1F50D; Preview data</button>
+      <button class="mb-btn-secondary" onclick="jobTestDb()">&#x26A1; Test database</button>
+      <button class="mb-btn-primary" onclick="jobSave()" style="margin-left:auto">&#x1F4BE; Save job</button>
+    </div>
+  </div>
+</div>
+<style>
+.jb-sec{font-size:.78rem;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
+.jb-grid{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;align-items:center;font-size:.8rem}
+.jb-grid label{font-weight:600;color:var(--text)}
+.jb-grid .mb-inp,.jb-grid .mb-sel{max-width:100%}
+.jb-grid input.mb-inp{width:100%;box-sizing:border-box}
+.jb-grid div input.mb-inp,.jb-grid div select.mb-sel{width:auto}
+</style>
 <div id="mb-toast" style="display:none;padding:9px 16px;border-radius:8px;margin-bottom:.7rem;font-size:.85rem;font-weight:600;color:#fff"></div>
 
 <!-- Connection Config Bar -->
@@ -256,7 +337,7 @@
             </div>
             <div style="display:flex;gap:8px;margin-top:12px">
                 <button class="mb-btn-primary" onclick="sendMessage()" style="flex:1">&#x25B6; Send Now</button>
-                <button class="mb-btn-secondary" onclick="scheduleMessage()">&#x1F550; Schedule</button>
+                <button class="mb-btn-secondary" onclick="openJobPanel()">&#x1F550; Save as scheduled job</button>
             </div>
         </div>
 

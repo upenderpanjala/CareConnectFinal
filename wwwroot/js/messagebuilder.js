@@ -804,3 +804,111 @@ function importFromPasted() {
     if (!t) { toast('Paste a sample JSON first.', 'err'); return; }
     importModelFromJson(t);
 }
+
+
+// ── Scheduled job: save the builder's fields + source + database + schedule as a job ──────────────
+var _jobId = 0;
+function _jv(id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }
+function _jc(id) { var e = document.getElementById(id); return !!(e && e.checked); }
+function _jset(id, v) { var e = document.getElementById(id); if (e) e.value = (v === null || v === undefined) ? '' : v; }
+function _jstatus(msg, ok) { var e = document.getElementById('jb-status'); e.style.color = ok === true ? '#1a8754' : ok === false ? '#c0392b' : 'var(--blue)'; e.textContent = msg; }
+
+function openJobPanel() {
+    if (!_jobId) {
+        if (!_jv('jb-table')) _jset('jb-table', document.getElementById('db-table').value);
+        if (!_jv('jb-name')) _jset('jb-name', (document.getElementById('mb-schema-name') || {}).value || '');
+    }
+    jobSrcChanged(); jobFmtChanged(); jobSchedChanged();
+    document.getElementById('job-modal').style.display = 'block';
+}
+function closeJobPanel() { document.getElementById('job-modal').style.display = 'none'; }
+function jobSrcChanged() {
+    var t = _jv('jb-src'), isF = t === 'Folder';
+    document.getElementById('jb-loc-lbl').textContent = isF ? 'Folder path' : 'API URL';
+    document.getElementById('jb-loc').placeholder = isF ? 'C:\\ClientData\\inbound' : 'https://client-api.example.com/patients';
+    document.querySelectorAll('.jb-folder').forEach(function (e) { e.style.display = isF ? '' : 'none'; });
+    document.querySelectorAll('.jb-api').forEach(function (e) { e.style.display = isF ? 'none' : ''; });
+    document.querySelectorAll('.jb-post').forEach(function (e) { e.style.display = t === 'HttpPost' ? '' : 'none'; });
+}
+function jobFmtChanged() {
+    var f = _jv('jb-fmt');
+    document.querySelectorAll('.jb-delim').forEach(function (e) { e.style.display = f === 'Json' ? 'none' : ''; });
+    var d = document.getElementById('jb-delim'); if (d) d.style.display = f === 'Delimited' ? '' : 'none';
+    var dl = d && d.parentElement; if (dl) dl.style.display = f === 'Delimited' ? '' : 'none';
+    var pat = document.getElementById('jb-pat');
+    if (pat && /^\*\.(json|csv|txt)$/i.test(pat.value)) pat.value = f === 'Json' ? '*.json' : f === 'Csv' ? '*.csv' : '*.txt';
+}
+function jobSchedChanged() {
+    var t = _jv('jb-sched');
+    document.getElementById('jb-day').style.display = t === 'Weekly' ? '' : 'none';
+    document.getElementById('jb-time-wrap').style.display = t === 'Interval' ? 'none' : '';
+    document.getElementById('jb-int-wrap').style.display = t === 'Interval' ? '' : 'none';
+}
+function _jobDto() {
+    return {
+        id: _jobId, name: _jv('jb-name'), description: _jv('jb-desc'),
+        fields: fields.map(function (f) { return { name: f.name, type: f.type, dbCol: f.dbCol, required: !!f.required }; }),
+        sourceType: _jv('jb-src'), sourceLocation: _jv('jb-loc'), filePattern: _jv('jb-pat'), fileFormat: _jv('jb-fmt'),
+        delimiter: _jv('jb-fmt') === 'Delimited' ? (document.getElementById('jb-delim').value || '|') : (_jv('jb-fmt') === 'Csv' ? ',' : '|'),
+        hasHeader: _jc('jb-hdr'), sourceAuthHeader: document.getElementById('jb-auth').value, sourcePostBody: _jv('jb-body'),
+        dbServer: _jv('jb-dbserver'), dbPort: _jv('jb-dbport') ? parseInt(_jv('jb-dbport'), 10) : null, dbName: _jv('jb-dbname'),
+        dbUser: _jv('jb-dbuser'), dbPassword: document.getElementById('jb-dbpw').value, dbTrustCert: _jc('jb-trust'),
+        targetTable: _jv('jb-table'), keyColumn: _jv('jb-key'), autoCreateTable: _jc('jb-create'),
+        scheduleType: _jv('jb-sched'), scheduleTime: _jv('jb-time') || '02:00', scheduleDay: parseInt(_jv('jb-day') || '1', 10),
+        intervalMinutes: parseInt(_jv('jb-int') || '60', 10), isEnabled: _jc('jb-on')
+    };
+}
+async function _jobPost(url, dto) {
+    var token = (document.querySelector('[name="__RequestVerificationToken"]') || {}).value || '';
+    var resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token }, body: JSON.stringify(dto) });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return resp.json();
+}
+async function jobSave() {
+    _jstatus('Saving...');
+    try {
+        var r = await _jobPost('/MessageJobs/Save', _jobDto());
+        if (!r.ok) { _jstatus(r.error || 'Could not save the job.', false); return; }
+        _jobId = r.id;
+        _jstatus('Saved. ' + (r.nextRun ? 'Next run: ' + r.nextRun + ' (server time).' : 'The job is paused.') + ' You can manage it under Message Jobs.', true);
+        toast('Job saved', 'ok');
+    } catch (e) { _jstatus('Could not save the job: ' + e.message, false); }
+}
+async function jobTestDb() {
+    _jstatus('Connecting...');
+    try { var r = await _jobPost('/MessageJobs/TestDb', _jobDto()); _jstatus(r.message, r.ok); }
+    catch (e) { _jstatus('Test failed: ' + e.message, false); }
+}
+async function jobPreview() {
+    _jstatus('Reading the source...');
+    var box = document.getElementById('jb-preview'); box.style.display = 'none';
+    try {
+        var r = await _jobPost('/MessageJobs/Preview', _jobDto());
+        if (!r.ok) { _jstatus(r.error || 'Could not read the source.', false); return; }
+        _jstatus(r.message, true);
+        if (r.rows && r.rows.length) { box.textContent = JSON.stringify(r.rows, null, 1); box.style.display = 'block'; }
+    } catch (e) { _jstatus('Preview failed: ' + e.message, false); }
+}
+async function loadJobFromUrl() {
+    var m = /[?&]job=(\d+)/.exec(location.search);
+    if (!m) return;
+    try {
+        var j = await (await fetch('/MessageJobs/Get?id=' + m[1])).json();
+        _jobId = j.id;
+        fields = [];
+        (j.fields || []).forEach(function (f) { addFieldData(f.name, f.type || 'string', '', f.dbCol || '', '', !!f.required); });
+        renderFields(); refreshPayload(); renderMappingReview();
+        _jset('jb-name', j.name); _jset('jb-desc', j.description); _jset('jb-src', j.sourceType); _jset('jb-loc', j.sourceLocation);
+        _jset('jb-pat', j.filePattern); _jset('jb-fmt', j.fileFormat); _jset('jb-delim', j.delimiter); document.getElementById('jb-hdr').checked = !!j.hasHeader;
+        _jset('jb-body', j.sourcePostBody); _jset('jb-dbserver', j.dbServer); _jset('jb-dbport', j.dbPort); _jset('jb-dbname', j.dbName); _jset('jb-dbuser', j.dbUser);
+        document.getElementById('jb-dbpw').placeholder = j.hasDbPassword ? 'saved: leave blank to keep it' : '';
+        document.getElementById('jb-auth').placeholder = j.hasAuthHeader ? 'saved: leave blank to keep it' : 'optional';
+        document.getElementById('jb-trust').checked = !!j.dbTrustCert;
+        _jset('jb-table', j.targetTable); _jset('jb-key', j.keyColumn); document.getElementById('jb-create').checked = !!j.autoCreateTable;
+        _jset('jb-sched', j.scheduleType); _jset('jb-time', j.scheduleTime); _jset('jb-day', j.scheduleDay); _jset('jb-int', j.intervalMinutes);
+        document.getElementById('jb-on').checked = !!j.isEnabled;
+        var sn = document.getElementById('mb-schema-name'); if (sn && !sn.value) sn.value = j.name;
+        openJobPanel();
+    } catch (e) { toast('Could not load that job.', 'err'); }
+}
+document.addEventListener('DOMContentLoaded', function () { loadJobFromUrl(); });

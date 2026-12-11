@@ -20,6 +20,8 @@ namespace CareConnect.Data
         public DbSet<TransformationAuditLog>  TransformationAuditLogs  => Set<TransformationAuditLog>();
         public DbSet<AlertSetting>            AlertSettings            => Set<AlertSetting>();
         public DbSet<MessageTemplate>         MessageTemplates          => Set<MessageTemplate>();
+        public DbSet<MessageJob>              MessageJobs               => Set<MessageJob>();
+        public DbSet<MessageJobRun>           MessageJobRuns            => Set<MessageJobRun>();
 
         protected override void OnModelCreating(ModelBuilder b)
         {
@@ -91,6 +93,9 @@ namespace CareConnect.Data
 
             // ── Auto-migrate: add MessageTemplates table ──────────────────────────
             await ApplyMessageTemplatesMigrationAsync(db);
+
+            // ── Auto-migrate: Message Builder scheduled jobs ──────────────────────
+            await ApplyMessageJobsMigrationAsync(db);
 
             // ── Auto-migrate: rename OutboundMirthScript → OutboundScript ─────────
             await ApplyOutboundScriptRenameMigrationAsync(db);
@@ -652,6 +657,36 @@ namespace CareConnect.Data
                     );";
             try { await db.Database.ExecuteSqlRawAsync(createSql); }
             catch { /* ignore — table may already exist */ }
+        }
+
+        private static async Task ApplyMessageJobsMigrationAsync(AppDbContext db)
+        {
+            bool isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+            string[] sqls = isSqlite ? new[] {
+                @"CREATE TABLE IF NOT EXISTS ""MessageJobs"" (""Id"" INTEGER PRIMARY KEY AUTOINCREMENT, ""ClientId"" INTEGER NULL, ""Name"" TEXT NOT NULL DEFAULT '', ""Description"" TEXT NOT NULL DEFAULT '', ""SchemaJson"" TEXT NOT NULL DEFAULT '[]', ""SourceType"" TEXT NOT NULL DEFAULT 'Folder', ""SourceLocation"" TEXT NOT NULL DEFAULT '', ""FilePattern"" TEXT NOT NULL DEFAULT '*.json', ""FileFormat"" TEXT NOT NULL DEFAULT 'Json', ""Delimiter"" TEXT NOT NULL DEFAULT '|', ""HasHeader"" INTEGER NOT NULL DEFAULT 1, ""SourceAuthHeader"" TEXT NULL, ""SourcePostBody"" TEXT NULL, ""DbServer"" TEXT NOT NULL DEFAULT '', ""DbPort"" INTEGER NULL, ""DbName"" TEXT NOT NULL DEFAULT '', ""DbUser"" TEXT NOT NULL DEFAULT '', ""DbPasswordEnc"" TEXT NULL, ""DbTrustCert"" INTEGER NOT NULL DEFAULT 1, ""TargetTable"" TEXT NOT NULL DEFAULT '', ""KeyColumn"" TEXT NULL, ""AutoCreateTable"" INTEGER NOT NULL DEFAULT 0, ""ScheduleType"" TEXT NOT NULL DEFAULT 'Daily', ""ScheduleTime"" TEXT NOT NULL DEFAULT '02:00', ""ScheduleDay"" INTEGER NOT NULL DEFAULT 0, ""IntervalMinutes"" INTEGER NOT NULL DEFAULT 60, ""IsEnabled"" INTEGER NOT NULL DEFAULT 1, ""NextRunAt"" TEXT NULL, ""LastRunAt"" TEXT NULL, ""LastStatus"" TEXT NULL, ""LastMessage"" TEXT NULL, ""CreatedAt"" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, ""UpdatedAt"" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
+                @"CREATE TABLE IF NOT EXISTS ""MessageJobRuns"" (""Id"" INTEGER PRIMARY KEY AUTOINCREMENT, ""JobId"" INTEGER NOT NULL, ""StartedAt"" TEXT NOT NULL, ""FinishedAt"" TEXT NULL, ""TriggeredBy"" TEXT NOT NULL DEFAULT 'Schedule', ""Status"" TEXT NOT NULL DEFAULT 'Running', ""RowsRead"" INTEGER NOT NULL DEFAULT 0, ""RowsSaved"" INTEGER NOT NULL DEFAULT 0, ""RowsRejected"" INTEGER NOT NULL DEFAULT 0, ""Message"" TEXT NULL);"
+            } : new[] {
+                @"IF NOT EXISTS (SELECT * FROM sys.tables WHERE name='MessageJobs') CREATE TABLE [MessageJobs] (
+                    [Id] INT IDENTITY(1,1) PRIMARY KEY, [ClientId] INT NULL, [Name] NVARCHAR(100) NOT NULL DEFAULT '', [Description] NVARCHAR(500) NOT NULL DEFAULT '',
+                    [SchemaJson] NVARCHAR(MAX) NOT NULL DEFAULT '[]', [SourceType] NVARCHAR(20) NOT NULL DEFAULT 'Folder', [SourceLocation] NVARCHAR(500) NOT NULL DEFAULT '',
+                    [FilePattern] NVARCHAR(100) NOT NULL DEFAULT '*.json', [FileFormat] NVARCHAR(20) NOT NULL DEFAULT 'Json', [Delimiter] NVARCHAR(5) NOT NULL DEFAULT '|',
+                    [HasHeader] BIT NOT NULL DEFAULT 1, [SourceAuthHeader] NVARCHAR(MAX) NULL, [SourcePostBody] NVARCHAR(MAX) NULL,
+                    [DbServer] NVARCHAR(200) NOT NULL DEFAULT '', [DbPort] INT NULL, [DbName] NVARCHAR(128) NOT NULL DEFAULT '', [DbUser] NVARCHAR(128) NOT NULL DEFAULT '',
+                    [DbPasswordEnc] NVARCHAR(MAX) NULL, [DbTrustCert] BIT NOT NULL DEFAULT 1, [TargetTable] NVARCHAR(200) NOT NULL DEFAULT '', [KeyColumn] NVARCHAR(128) NULL,
+                    [AutoCreateTable] BIT NOT NULL DEFAULT 0, [ScheduleType] NVARCHAR(20) NOT NULL DEFAULT 'Daily', [ScheduleTime] NVARCHAR(5) NOT NULL DEFAULT '02:00',
+                    [ScheduleDay] INT NOT NULL DEFAULT 0, [IntervalMinutes] INT NOT NULL DEFAULT 60, [IsEnabled] BIT NOT NULL DEFAULT 1, [NextRunAt] DATETIME2 NULL,
+                    [LastRunAt] DATETIME2 NULL, [LastStatus] NVARCHAR(30) NULL, [LastMessage] NVARCHAR(500) NULL,
+                    [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(), [UpdatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE());",
+                @"IF NOT EXISTS (SELECT * FROM sys.tables WHERE name='MessageJobRuns') CREATE TABLE [MessageJobRuns] (
+                    [Id] INT IDENTITY(1,1) PRIMARY KEY, [JobId] INT NOT NULL, [StartedAt] DATETIME2 NOT NULL, [FinishedAt] DATETIME2 NULL,
+                    [TriggeredBy] NVARCHAR(20) NOT NULL DEFAULT 'Schedule', [Status] NVARCHAR(20) NOT NULL DEFAULT 'Running',
+                    [RowsRead] INT NOT NULL DEFAULT 0, [RowsSaved] INT NOT NULL DEFAULT 0, [RowsRejected] INT NOT NULL DEFAULT 0, [Message] NVARCHAR(2000) NULL);"
+            };
+            foreach (var sql in sqls)
+            {
+                try { await db.Database.ExecuteSqlRawAsync(sql); }
+                catch (Exception ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase)) { }
+            }
         }
 
         private static async Task ApplyMessageTemplatesMigrationAsync(AppDbContext db)
