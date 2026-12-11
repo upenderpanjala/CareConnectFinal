@@ -2400,12 +2400,20 @@ namespace CareConnect.Controllers
             }
 
             var transport = req.Transport?.ToUpperInvariant() ?? "HTTP";
+            if (transport == "PORT_TCP") transport = "TCP";
+
+            // The builder lists more transports than the relay implements. Say so instead of
+            // silently posting the payload over HTTP to a broker or UDP address.
+            if (transport is "PORT_UDP" or "AMQP" or "KAFKA" or "FILE")
+                return Ok(new { ok = false, message = $"Transport '{req.Transport}' is not supported yet. Use JSON API (HTTP POST) or Port / TCP Socket." });
 
             try
             {
                 if (transport is "MLLP" or "TCP")
                 {
-                    var parts = req.Destination.Split(':');
+                    var tcpDest = (req.Port > 0 && !System.Text.RegularExpressions.Regex.IsMatch(req.Destination, @":\d+$"))
+                        ? $"{req.Destination}:{req.Port}" : req.Destination;
+                    var parts = tcpDest.Split(':');
                     if (parts.Length < 2 || !int.TryParse(parts[^1], out var tcpPort))
                         return BadRequest(new { ok = false, message = "MLLP destination must be in host:port format." });
                     var host = string.Join(":", parts[..^1]);

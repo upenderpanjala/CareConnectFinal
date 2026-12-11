@@ -539,7 +539,7 @@ async function sendMessage() {
             } else {
                 var errDetail = (r && r.message) ? r.message : ('HTTP ' + resp.status);
                 logEntry('&#x274C; Send failed — ' + errDetail + ' — JobId: ' + jobId, 'err');
-                toast('Send failed — check log', 'err');
+                toast('Send failed — ' + errDetail, 'err');
             }
         } else {
             var portEl = document.getElementById('mb-port');
@@ -556,7 +556,7 @@ async function sendMessage() {
             } else {
                 var errDetail2 = (r2 && r2.message) ? r2.message : ('HTTP ' + resp2.status);
                 logEntry('&#x274C; ' + transport + ' send failed — ' + errDetail2, 'err');
-                toast('Send failed — check log', 'err');
+                toast('Send failed — ' + errDetail2, 'err');
             }
         }
     } catch (e) {
