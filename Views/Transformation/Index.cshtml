@@ -503,6 +503,18 @@ document.addEventListener('DOMContentLoaded', function() {
             p.classList.toggle('on', p.dataset.to === _dirTo);
         });
     }
+    // An MLLP channel receives HL7 v2, so start with FROM = HL7 v2 (other transports can carry either, so they keep XML).
+    var _chSrc = '@(Model != null ? Model.SourceProtocol.ToString() : "")';
+    if (_chSrc === 'MLLP') {
+        _dirFrom = 'hl7v2';
+        if (_dirTo === 'hl7v2') _dirTo = 'xml';
+        document.querySelectorAll('#dir-from-btns .tf-dir-pill').forEach(function (p) {
+            p.classList.toggle('on', p.dataset.from === _dirFrom);
+        });
+        document.querySelectorAll('#dir-to-btns .tf-dir-pill').forEach(function (p) {
+            p.classList.toggle('on', p.dataset.to === _dirTo);
+        });
+    }
     // Apply initial direction (hides the redundant input-fmt-bar immediately)
     _applyDirection();
 });
