@@ -1635,7 +1635,7 @@ namespace CareConnect.Services
                 var ft1TransType = Field(ft1, 7);
                 // FT1-25 (procedure code) is often unused; the CPT/charge code normally travels in FT1-7.
                 var ft1ProcCode  = FieldComp(ft1, 25, 1).Length > 0 ? FieldComp(ft1, 25, 1) : FieldComp(ft1, 7, 1);
-                var ft1ProcDesc  = FieldComp(ft1, 25, 2).Length > 0 ? FieldComp(ft1, 25, 2) : FieldComp(ft1, 7, 2);
+                var ft1ProcDesc  = FieldComp(ft1, 25, 2).Length > 0 ? FieldComp(ft1, 25, 2) : (FieldComp(ft1, 7, 2).Length > 0 ? FieldComp(ft1, 7, 2) : Field(ft1, 8));
                 var ft1Units     = Field(ft1, 10);
                 var ft1Amount    = Field(ft1, 11).Length > 0 ? Field(ft1, 11) : Field(ft1, 22);
                 var ft1UnitChg   = Field(ft1, 12).Length > 0 ? FieldComp(ft1, 12, 1) : Field(ft1, 22);
@@ -1875,6 +1875,7 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <PostingDate>{Esc(ft1SvcDate)}</PostingDate>");
                     xml.AppendLine($"    <TransactionCode>{Esc(ft1ProcCode)}</TransactionCode>");
                     xml.AppendLine($"    <TransactionType>{Esc(ft1TransType)}</TransactionType>");
+                    xml.AppendLine($"    <TransactionDescription>{Esc(ft1ProcDesc)}</TransactionDescription>");
                     xml.AppendLine($"    <TransactionQuantity>{Esc(ft1Units)}</TransactionQuantity>");
                     xml.AppendLine($"    <TransactionAmount>{Esc(ft1Amount)}</TransactionAmount>");
                     xml.AppendLine($"    <UnitCharge>{Esc(ft1UnitChg)}</UnitCharge>");
@@ -3033,7 +3034,7 @@ WHEN NOT MATCHED THEN
 
             var charges = billings.Select((b,i)=>new{
                 sequence    = i+1,
-                description = b.Element("TransactionType")?.Value??"",
+                description = b.Element("TransactionDescription")?.Value is { Length: > 0 } td ? td : (b.Element("TransactionType")?.Value??""),
                 quantity    = new{ value = decimal.TryParse(b.Element("TransactionQuantity")?.Value,out var qv)?qv:1m },
                 unitPrice   = new{ value = decimal.TryParse(b.Element("UnitCharge")?.Value,out var uv)?uv:0m, currency="USD" },
                 net         = new{ value = decimal.TryParse(b.Element("TransactionAmount")?.Value,out var nv)?nv:0m, currency="USD" },
@@ -3041,8 +3042,8 @@ WHEN NOT MATCHED THEN
                     coding=new[]{new{
                         system = ClaimCodeSystem(b.Element("ProcedureCode")?.Value??""),
                         code   = b.Element("ProcedureCode")?.Value??"",
-                        display= b.Element("TransactionType")?.Value??""}},
-                    text=b.Element("TransactionType")?.Value is { Length: > 0 } tt ? tt : (b.Element("TransactionCode")?.Value??"")}
+                        display= b.Element("TransactionDescription")?.Value is { Length: > 0 } dd ? dd : (b.Element("TransactionType")?.Value??"")}},
+                    text=b.Element("TransactionDescription")?.Value is { Length: > 0 } tt ? tt : (b.Element("TransactionCode")?.Value??"")}
             }).ToArray();
 
             // M-10: Compute Claim.total from all billing line TransactionAmount values
@@ -3065,7 +3066,7 @@ WHEN NOT MATCHED THEN
             {
                 ["resourceType"] = "Patient",
                 ["id"]           = $"{facSlugDft}-{acct}",
-                ["name"]         = new[]{ new{ family=lname, given=new[]{fname} } },
+                ["name"]         = new[]{ new{ family=lname, given=new[]{ fname, V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName") }.Where(g => !string.IsNullOrEmpty(g)).ToArray() } },
                 ["gender"]       = fhirG,
                 ["birthDate"]    = fhirD,
                 ["identifier"]   = new[]{ new{ system=$"urn:facility:{fac}", value=acct } }
