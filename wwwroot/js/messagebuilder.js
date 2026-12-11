@@ -135,10 +135,40 @@ function removeField(id) {
     renderMappingReview();
 }
 
+// ── Validation of the field list ──────────────────────────────────────────
+var _COL_RE = /^[A-Za-z_][A-Za-z0-9_ ]{0,127}$/;
+function fieldIssues(f, all) {
+    var r = {};
+    var nm = (f.name || '').trim();
+    if (!nm) r.name = 'Field name is required';
+    else if (all.some(function (o) { return o !== f && !o.isGroup && (o.name || '').trim().toLowerCase() === nm.toLowerCase(); })) r.name = 'Duplicate field name';
+    var col = (f.dbCol || '').trim();
+    if (col && !_COL_RE.test(col)) r.col = 'Column names use letters, digits and underscore, and start with a letter or underscore';
+    else if (col && all.some(function (o) { return o !== f && !o.isGroup && (o.dbCol || '').trim().toLowerCase() === col.toLowerCase() && (o.dbTable || '') === (f.dbTable || ''); })) r.col = 'Another field already uses this column';
+    else if (f.required && !col) r.col = 'Required field needs a DB column';
+    var tb = (f.dbTable || '').trim();
+    if (tb && !/^[A-Za-z_][A-Za-z0-9_ ]*(\.[A-Za-z_][A-Za-z0-9_ ]*)?$/.test(tb)) r.table = 'Table name is not valid';
+    var s = (f.sample === undefined || f.sample === null) ? '' : String(f.sample).trim();
+    if (s !== '') {
+        if ((f.type === 'number' || f.type === 'decimal') && isNaN(Number(s))) r.sample = 'Sample is not a number';
+        else if (f.type === 'boolean' && !/^(true|false|1|0|yes|no)$/i.test(s)) r.sample = 'Sample should be true or false';
+        else if ((f.type === 'date' || f.type === 'datetime') && isNaN(Date.parse(s))) r.sample = 'Sample is not a valid date';
+    }
+    return r;
+}
+function allFieldProblems() {
+    var real = fields.filter(function (f) { return !f.isGroup; }), out = [];
+    real.forEach(function (f) { var r = fieldIssues(f, fields); Object.keys(r).forEach(function (k) { out.push((f.name || '(blank)') + ': ' + r[k]); }); });
+    if (!real.length) out.push('Add at least one field');
+    return out;
+}
+function _bad(msg) { return msg ? ' class="fld-bad" title="' + esc(msg) + '"' : ''; }
+
 function fieldChanged(id, prop, val) {
     var f = fields.find(function(x) { return x.id === id; });
     if (f) {
         f[prop] = (prop === 'required') ? (val === 'true' || val === true) : val;
+        renderFields();
         refreshPayload();
         renderMappingReview();
     }
@@ -178,19 +208,20 @@ function renderFields() {
                     ? '<span title="Mapped: ' + esc(f.dbCol) + (f.dbTable ? ' → ' + esc(f.dbTable) : ' → ' + esc(defaultTable)) + '" style="color:#1a8754;font-size:.85rem;cursor:pointer" onclick="openMappingModal(' + f.id + ')">&#x2713;</span>'
                     : '<span title="No mapping set" style="color:var(--muted);cursor:pointer" onclick="openMappingModal(' + f.id + ')">&#x2014;</span>');
 
+            var iss = fieldIssues(f, fields);
             html += '<div class="field-row">'
-                  + '<input type="text" value="' + esc(f.name) + '" placeholder="fieldName"'
+                  + '<input type="text"' + _bad(iss.name) + ' value="' + esc(f.name) + '" placeholder="fieldName"'
                   + ' onchange="fieldChanged(' + f.id + ',\'name\',this.value)"/>'
                   + '<select onchange="fieldChanged(' + f.id + ',\'type\',this.value)">' + typeOpts + '</select>'
-                  + '<input type="text" value="' + esc(f.sample) + '" placeholder="sample / test value"'
+                  + '<input type="text"' + _bad(iss.sample) + ' value="' + esc(f.sample) + '" placeholder="sample / test value"'
                   + ' onchange="fieldChanged(' + f.id + ',\'sample\',this.value)"/>'
                   // Compact inline mapping: col@table with open-modal icon
                   + '<div style="display:flex;align-items:center;gap:4px">'
                   +   dot
-                  +   '<input type="text" value="' + esc(f.dbCol) + '" placeholder="ColumnName"'
+                  +   '<input type="text"' + _bad(iss.col) + ' value="' + esc(f.dbCol) + '" placeholder="ColumnName"'
                   +   ' onchange="fieldChanged(' + f.id + ',\'dbCol\',this.value)" title="DB column name" style="flex:1;min-width:0"/>'
                   +   '<span style="color:var(--muted);font-size:.7rem">@</span>'
-                  +   '<input type="text" value="' + esc(f.dbTable) + '" placeholder="' + esc(defaultTable || 'DefaultTable') + '"'
+                  +   '<input type="text"' + _bad(iss.table) + ' value="' + esc(f.dbTable) + '" placeholder="' + esc(defaultTable || 'DefaultTable') + '"'
                   +   ' onchange="fieldChanged(' + f.id + ',\'dbTable\',this.value)" title="Target table (blank = default)" style="width:90px"/>'
                   + '</div>'
                   + '<select onchange="fieldChanged(' + f.id + ',\'required\',this.value)">'
@@ -202,6 +233,12 @@ function renderFields() {
                   + '</div>';
         }
     });
+    var probs = allFieldProblems();
+    var banner = document.getElementById('field-problems');
+    if (banner) {
+        banner.style.display = probs.length ? 'block' : 'none';
+        banner.innerHTML = probs.length ? '&#x26A0; ' + probs.length + ' problem' + (probs.length > 1 ? 's' : '') + ' to fix: ' + probs.slice(0, 3).map(esc).join('; ') + (probs.length > 3 ? '; &hellip;' : '') : '';
+    }
     list.innerHTML = html;
 }
 
@@ -481,6 +518,10 @@ async function sendMessage() {
     var jobId     = document.getElementById('send-job-id').value.trim() || ('JOB-' + Date.now());
 
     if (!host) { toast('Enter a host/URL in Connection Settings', 'err'); return; }
+    var _tr = document.getElementById('mb-transport').value;
+    if (/HTTP|JSON_API|API/i.test(_tr) && !/^https?:\/\/[^\s\/]+/i.test(host)) { toast('The URL must start with http:// or https://', 'err'); return; }
+    var _probs = allFieldProblems();
+    if (_probs.length) { toast('Fix the field problems first: ' + _probs[0], 'err'); return; }
 
     // MAP-VAL: enforce that required fields have column mappings before sending
     var missing = getMissingMappings();
@@ -606,6 +647,8 @@ async function testDbConn() {
 function saveSchema() {
     var name = (document.getElementById('mb-schema-name').value || '').trim();
     if (!name) { toast('Enter a schema name before saving', 'err'); return; }
+    var _sp = allFieldProblems();
+    if (_sp.length) { toast('Fix the field problems first: ' + _sp[0], 'err'); return; }
 
     // MAP-SAVE-WARN: warn about unmapped required fields but don't block save
     var missing = getMissingMappings();
@@ -869,7 +912,34 @@ async function _jobPost(url, dto) {
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     return resp.json();
 }
+function _jmark(id, msg) { var e = document.getElementById(id); if (!e) return; if (msg) { e.classList.add('fld-bad'); e.title = msg; } else { e.classList.remove('fld-bad'); e.title = ''; } }
+function jobValidate(forSave) {
+    var errs = [];
+    ['jb-name','jb-loc','jb-dbserver','jb-dbname','jb-dbuser','jb-dbpw','jb-table','jb-key','jb-dbport','jb-time','jb-int'].forEach(function (i) { _jmark(i, ''); });
+    function need(id, msg) { if (!_jv(id) && !(id === 'jb-dbpw')) { _jmark(id, msg); errs.push(msg); } }
+    need('jb-name', 'Give the job a name');
+    var src = _jv('jb-src'), loc = _jv('jb-loc');
+    if (!loc) { _jmark('jb-loc', 'Required'); errs.push(src === 'Folder' ? 'Enter the folder path' : 'Enter the API URL'); }
+    else if (src === 'Folder' && !/^([A-Za-z]:[\\\/]|\\\\|\/)/.test(loc)) { _jmark('jb-loc', 'Use a full path such as C:\\Data\\in'); errs.push('The folder must be a full path'); }
+    else if (src !== 'Folder' && !/^https?:\/\/[^\s\/]+/i.test(loc)) { _jmark('jb-loc', 'Must start with http:// or https://'); errs.push('The API URL must start with http:// or https://'); }
+    need('jb-dbserver', 'Enter the database server'); need('jb-dbname', 'Enter the database name');
+    var integ = _jc('jb-integ');
+    if (!integ) { need('jb-dbuser', 'Enter the database user'); if (forSave && !_jobId && !document.getElementById('jb-dbpw').value) { _jmark('jb-dbpw', 'Required'); errs.push('Enter the database password'); } }
+    var port = _jv('jb-dbport'); if (port && (!/^\d+$/.test(port) || +port < 1 || +port > 65535)) { _jmark('jb-dbport', '1 to 65535'); errs.push('The port must be 1 to 65535'); }
+    var tbl = _jv('jb-table');
+    if (!tbl) { _jmark('jb-table', 'Required'); errs.push('Enter the target table'); }
+    else if (!/^[A-Za-z_][A-Za-z0-9_ ]*(\.[A-Za-z_][A-Za-z0-9_ ]*)?$/.test(tbl)) { _jmark('jb-table', 'For example dbo.Patients'); errs.push('The table name is not valid'); }
+    var key = _jv('jb-key');
+    if (key && !fields.some(function (f) { return !f.isGroup && (f.dbCol || '').trim().toLowerCase() === key.toLowerCase(); })) { _jmark('jb-key', 'Must be one of the DB columns of your fields'); errs.push('The key column is not one of the mapped columns'); }
+    if (_jv('jb-sched') === 'Interval') { var n = parseInt(_jv('jb-int') || '0', 10); if (!(n >= 5)) { _jmark('jb-int', 'At least 5'); errs.push('The interval must be at least 5 minutes'); } }
+    else if (!_jv('jb-time')) { _jmark('jb-time', 'Required'); errs.push('Choose the run time'); }
+    if (!fields.some(function (f) { return !f.isGroup && (f.dbCol || '').trim(); })) errs.push('Map at least one field to a DB column');
+    allFieldProblems().forEach(function (p) { errs.push(p); });
+    return errs;
+}
 async function jobSave() {
+    var _e = jobValidate(true);
+    if (_e.length) { _jstatus(_e.length + ' problem' + (_e.length > 1 ? 's' : '') + ': ' + _e.slice(0, 3).join('; '), false); return; }
     _jstatus('Saving...');
     try {
         var r = await _jobPost('/MessageJobs/Save', _jobDto());
@@ -880,11 +950,15 @@ async function jobSave() {
     } catch (e) { _jstatus('Could not save the job: ' + e.message, false); }
 }
 async function jobTestDb() {
+    var _e = jobValidate(false).filter(function (m) { return /database|server|user|port|table/i.test(m); });
+    if (_e.length) { _jstatus(_e.join('; '), false); return; }
     _jstatus('Connecting...');
     try { var r = await _jobPost('/MessageJobs/TestDb', _jobDto()); _jstatus(r.message, r.ok); }
     catch (e) { _jstatus('Test failed: ' + e.message, false); }
 }
 async function jobPreview() {
+    var _e = jobValidate(false).filter(function (m) { return /folder|URL|interval|run time/i.test(m); });
+    if (_e.length) { _jstatus(_e.join('; '), false); return; }
     _jstatus('Reading the source...');
     var box = document.getElementById('jb-preview'); box.style.display = 'none';
     try {

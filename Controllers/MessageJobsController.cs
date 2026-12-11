@@ -92,15 +92,35 @@ namespace CareConnect.Controllers
         private string? Validate(MessageJobDto d, out List<MbField> fields)
         {
             fields = new();
+            if (d == null) return "No data received.";
             if (string.IsNullOrWhiteSpace(d.Name)) return "Give the job a name.";
+            if (d.Name.Trim().Length > 100) return "The job name can be at most 100 characters.";
+            if ((d.Description ?? "").Length > 500) return "The description can be at most 500 characters.";
             try { fields = JsonSerializer.Deserialize<List<MbField>>(d.Fields.GetRawText(), MessageJobRunner.JsonOpts) ?? new(); }
             catch { return "The field list is not valid."; }
             fields = fields.Where(f => !string.IsNullOrWhiteSpace(f.Name)).ToList();
+            var dupName = fields.GroupBy(f => f.Name.Trim(), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+            if (dupName != null) return $"Field name '{dupName.Key}' is used more than once.";
             var mapped = fields.Where(f => !string.IsNullOrWhiteSpace(f.DbCol)).ToList();
+            var dupCol = mapped.GroupBy(f => f.DbCol.Trim(), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+            if (dupCol != null) return $"Column '{dupCol.Key}' is mapped by more than one field.";
+            var badReq = fields.FirstOrDefault(f => f.Required && string.IsNullOrWhiteSpace(f.DbCol));
+            if (badReq != null) return $"Required field '{badReq.Name}' needs a database column.";
             if (mapped.Count == 0) return "Map at least one field to a database column.";
             var bad = mapped.FirstOrDefault(f => !MessageJobRunner.ValidIdent(f.DbCol));
             if (bad != null) return $"'{bad.DbCol}' is not a valid column name (letters, digits, underscore).";
             if (MessageJobRunner.QuoteTable(d.TargetTable) == null) return "Enter a valid target table, for example dbo.Patients.";
+            if (!string.IsNullOrWhiteSpace(d.KeyColumn) && !MessageJobRunner.ValidIdent(d.KeyColumn)) return "The key column name is not valid.";
+            if (d.DbPort.HasValue && (d.DbPort < 1 || d.DbPort > 65535)) return "The database port must be 1 to 65535.";
+            if (d.DbServer.Length > 200 || d.DbName.Length > 128 || (d.DbUser ?? "").Length > 128) return "The database server, name or user is too long.";
+            if (new[] { d.DbServer, d.DbName, d.DbUser ?? "" }.Any(v => v.Any(char.IsControl) || v.Contains(';')))
+                return "The database server, name and user cannot contain semicolons or control characters.";
+            if (d.SourceLocation.Length > 500) return "The folder path or URL is too long.";
+            if (!string.IsNullOrWhiteSpace(d.FilePattern) && (d.FilePattern.IndexOfAny(new[] { '/', '\\' }) >= 0 || d.FilePattern.Length > 100)) return "The file pattern must be a name pattern such as *.json, without a path.";
+            if (d.FileFormat == "Delimited" && string.IsNullOrEmpty(d.Delimiter)) return "Enter the delimiter for delimited text.";
+            if (!string.IsNullOrWhiteSpace(d.SourcePostBody))
+            { try { JsonDocument.Parse(d.SourcePostBody); } catch { return "The POST body is not valid JSON."; } }
+            if (!string.IsNullOrWhiteSpace(d.SourceAuthHeader) && !d.SourceAuthHeader.Contains(':')) return "The auth header must look like Name: value.";
             if (!string.IsNullOrWhiteSpace(d.KeyColumn) && !mapped.Any(f => string.Equals(f.DbCol, d.KeyColumn, StringComparison.OrdinalIgnoreCase)))
                 return "The key column must be one of the mapped database columns.";
             if (d.DbIntegrated && !IntegratedAllowed)
@@ -151,6 +171,9 @@ namespace CareConnect.Controllers
             MessageJob? j = d.Id > 0 ? await (await ScopedAsync()).FirstOrDefaultAsync(x => x.Id == d.Id) : null;
             if (d.Id > 0 && j == null) return Json(new { ok = false, error = "That job no longer exists." });
             bool isNew = j == null;
+            var nm = d.Name.Trim();
+            if (await (await ScopedAsync()).AnyAsync(x => x.Name == nm && x.Id != d.Id))
+                return Json(new { ok = false, error = "A job with this name already exists. Choose another name." });
             if (isNew)
             {
                 if (string.IsNullOrEmpty(d.DbPassword) && !d.DbIntegrated) return Json(new { ok = false, error = "Enter the database password." });
