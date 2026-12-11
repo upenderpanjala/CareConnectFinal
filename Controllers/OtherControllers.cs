@@ -2370,8 +2370,11 @@ namespace CareConnect.Controllers
                     var client = _httpFactory.CreateClient();
                     client.Timeout = TimeSpan.FromSeconds(8);
                     using var resp = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, url));
-                    return Ok(new { ok = true, statusCode = (int)resp.StatusCode,
-                        message = $"HTTP {(int)resp.StatusCode} from {url}" });
+                    // Reachable = server answered with anything below 500 (405/404 on HEAD still prove it is up).
+                    // A 5xx means the endpoint is erroring, so do not show a green "Connected".
+                    var sc = (int)resp.StatusCode;
+                    return Ok(new { ok = sc < 500, statusCode = sc,
+                        message = sc < 500 ? $"HTTP {sc} from {url}" : $"server error HTTP {sc} from {url}" });
                 }
                 catch (Exception ex)
                 {
