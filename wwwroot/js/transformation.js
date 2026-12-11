@@ -75,7 +75,9 @@ function autoDetect() {
     // silently produce HL7 out. Only acts when the pasted kind disagrees with FROM.
     try {
         if (typeof _dirFrom !== 'undefined' && typeof setDirFrom === 'function') {
-            var wantFrom = inputKind === 'hl7' ? 'hl7v2' : inputKind === 'xml' ? 'xml' : null;
+            // Only act on text that was positively recognised (label set). Half-typed text such as "M" or "MS"
+            // defaults to inputKind 'xml' and used to flip FROM to XML and then back, resetting the chosen TO format.
+            var wantFrom = !label ? null : inputKind === 'hl7' ? 'hl7v2' : inputKind === 'xml' ? 'xml' : null;
             if (wantFrom && _dirFrom !== wantFrom) {
                 var fp = document.querySelector('#dir-from-btns .tf-dir-pill[data-from="' + wantFrom + '"]');
                 if (fp) setDirFrom(fp);
