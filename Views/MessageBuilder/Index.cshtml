@@ -65,7 +65,7 @@
       <label>Database</label><input id="jb-dbname" class="mb-inp"/>
       <label></label><label style="font-weight:400"><input type="checkbox" id="jb-integ" onchange="jobIntegChanged()"/> Use the Windows login CareConnect runs as (no user or password; testing, needs <code>Security:AllowIntegratedDbAuth</code> in appsettings)</label>
       <label class="jb-sqllogin">User</label><input id="jb-dbuser" class="mb-inp jb-sqllogin" autocomplete="off"/>
-      <label class="jb-sqllogin">Password</label><input id="jb-dbpw" type="password" class="mb-inp" autocomplete="new-password" placeholder=""/>
+      <label class="jb-sqllogin">Password</label><input id="jb-dbpw" type="password" class="mb-inp jb-sqllogin" autocomplete="new-password" placeholder=""/>
       <label>Table</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input id="jb-table" class="mb-inp" placeholder="dbo.Patients"/>
