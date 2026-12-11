@@ -306,6 +306,7 @@ function refreshPayload() {
                 var n = parseFloat(val);
                 val = isNaN(n) ? val : n;
             }
+            if (f.type === 'boolean' && typeof val === 'string') { var lv = val.toLowerCase(); if (lv === 'true' || lv === 'false') val = (lv === 'true'); }
             obj[f.name] = val;
         });
         payload = JSON.stringify(obj, null, 2);
@@ -740,7 +741,7 @@ function copyPayload() {
 // ── Import fields from a sample JSON model (pasted, or fetched from a client's GET/POST API) ──────────
 function _mbInferType(v) {
     if (typeof v === 'boolean') return 'boolean';
-    if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'decimal';
+    if (typeof v === 'number') return Number.isInteger(v) ? 'number' : 'decimal';
     if (typeof v === 'string') {
         if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v)) return 'datetime';
         if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
