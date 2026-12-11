@@ -216,7 +216,7 @@ function renderMappingReview() {
         panel.innerHTML = '<div style="color:var(--muted);font-size:.79rem;padding:6px 0">No fields defined.</div>';
         return;
     }
-    var html = '<table style="width:100%;border-collapse:collapse;font-size:.76rem">'
+    var html = '<table style="width:100%;min-width:430px;border-collapse:collapse;font-size:.76rem">'
              + '<thead><tr style="background:var(--bg2);color:var(--muted);font-size:.7rem;text-transform:uppercase">'
              + '<th style="padding:5px 8px;text-align:left;border-bottom:1px solid var(--border)">Source Field</th>'
              + '<th style="padding:5px 8px;text-align:left;border-bottom:1px solid var(--border)">Type</th>'

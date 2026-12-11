@@ -234,7 +234,7 @@
                         <option>MongoDB</option>
                     </select>
                 </div>
-                <div style="flex:1;min-width:200px">
+                <div style="flex:1 1 100%;min-width:200px">
                     <label class="mb-lbl">Connection String</label>
                     <input type="password" id="db-conn" class="mb-inp" placeholder="Server=...;Database=...;User=...;Password=..." style="width:100%" autocomplete="new-password"/>
                 </div>
@@ -243,11 +243,11 @@
                     <input type="text" id="db-table" class="mb-inp" placeholder="e.g. InboundJobs" style="width:160px"/>
                 </div>
             </div>
-            <div style="margin-top:10px;display:flex;gap:8px">
+            <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                 <button class="mb-btn-xs" onclick="testDbConn()">&#x26A1; Test DB</button>
                 <button class="mb-btn-xs-sec" onclick="generateDdl()">&#x1F4DD; Generate CREATE TABLE</button>
                 <button class="mb-btn-xs-sec" onclick="generateInsert()">&#x1F4DD; Generate INSERT/MERGE</button>
-                <div id="db-status" style="font-size:.78rem;color:var(--muted);padding:4px 10px;background:var(--bg2);border-radius:20px;align-self:center">&#x26AA; Not tested</div>
+                <div id="db-status" style="white-space:normal;font-size:.78rem;color:var(--muted);padding:4px 10px;background:var(--bg2);border-radius:20px;align-self:center">&#x26AA; Not tested</div>
             </div>
 
             <!-- Generated SQL preview -->
@@ -265,7 +265,7 @@
                 <span style="font-size:.74rem;color:var(--muted);margin-right:auto">Required fields must have a DB column assigned before sending</span>
                 <button class="mb-btn-xs-sec" onclick="renderMappingReview()">&#x21BA; Refresh</button>
             </div>
-            <div id="mapping-review-body">
+            <div id="mapping-review-body" style="overflow-x:auto;max-width:100%">
                 <!-- Populated by renderMappingReview() -->
             </div>
         </div>
