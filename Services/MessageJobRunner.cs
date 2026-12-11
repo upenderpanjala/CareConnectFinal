@@ -361,6 +361,7 @@ namespace CareConnect.Services
                 }
 
                 foreach (var f in moves) MoveProcessed(f, run.RowsRejected == 0 || good.Count > 0);
+                if (run.RowsRead == 0 && run.RowsRejected == 0) { run.Status = "Success"; run.Message = "Nothing to load: the source had no records."; return run; }
                 run.Status = run.RowsRejected == 0 ? "Success" : (run.RowsSaved > 0 ? "Partial" : "Failed");
                 run.Message = $"Read {run.RowsRead}, saved {run.RowsSaved}, rejected {run.RowsRejected}." + (rejects.Count > 0 ? " " + string.Join("; ", rejects) : "");
             }

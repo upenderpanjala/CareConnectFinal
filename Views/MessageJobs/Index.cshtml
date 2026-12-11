@@ -20,11 +20,11 @@
 }
 else
 {
-  <div class="card" style="overflow-x:auto">
+  <div class="card" style="overflow-x:auto;min-width:0">
     <table style="width:100%;border-collapse:collapse;font-size:.82rem">
       <thead>
         <tr style="text-align:left;color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.03em">
-          <th style="padding:10px 12px">Job</th><th>Reads from</th><th>Saves to</th><th>Schedule</th><th>Next run</th><th>Last run</th><th style="text-align:right;padding-right:12px">Actions</th>
+          <th style="padding:10px 12px">Job</th><th style="padding:10px 12px">Reads from</th><th style="padding:10px 12px">Saves to</th><th style="padding:10px 12px">Schedule</th><th style="padding:10px 12px">Next run</th><th style="padding:10px 12px">Last run</th><th style="text-align:right;padding:10px 12px">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -35,11 +35,11 @@ else
         var statusColor = j.LastStatus == "Success" ? "#1a8754" : j.LastStatus == "Failed" ? "#c0392b" : j.LastStatus == "Partial" ? "#b9770e" : "var(--muted)";
         <tr data-id="@j.Id" style="border-top:1px solid var(--border);vertical-align:top">
           <td style="padding:10px 12px"><b>@j.Name</b>@if (!j.IsEnabled){<span style="margin-left:6px;font-size:.7rem;background:var(--bg2);border-radius:10px;padding:1px 8px;color:var(--muted)">paused</span>}<div style="color:var(--muted);font-size:.74rem">@j.Description</div></td>
-          <td>@j.SourceType<div style="color:var(--muted);font-size:.74rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@j.SourceLocation">@j.SourceLocation</div></td>
-          <td>@j.TargetTable<div style="color:var(--muted);font-size:.74rem">@j.DbServer / @j.DbName</div></td>
-          <td>@sched</td>
-          <td>@(j.IsEnabled && j.NextRunAt != null ? j.NextRunAt.Value.ToString("yyyy-MM-dd HH:mm") : "—")</td>
-          <td>
+          <td style="padding:10px 12px">@j.SourceType<div style="color:var(--muted);font-size:.74rem;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@j.SourceLocation">@j.SourceLocation</div></td>
+          <td style="padding:10px 12px">@j.TargetTable<div style="color:var(--muted);font-size:.74rem">@j.DbServer / @j.DbName</div></td>
+          <td style="padding:10px 12px;white-space:nowrap">@sched</td>
+          <td style="padding:10px 12px;white-space:nowrap">@(j.IsEnabled && j.NextRunAt != null ? j.NextRunAt.Value.ToString("yyyy-MM-dd HH:mm") : "—")</td>
+          <td style="padding:10px 12px">
             @if (j.LastRunAt != null)
             {
               <span style="color:@statusColor;font-weight:600">@j.LastStatus</span><div style="color:var(--muted);font-size:.74rem">@j.LastRunAt.Value.ToString("yyyy-MM-dd HH:mm")</div>
@@ -47,7 +47,7 @@ else
             }
             else { <span style="color:var(--muted)">never</span> }
           </td>
-          <td style="text-align:right;padding-right:12px;white-space:nowrap">
+          <td style="text-align:right;padding:10px 12px;white-space:nowrap">
             <button class="mb-btn-xs" onclick="jobRun(@j.Id, this)">&#x25B6; Run now</button>
             <button class="mb-btn-xs-sec" onclick="jobHistory(@j.Id)">History</button>
             <a class="mb-btn-xs-sec" style="text-decoration:none;display:inline-block" href="/MessageBuilder?job=@j.Id">Edit</a>
