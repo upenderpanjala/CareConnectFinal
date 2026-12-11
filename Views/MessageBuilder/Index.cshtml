@@ -99,9 +99,28 @@
             <span style="font-size:.75rem;color:var(--muted);margin-right:auto">Define the fields your message carries</span>
             <button class="mb-btn-xs" onclick="addField()">+ Add Field</button>
             <button class="mb-btn-xs-sec" onclick="addGroup()">+ Add Group</button>
+            <button class="mb-btn-xs-sec" onclick="toggleImportPanel()">&#x1F310; Import from API / JSON</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('billing')">&#x1F4CB; Billing sample</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('patient')">&#x1F4CB; Patient sample</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('lab')">&#x1F4CB; Lab sample</button>
+        </div>
+
+        <!-- Import from API / JSON -->
+        <div id="mb-import-panel" style="display:none;background:var(--bg2);border:1px solid var(--border);border-top:none;padding:12px 14px;font-size:.8rem">
+            <div style="font-weight:700;color:var(--blue);margin-bottom:6px">Create the fields from a client's sample JSON</div>
+            <div style="display:grid;grid-template-columns:90px 1fr;gap:6px 8px;align-items:center">
+                <select id="mb-imp-method" class="mb-input"><option>GET</option><option>POST</option></select>
+                <input id="mb-imp-url" class="mb-input" placeholder="https://client-api.example.com/patients/sample" />
+                <span>Auth header</span><input id="mb-imp-auth" class="mb-input" placeholder="optional, e.g. Authorization: Bearer ..." autocomplete="off" />
+                <span>POST body</span><input id="mb-imp-body" class="mb-input" placeholder="optional JSON body for POST" />
+            </div>
+            <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+                <button class="mb-btn-xs" onclick="importFromApi()">&#x2B07; Fetch &amp; create fields</button>
+                <span id="mb-imp-status" style="font-size:.75rem;color:var(--muted)"></span>
+            </div>
+            <div style="margin:10px 0 4px;font-weight:600">Or paste a sample JSON</div>
+            <textarea id="mb-imp-json" class="mb-input" rows="5" style="width:100%;font-family:monospace" placeholder='{"patientId":"P1","name":{"first":"Ann"},"dob":"1980-05-15"}'></textarea>
+            <button class="mb-btn-xs" style="margin-top:6px" onclick="importFromPasted()">Create fields from pasted JSON</button>
         </div>
 
         <!-- Field header row -->

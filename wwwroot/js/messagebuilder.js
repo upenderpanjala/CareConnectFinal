@@ -735,3 +735,72 @@ function copyPayload() {
     navigator.clipboard.writeText(document.getElementById('payload-preview').textContent);
     toast('Payload copied', 'ok');
 }
+
+
+// ── Import fields from a sample JSON model (pasted, or fetched from a client's GET/POST API) ──────────
+function _mbInferType(v) {
+    if (typeof v === 'boolean') return 'boolean';
+    if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'decimal';
+    if (typeof v === 'string') {
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v)) return 'datetime';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
+    }
+    return 'string';
+}
+function _mbFlatten(obj, prefix, out) {
+    Object.keys(obj).forEach(function (k) {
+        var v = obj[k], name = prefix ? prefix + '.' + k : k;
+        if (v !== null && typeof v === 'object' && !Array.isArray(v)) _mbFlatten(v, name, out);
+        else if (Array.isArray(v)) {
+            if (v.length && v[0] !== null && typeof v[0] === 'object') _mbFlatten(v[0], name + '[0]', out);
+            else out.push({ name: name, type: 'string', sample: v.join(',') });
+        } else out.push({ name: name, type: _mbInferType(v), sample: v === null ? '' : String(v) });
+    });
+    return out;
+}
+function importModelFromJson(text) {
+    var data;
+    try { data = JSON.parse(text); } catch (e) { toast('That is not valid JSON: ' + e.message, 'err'); return false; }
+    // an API often wraps the record in an array or a {data:[...]} envelope: use the first record
+    if (Array.isArray(data)) data = data[0];
+    if (data && !Array.isArray(data) && typeof data === 'object') {
+        var keys = Object.keys(data);
+        if (keys.length === 1 && Array.isArray(data[keys[0]]) && data[keys[0]][0] && typeof data[keys[0]][0] === 'object') data = data[keys[0]][0];
+    }
+    if (!data || typeof data !== 'object') { toast('No fields found in that JSON.', 'err'); return false; }
+    var list = _mbFlatten(data, '', []);
+    if (!list.length) { toast('No fields found in that JSON.', 'err'); return false; }
+    fields = [];
+    list.forEach(function (f) { addFieldData(f.name, f.type, f.sample, f.name.replace(/[^A-Za-z0-9_]/g, '_'), '', false); });
+    renderFields(); refreshPayload(); renderMappingReview();
+    toast('Imported ' + list.length + ' fields from the sample', 'ok');
+    return true;
+}
+function toggleImportPanel() {
+    var p = document.getElementById('mb-import-panel');
+    if (p) p.style.display = (p.style.display === 'none' || !p.style.display) ? 'block' : 'none';
+}
+async function importFromApi() {
+    var url = document.getElementById('mb-imp-url').value.trim();
+    var st = document.getElementById('mb-imp-status');
+    if (!url) { st.textContent = 'Enter the API URL.'; return; }
+    st.style.color = 'var(--blue)'; st.textContent = 'Fetching...';
+    var token = (document.querySelector('[name="__RequestVerificationToken"]') || {}).value || '';
+    try {
+        var resp = await fetch('/api/messagerelay/fetch-model', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify({ url: url, method: document.getElementById('mb-imp-method').value,
+                body: document.getElementById('mb-imp-body').value, authHeader: document.getElementById('mb-imp-auth').value })
+        });
+        var r = await resp.json();
+        if (!r.ok) { st.style.color = '#c0392b'; st.textContent = r.message || 'Failed'; return; }
+        if (importModelFromJson(r.body)) { st.style.color = '#1a8754'; st.textContent = 'Fields created from the API response.'; }
+        else { st.style.color = '#c0392b'; st.textContent = 'The response was not usable JSON.'; }
+    } catch (e) { st.style.color = '#c0392b'; st.textContent = 'Request failed.'; }
+}
+function importFromPasted() {
+    var t = document.getElementById('mb-imp-json').value.trim();
+    if (!t) { toast('Paste a sample JSON first.', 'err'); return; }
+    importModelFromJson(t);
+}

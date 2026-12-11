@@ -2325,6 +2325,74 @@ namespace CareConnect.Controllers
             return false;
         }
 
+        public class FetchModelRequest { public string Url { get; set; } = ""; public string Method { get; set; } = "GET"; public string? Body { get; set; } public string? AuthHeader { get; set; } }
+
+        // POST /api/messagerelay/fetch-model
+        // Message Builder "Import from API": calls the client's GET/POST URL once and returns the JSON sample so the
+        // builder can create its fields from it. SSRF guard: registered channel hosts are allowed (local testing);
+        // any other host must be https and must resolve only to public addresses.
+        [HttpPost("fetch-model"), ValidateAntiForgeryToken]
+        public async Task<IActionResult> FetchModel([FromBody] FetchModelRequest req)
+        {
+            if (req == null || !Uri.TryCreate(req.Url?.Trim(), UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                return Ok(new { ok = false, message = "Enter a full http(s) URL." });
+
+            bool registered = await IsAllowedDestinationAsync(uri.GetLeftPart(UriPartial.Authority));
+            if (!registered)
+            {
+                if (uri.Scheme != Uri.UriSchemeHttps)
+                    return Ok(new { ok = false, message = "Only https URLs are allowed for external APIs." });
+                try
+                {
+                    var addrs = uri.HostNameType == UriHostNameType.Dns
+                        ? await System.Net.Dns.GetHostAddressesAsync(uri.DnsSafeHost)
+                        : new[] { System.Net.IPAddress.Parse(uri.DnsSafeHost) };
+                    foreach (var a0 in addrs)
+                    {
+                        var a = a0.IsIPv4MappedToIPv6 ? a0.MapToIPv4() : a0;
+                        var b = a.GetAddressBytes();
+                        bool priv = System.Net.IPAddress.IsLoopback(a) || a.IsIPv6LinkLocal || a.IsIPv6SiteLocal ||
+                            (b.Length == 4 && (b[0] == 10 || b[0] == 127 || b[0] == 0 ||
+                                (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                                (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127))) ||
+                            (b.Length == 16 && (b[0] & 0xFE) == 0xFC);
+                        if (priv) return Ok(new { ok = false, message = "That address is private or internal and is not allowed." });
+                    }
+                }
+                catch { return Ok(new { ok = false, message = "Could not resolve the host name." }); }
+            }
+
+            try
+            {
+                var client = _httpFactory.CreateClient();
+                client.Timeout = TimeSpan.FromSeconds(15);
+                var isPost = string.Equals(req.Method, "POST", StringComparison.OrdinalIgnoreCase);
+                using var msg = new HttpRequestMessage(isPost ? HttpMethod.Post : HttpMethod.Get, uri);
+                msg.Headers.TryAddWithoutValidation("Accept", "application/json");
+                if (!string.IsNullOrWhiteSpace(req.AuthHeader))
+                {
+                    var i = req.AuthHeader.IndexOf(':');
+                    if (i > 0) msg.Headers.TryAddWithoutValidation(req.AuthHeader[..i].Trim(), req.AuthHeader[(i + 1)..].Trim());
+                }
+                if (isPost) msg.Content = new StringContent(req.Body ?? "{}", System.Text.Encoding.UTF8, "application/json");
+                using var resp = await client.SendAsync(msg, HttpCompletionOption.ResponseHeadersRead);
+                var buf = new byte[262144];
+                using var st = await resp.Content.ReadAsStreamAsync();
+                int n = 0, r;
+                while (n < buf.Length && (r = await st.ReadAsync(buf, n, buf.Length - n)) > 0) n += r;
+                var text = System.Text.Encoding.UTF8.GetString(buf, 0, n);
+                if (!resp.IsSuccessStatusCode)
+                    return Ok(new { ok = false, message = $"The API answered HTTP {(int)resp.StatusCode}." });
+                return Ok(new { ok = true, status = (int)resp.StatusCode, body = text });
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "FetchModel failed for {Url}", uri.Host);
+                return Ok(new { ok = false, message = "Could not reach the API: " + ex.Message });
+            }
+        }
+
         // POST /api/messagerelay/ping
         // BUG-PING-SSRF fix: apply the same allowlist guard as Send — prevents probing internal hosts
         [HttpPost("ping"), ValidateAntiForgeryToken]
