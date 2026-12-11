@@ -72,29 +72,29 @@ namespace CareConnect.Services
         // ── Connection ───────────────────────────────────────────────────────
         public string? Password(MessageJob j) => _secrets.Unprotect(j.DbPasswordEnc);
 
-        public static string BuildConnectionString(string server, int? port, string db, string user, string? pw, bool trust)
+        public static string BuildConnectionString(string server, int? port, string db, string user, string? pw, bool trust, bool integrated = false)
         {
             var b = new SqlConnectionStringBuilder
             {
                 DataSource = port.HasValue && port > 0 ? server.Trim() + "," + port : server.Trim(),
                 InitialCatalog = db.Trim(),
-                UserID = user.Trim(),
-                Password = pw ?? "",
                 TrustServerCertificate = trust,
                 Encrypt = true,
                 ConnectTimeout = 15,
                 ApplicationName = "CareConnect MessageJob"
             };
+            if (integrated) b.IntegratedSecurity = true;
+            else { b.UserID = user.Trim(); b.Password = pw ?? ""; }
             return b.ConnectionString;
         }
 
-        public async Task<(bool ok, string message)> TestDbAsync(string server, int? port, string db, string user, string? pw, bool trust, string? table, CancellationToken ct)
+        public async Task<(bool ok, string message)> TestDbAsync(string server, int? port, string db, string user, string? pw, bool trust, string? table, CancellationToken ct, bool integrated = false)
         {
             var hostErr = ConnectorSecurity.CheckHost(server.Split('\\')[0]);
             if (hostErr != null) return (false, hostErr);
             try
             {
-                await using var cn = new SqlConnection(BuildConnectionString(server, port, db, user, pw, trust));
+                await using var cn = new SqlConnection(BuildConnectionString(server, port, db, user, pw, trust, integrated));
                 await cn.OpenAsync(ct);
                 var msg = "Connected to " + db + ".";
                 var qt = QuoteTable(table);
@@ -328,7 +328,7 @@ namespace CareConnect.Services
                 {
                     var hostErr = ConnectorSecurity.CheckHost(job.DbServer.Split('\\')[0]);
                     if (hostErr != null) throw new InvalidOperationException(hostErr);
-                    await using var cn = new SqlConnection(BuildConnectionString(job.DbServer, job.DbPort, job.DbName, job.DbUser, Password(job), job.DbTrustCert));
+                    await using var cn = new SqlConnection(BuildConnectionString(job.DbServer, job.DbPort, job.DbName, job.DbUser, Password(job), job.DbTrustCert, job.DbIntegrated && _cfg.GetValue<bool>("Security:AllowIntegratedDbAuth")));
                     await cn.OpenAsync(ct);
                     await using var tx = (SqlTransaction)await cn.BeginTransactionAsync(ct);
                     if (job.AutoCreateTable)

@@ -687,6 +687,16 @@ namespace CareConnect.Data
                 try { await db.Database.ExecuteSqlRawAsync(sql); }
                 catch (Exception ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase)) { }
             }
+            // column added after the first release of the table
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync(isSqlite
+                    ? "ALTER TABLE \"MessageJobs\" ADD COLUMN \"DbIntegrated\" INTEGER NOT NULL DEFAULT 0;"
+                    : "IF COL_LENGTH('MessageJobs','DbIntegrated') IS NULL ALTER TABLE [MessageJobs] ADD [DbIntegrated] BIT NOT NULL DEFAULT 0;");
+            }
+            catch (Exception ex) when (ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase) ||
+                                       ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+                                       ex.Message.Contains("must be unique", StringComparison.OrdinalIgnoreCase)) { }
         }
 
         private static async Task ApplyMessageTemplatesMigrationAsync(AppDbContext db)

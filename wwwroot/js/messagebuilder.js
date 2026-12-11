@@ -819,7 +819,7 @@ function openJobPanel() {
         if (!_jv('jb-table')) _jset('jb-table', document.getElementById('db-table').value);
         if (!_jv('jb-name')) _jset('jb-name', (document.getElementById('mb-schema-name') || {}).value || '');
     }
-    jobSrcChanged(); jobFmtChanged(); jobSchedChanged();
+    jobSrcChanged(); jobFmtChanged(); jobSchedChanged(); jobIntegChanged();
     document.getElementById('job-modal').style.display = 'block';
 }
 function closeJobPanel() { document.getElementById('job-modal').style.display = 'none'; }
@@ -839,6 +839,10 @@ function jobFmtChanged() {
     var pat = document.getElementById('jb-pat');
     if (pat && /^\*\.(json|csv|txt)$/i.test(pat.value)) pat.value = f === 'Json' ? '*.json' : f === 'Csv' ? '*.csv' : '*.txt';
 }
+function jobIntegChanged() {
+    var on = _jc('jb-integ');
+    document.querySelectorAll('.jb-sqllogin').forEach(function (e) { e.style.display = on ? 'none' : ''; });
+}
 function jobSchedChanged() {
     var t = _jv('jb-sched');
     document.getElementById('jb-day').style.display = t === 'Weekly' ? '' : 'none';
@@ -853,7 +857,7 @@ function _jobDto() {
         delimiter: _jv('jb-fmt') === 'Delimited' ? (document.getElementById('jb-delim').value || '|') : (_jv('jb-fmt') === 'Csv' ? ',' : '|'),
         hasHeader: _jc('jb-hdr'), sourceAuthHeader: document.getElementById('jb-auth').value, sourcePostBody: _jv('jb-body'),
         dbServer: _jv('jb-dbserver'), dbPort: _jv('jb-dbport') ? parseInt(_jv('jb-dbport'), 10) : null, dbName: _jv('jb-dbname'),
-        dbUser: _jv('jb-dbuser'), dbPassword: document.getElementById('jb-dbpw').value, dbTrustCert: _jc('jb-trust'),
+        dbUser: _jv('jb-dbuser'), dbIntegrated: _jc('jb-integ'), dbPassword: document.getElementById('jb-dbpw').value, dbTrustCert: _jc('jb-trust'),
         targetTable: _jv('jb-table'), keyColumn: _jv('jb-key'), autoCreateTable: _jc('jb-create'),
         scheduleType: _jv('jb-sched'), scheduleTime: _jv('jb-time') || '02:00', scheduleDay: parseInt(_jv('jb-day') || '1', 10),
         intervalMinutes: parseInt(_jv('jb-int') || '60', 10), isEnabled: _jc('jb-on')
@@ -904,7 +908,7 @@ async function loadJobFromUrl() {
         _jset('jb-body', j.sourcePostBody); _jset('jb-dbserver', j.dbServer); _jset('jb-dbport', j.dbPort); _jset('jb-dbname', j.dbName); _jset('jb-dbuser', j.dbUser);
         document.getElementById('jb-dbpw').placeholder = j.hasDbPassword ? 'saved: leave blank to keep it' : '';
         document.getElementById('jb-auth').placeholder = j.hasAuthHeader ? 'saved: leave blank to keep it' : 'optional';
-        document.getElementById('jb-trust').checked = !!j.dbTrustCert;
+        document.getElementById('jb-trust').checked = !!j.dbTrustCert; document.getElementById('jb-integ').checked = !!j.dbIntegrated;
         _jset('jb-table', j.targetTable); _jset('jb-key', j.keyColumn); document.getElementById('jb-create').checked = !!j.autoCreateTable;
         _jset('jb-sched', j.scheduleType); _jset('jb-time', j.scheduleTime); _jset('jb-day', j.scheduleDay); _jset('jb-int', j.intervalMinutes);
         document.getElementById('jb-on').checked = !!j.isEnabled;

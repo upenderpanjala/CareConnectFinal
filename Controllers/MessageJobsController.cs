@@ -29,6 +29,7 @@ namespace CareConnect.Controllers
         public string DbUser { get; set; } = "";
         public string? DbPassword { get; set; }
         public bool DbTrustCert { get; set; } = true;
+        public bool DbIntegrated { get; set; }
         public string TargetTable { get; set; } = "";
         public string? KeyColumn { get; set; }
         public bool AutoCreateTable { get; set; }
@@ -80,11 +81,13 @@ namespace CareConnect.Controllers
                 j.Id, j.Name, j.Description, fields = JsonDocument.Parse(j.SchemaJson).RootElement,
                 j.SourceType, j.SourceLocation, j.FilePattern, j.FileFormat, j.Delimiter, j.HasHeader, j.SourcePostBody,
                 hasAuthHeader = !string.IsNullOrEmpty(j.SourceAuthHeader),
-                j.DbServer, j.DbPort, j.DbName, j.DbUser, hasDbPassword = !string.IsNullOrEmpty(j.DbPasswordEnc), j.DbTrustCert,
+                j.DbServer, j.DbPort, j.DbName, j.DbUser, j.DbIntegrated, integratedAllowed = IntegratedAllowed, hasDbPassword = !string.IsNullOrEmpty(j.DbPasswordEnc), j.DbTrustCert,
                 j.TargetTable, j.KeyColumn, j.AutoCreateTable,
                 j.ScheduleType, j.ScheduleTime, j.ScheduleDay, j.IntervalMinutes, j.IsEnabled
             });
         }
+
+        private bool IntegratedAllowed => HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Security:AllowIntegratedDbAuth");
 
         private string? Validate(MessageJobDto d, out List<MbField> fields)
         {
@@ -100,7 +103,9 @@ namespace CareConnect.Controllers
             if (MessageJobRunner.QuoteTable(d.TargetTable) == null) return "Enter a valid target table, for example dbo.Patients.";
             if (!string.IsNullOrWhiteSpace(d.KeyColumn) && !mapped.Any(f => string.Equals(f.DbCol, d.KeyColumn, StringComparison.OrdinalIgnoreCase)))
                 return "The key column must be one of the mapped database columns.";
-            if (string.IsNullOrWhiteSpace(d.DbServer) || string.IsNullOrWhiteSpace(d.DbName) || string.IsNullOrWhiteSpace(d.DbUser))
+            if (d.DbIntegrated && !IntegratedAllowed)
+                return "Windows login is switched off. Set Security:AllowIntegratedDbAuth to true in appsettings to allow it, or use a SQL user.";
+            if (string.IsNullOrWhiteSpace(d.DbServer) || string.IsNullOrWhiteSpace(d.DbName) || (!d.DbIntegrated && string.IsNullOrWhiteSpace(d.DbUser)))
                 return "Enter the database server, database name and user.";
             if (!new[] { "Folder", "HttpGet", "HttpPost" }.Contains(d.SourceType)) return "Choose where the data comes from.";
             if (!new[] { "Json", "Csv", "Delimited" }.Contains(d.FileFormat)) return "Choose the data format.";
@@ -127,7 +132,7 @@ namespace CareConnect.Controllers
             j.FileFormat = d.FileFormat; j.Delimiter = string.IsNullOrEmpty(d.Delimiter) ? "|" : d.Delimiter[..1]; j.HasHeader = d.HasHeader;
             if (!string.IsNullOrWhiteSpace(d.SourceAuthHeader)) j.SourceAuthHeader = _secrets.Protect(d.SourceAuthHeader.Trim());
             j.SourcePostBody = d.SourcePostBody;
-            j.DbServer = d.DbServer.Trim(); j.DbPort = d.DbPort; j.DbName = d.DbName.Trim(); j.DbUser = d.DbUser.Trim(); j.DbTrustCert = d.DbTrustCert;
+            j.DbServer = d.DbServer.Trim(); j.DbPort = d.DbPort; j.DbName = d.DbName.Trim(); j.DbUser = (d.DbUser ?? "").Trim(); j.DbTrustCert = d.DbTrustCert; j.DbIntegrated = d.DbIntegrated;
             if (!string.IsNullOrEmpty(d.DbPassword)) j.DbPasswordEnc = _secrets.Protect(d.DbPassword);
             j.TargetTable = d.TargetTable.Trim(); j.KeyColumn = string.IsNullOrWhiteSpace(d.KeyColumn) ? null : d.KeyColumn.Trim();
             j.AutoCreateTable = d.AutoCreateTable;
@@ -148,7 +153,7 @@ namespace CareConnect.Controllers
             bool isNew = j == null;
             if (isNew)
             {
-                if (string.IsNullOrEmpty(d.DbPassword)) return Json(new { ok = false, error = "Enter the database password." });
+                if (string.IsNullOrEmpty(d.DbPassword) && !d.DbIntegrated) return Json(new { ok = false, error = "Enter the database password." });
                 j = new MessageJob { ClientId = u?.ClientId };
                 _db.MessageJobs.Add(j);
             }
@@ -168,9 +173,11 @@ namespace CareConnect.Controllers
                 var j = await (await ScopedAsync()).FirstOrDefaultAsync(x => x.Id == d.Id);
                 if (j != null) pw = _runner.Password(j);
             }
-            if (string.IsNullOrWhiteSpace(d.DbServer) || string.IsNullOrWhiteSpace(d.DbName) || string.IsNullOrWhiteSpace(d.DbUser))
+            if (d.DbIntegrated && !IntegratedAllowed)
+                return Json(new { ok = false, message = "Windows login is switched off (Security:AllowIntegratedDbAuth)." });
+            if (string.IsNullOrWhiteSpace(d.DbServer) || string.IsNullOrWhiteSpace(d.DbName) || (!d.DbIntegrated && string.IsNullOrWhiteSpace(d.DbUser)))
                 return Json(new { ok = false, message = "Enter the server, database and user first." });
-            var (ok, msg) = await _runner.TestDbAsync(d.DbServer, d.DbPort, d.DbName, d.DbUser, pw, d.DbTrustCert, d.TargetTable, HttpContext.RequestAborted);
+            var (ok, msg) = await _runner.TestDbAsync(d.DbServer, d.DbPort, d.DbName, d.DbUser ?? "", pw, d.DbTrustCert, d.TargetTable, HttpContext.RequestAborted, d.DbIntegrated);
             return Json(new { ok, message = msg });
         }
 
@@ -179,7 +186,7 @@ namespace CareConnect.Controllers
         public async Task<IActionResult> Preview([FromBody] MessageJobDto d)
         {
             var err = Validate(d, out var fields);
-            if (err != null && !err.StartsWith("Enter the database") && !err.StartsWith("Enter a valid target"))
+            if (err != null && !err.StartsWith("Enter the database") && !err.StartsWith("Enter a valid target") && !err.StartsWith("Windows login"))
                 return Json(new { ok = false, error = err });
             var tmp = new MessageJob { SourceType = d.SourceType, SourceLocation = d.SourceLocation, FilePattern = d.FilePattern ?? "*", FileFormat = d.FileFormat,
                 Delimiter = d.Delimiter ?? "|", HasHeader = d.HasHeader, SourcePostBody = d.SourcePostBody };

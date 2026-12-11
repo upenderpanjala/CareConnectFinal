@@ -35,6 +35,7 @@ namespace CareConnect.Models
         [MaxLength(128)] public string DbUser { get; set; } = "";
         public string? DbPasswordEnc { get; set; }
         public bool DbTrustCert { get; set; } = true;
+        public bool DbIntegrated { get; set; }   // Windows login of the CareConnect service; only when Security:AllowIntegratedDbAuth is true
         [MaxLength(200)] public string TargetTable { get; set; } = "";
         [MaxLength(128)] public string? KeyColumn { get; set; }   // set = update the row when the key exists, else insert
         public bool AutoCreateTable { get; set; }
