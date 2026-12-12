@@ -1046,6 +1046,12 @@ namespace CareConnect.Controllers
                     var fac2  = mshF2.Length > 3 ? mshF2[3] : "";
                     var ver2  = mshF2.Length > 11 ? mshF2[11] : "2.5.1";
                     var pid3v = pidLine != null ? (pidLine.Split(dynFieldSep).ElementAtOrDefault(3) ?? "") : "";
+                    // Honour the channel's "Mask PHI in logs" switch for MRN and audit snippet (default: masked)
+                    var maskPhiLog = vm!.ChannelId > 0
+                        ? (await _db.Channels.AsNoTracking().Where(c => c.Id == vm.ChannelId)
+                              .Select(c => (bool?)c.MaskPhiInLogs).FirstOrDefaultAsync() ?? true)
+                        : true;
+                    var pid3Log = CareConnect.Services.ConnectorSecurity.MaskMrn(pid3v, maskPhiLog);
 
                     // DEF-05: ORU requires OBR segment before OBX groups
                     if (msgTp == "ORU")
@@ -1114,10 +1120,10 @@ namespace CareConnect.Controllers
                     {
                         _db.TransformationAuditLogs.Add(new CareConnect.Models.TransformationAuditLog{
                             ChannelId=vm!.ChannelId, MessageType=msgTp, SubMessageType="v2→XML",
-                            MessageControlId=ctrl2, PatientMRN=pid3v, SendingFacility=fac2,
+                            MessageControlId=ctrl2, PatientMRN=pid3Log, SendingFacility=fac2,
                             TemplateUsed="HL7 v2 XML serialiser", ScriptUsed="Hl7v2ToXml",
                             OutputFormat="XML", Success=true, TransformMs=(int)sw2.ElapsedMilliseconds,
-                            InputSnippet=rawInputStripped.Length>500?rawInputStripped[..500]:rawInputStripped,
+                            InputSnippet=CareConnect.Services.ConnectorSecurity.RedactSnippet(rawInputStripped, maskPhiLog),
                             OutputSnippet=xmlOut.Length>500?xmlOut[..500]:xmlOut
                         });
                         // Also write MessageLog for Monitoring KPIs (hl72xml path).
@@ -1136,7 +1142,7 @@ namespace CareConnect.Controllers
                                     ClientId=chkClientId, ChannelId=vm.ChannelId,
                                     MessageId=ctrl2.Length>0?ctrl2:System.Guid.NewGuid().ToString(),
                                     MessageType=msgTp, TriggerEvent="v2→XML",
-                                    SendingFacility=fac2, PatientMRN=pid3v,
+                                    SendingFacility=fac2, PatientMRN=pid3Log,
                                     Status=CareConnect.Models.MessageStatus.Delivered,
                                     LatencyMs=(int)sw2.ElapsedMilliseconds,
                                     ReceivedAt=DateTime.UtcNow, DeliveredAt=DateTime.UtcNow
@@ -1208,7 +1214,7 @@ namespace CareConnect.Controllers
                                         ClientId=cliId3, ChannelId=vm.ChannelId,
                                         MessageId=ctrl2.Length>0?ctrl2:System.Guid.NewGuid().ToString(),
                                         MessageType=msgTp, TriggerEvent=$"v2→{innerFmt}",
-                                        SendingFacility=fac2, PatientMRN=pid3v,
+                                        SendingFacility=fac2, PatientMRN=pid3Log,
                                         Status=engineResult.Success ? CareConnect.Models.MessageStatus.Delivered : CareConnect.Models.MessageStatus.Failed,
                                         LatencyMs=(int)sw2.ElapsedMilliseconds,
                                         ErrorMessage=engineResult.Success?null:engineResult.ErrorMessage,
@@ -1273,7 +1279,7 @@ namespace CareConnect.Controllers
                             MessageControlId=ctrlErr, SendingFacility=facErr,
                             TemplateUsed="HL7 v2 XML serialiser", ScriptUsed="Hl7v2ToXml",
                             OutputFormat="XML", Success=false, ErrorDetail=ex.Message,
-                            InputSnippet=rawInputStripped.Length>500?rawInputStripped[..500]:rawInputStripped
+                            InputSnippet=CareConnect.Services.ConnectorSecurity.RedactSnippet(rawInputStripped, true)
                         });
                         // DEF-12 / Issue-5: Write failed MessageLog for rejected/errored messages
                         if (vm!.ChannelId > 0)

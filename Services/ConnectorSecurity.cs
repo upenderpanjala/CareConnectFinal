@@ -151,6 +151,42 @@ namespace CareConnect.Services
 
         // ── PHI in logs ─────────────────────────────────────────────────────
         /// <summary>When the channel masks PHI, keep only the MSH header line of a raw message.</summary>
+        /// <summary>
+        /// Masks a PID-3 / MRN value for logs: keeps only the last 4 characters of the ID part
+        /// ("MRN5010^^^FAC^MR" becomes "***5010"). Same format the engine uses for its audit rows.
+        /// </summary>
+        public static string MaskMrn(string? cx, bool maskPhi)
+        {
+            if (!maskPhi || string.IsNullOrEmpty(cx)) return cx ?? "";
+            var id = cx.Split('^')[0];
+            if (string.IsNullOrEmpty(id)) return "";
+            return id.Length > 4 ? "***" + id[^4..] : "***";
+        }
+
+        /// <summary>
+        /// Cuts a raw HL7 snippet to 500 chars for the audit log. When masking is on, the PID segment's
+        /// identifier, name, birth date, address and phone fields are replaced before the cut.
+        /// </summary>
+        public static string RedactSnippet(string? raw, bool maskPhi)
+        {
+            raw ??= "";
+            if (maskPhi)
+            {
+                var lines = raw.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (!lines[i].StartsWith("PID|", StringComparison.Ordinal)) continue;
+                    var f = lines[i].Split('|');
+                    if (f.Length > 3) f[3] = MaskMrn(f[3], true);
+                    foreach (var idx in new[] { 5, 7, 11, 13, 14, 19 })
+                        if (f.Length > idx && f[idx].Length > 0) f[idx] = "***";
+                    lines[i] = string.Join("|", f);
+                }
+                raw = string.Join("\r", lines);
+            }
+            return raw.Length > 500 ? raw[..500] : raw;
+        }
+
         public static string RedactRaw(string raw, bool maskPhi)
         {
             if (!maskPhi) return raw.Length > 2000 ? raw[..2000] : raw;
