@@ -1080,6 +1080,15 @@ namespace CareConnect.Services
         // ── H9b: Convert HL7 timestamp (14-char or 8-char) to FHIR dateTime ─────
         // M-10: Preserve source timezone offset instead of forcing 'Z' (UTC).
         // If input already has timezone (+/-HH:MM or Z), keep it. Otherwise append 'Z'.
+        // OBX-14 first, then the OBR-7 order time; null (field omitted) rather than an invalid empty string.
+        private static string? EffectiveOrNull(string? primary, string? fallback)
+        {
+            var v = !string.IsNullOrWhiteSpace(primary) ? primary : fallback;
+            if (string.IsNullOrWhiteSpace(v)) return null;
+            var f = FhirDateTime(v!);
+            return string.IsNullOrEmpty(f) ? null : f;
+        }
+
         private static string FhirDateTime(string ts)
         {
             if (string.IsNullOrEmpty(ts)) return ts;
@@ -2125,6 +2134,7 @@ namespace CareConnect.Services
                            ?? obs?.Element("ObservationDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","")
                            ?? Ts();
             if (obsDt.Length > 14) obsDt = obsDt[..14];
+            var orderDtRaw = order?.Element("ObservationDateTime")?.Value ?? legacyObs?.Element("ObservationDateTime")?.Value;
             var results     = observations; // each <Observation> element is one OBX result
             // #24: stable filler order number for unique observation IDs
             var oruFillerId = order?.Element("FillerOrderNumber")?.Value
@@ -2273,7 +2283,7 @@ namespace CareConnect.Services
                                 }}, text = flagCode.Item2 } },
                             subject   = new { reference = $"urn:uuid:{patGuidOru}" },
                             // M-10: preserve timezone from source
-                            effectiveDateTime = FhirDateTime(obs?.Element("ObservationDateTime")?.Value ?? "")
+                            effectiveDateTime = EffectiveOrNull(r.Element("ObservationDateTime")?.Value, orderDtRaw)
                         },
                         // #24: conditional PUT on identifier — prevents duplicate Observations on replay
                         request  = new { method = "PUT", url = $"Observation?identifier=urn:careconnect:observation-id|{stableObsId}" },
@@ -2296,7 +2306,7 @@ namespace CareConnect.Services
                             display = drName
                         } }, text = testName },
                         subject   = new { reference = $"urn:uuid:{patGuidOru}" },
-                        effectiveDateTime = FhirDateTime(obs?.Element("ObservationDateTime")?.Value ?? ""),
+                        effectiveDateTime = EffectiveOrNull(obs?.Element("ObservationDateTime")?.Value, orderDtRaw),
                         issued  = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
                         result  = obsGuids.Select((g, i) => new { reference = $"urn:uuid:{g}", display = $"Result {i+1}" }).ToArray()
                     },
@@ -2308,7 +2318,7 @@ namespace CareConnect.Services
                 var allEntries = new object[]{ patEntry, diagReportEntry }.Concat(obsEntries).ToArray();
                 // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
                 var bundle = new { resourceType = "Bundle", type = "transaction", timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), entry = allEntries };
-                return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true });
+                return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
             }
             if (outputFormat == "JSON")
                 return JsonSerializer.Serialize(new {
