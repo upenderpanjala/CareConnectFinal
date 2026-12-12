@@ -183,7 +183,7 @@ namespace CareConnect.Controllers
             Apply(j!, d, fields);
             await _db.SaveChangesAsync();
             await _audit.LogAsync(u?.ClientId, u?.Id, u?.FullName ?? User.Identity?.Name ?? "Unknown",
-                isNew ? "MsgJob_Created" : "MsgJob_Updated", $"Job:{j!.Name} Source:{j.SourceType} Table:{j.TargetTable} Schedule:{j.ScheduleType}");
+                isNew ? "MsgJob_Created" : "MsgJob_Updated", "MessageJob", $"Job:{j!.Name} Source:{j.SourceType} Table:{j.TargetTable} Schedule:{j.ScheduleType}");
             return Json(new { ok = true, id = j!.Id, nextRun = j.NextRunAt?.ToString("yyyy-MM-dd HH:mm") });
         }
 
@@ -244,7 +244,7 @@ namespace CareConnect.Controllers
             if (j == null) return NotFound();
             var u = await _users.GetUserAsync(User);
             var run = await _runner.RunAsync(_db, j, "Manual", HttpContext.RequestAborted);
-            await _audit.LogAsync(u?.ClientId, u?.Id, u?.FullName ?? User.Identity?.Name ?? "Unknown", "MsgJob_RunNow", $"Job:{j.Name} Status:{run.Status} Saved:{run.RowsSaved}");
+            await _audit.LogAsync(u?.ClientId, u?.Id, u?.FullName ?? User.Identity?.Name ?? "Unknown", "MsgJob_RunNow", "MessageJob", $"Job:{j.Name} Status:{run.Status} Saved:{run.RowsSaved}");
             return Json(new { ok = run.Status != "Failed", status = run.Status, message = run.Message, read = run.RowsRead, saved = run.RowsSaved, rejected = run.RowsRejected });
         }
 
@@ -268,7 +268,7 @@ namespace CareConnect.Controllers
             _db.MessageJobRuns.RemoveRange(_db.MessageJobRuns.Where(r => r.JobId == id));
             _db.MessageJobs.Remove(j);
             await _db.SaveChangesAsync();
-            await _audit.LogAsync(u?.ClientId, u?.Id, u?.FullName ?? User.Identity?.Name ?? "Unknown", "MsgJob_Deleted", $"Job:{j.Name}");
+            await _audit.LogAsync(u?.ClientId, u?.Id, u?.FullName ?? User.Identity?.Name ?? "Unknown", "MsgJob_Deleted", "MessageJob", $"Job:{j.Name}");
             return Json(new { ok = true });
         }
 
