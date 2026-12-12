@@ -54,7 +54,7 @@
   <div class="stat-card stat-neutral">
     <div class="stat-val">@Model.ActiveChannels</div>
     <div class="stat-lbl">Active Channels</div>
-    <div class="stat-sub">Currently running</div>
+    <div class="stat-sub">of @Model.Channels.Count total (@(Model.Channels.Count - Model.ActiveChannels) draft / inactive)</div>
   </div>
 </div>
 
