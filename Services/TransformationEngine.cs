@@ -959,7 +959,7 @@ namespace CareConnect.Services
                 // #11: pass encNum so BuildSiuFhir can use it as the Encounter identifier
                 //      instead of falling back to the patient account number
                 return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
-                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc, apptDescCd);
+                                    apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc, apptDescCd, mname);
             if (outputFormat == "JSON")
                 return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType);
             if (outputFormat == "SQL")
@@ -3150,7 +3150,7 @@ WHEN NOT MATCHED THEN
         private static string BuildSiuFhir(string fac, string acct, string lname, string fname,
             string dob, string gender, string apptAcct, string apptDt, string facCode, string facName,
             string provCode, string provLname, string provFname, string subType,
-            string duration = "", string encNum = "", string apptDesc = "", string apptDescCd = "")
+            string duration = "", string encNum = "", string apptDesc = "", string apptDescCd = "", string mname = "")
         {
             var status = subType == "S15" ? "cancelled" : subType == "S14" ? "booked" : "booked";
             // H9b: minutesDuration from Duration field; compute end from start + duration
@@ -3194,7 +3194,7 @@ WHEN NOT MATCHED THEN
             {
                 // FHIR-01: namespace patient id with facility slug to prevent cross-facility MRN collisions
                 new{ resource=new{ resourceType="Patient", id=$"{patFacSlug}-{acct}",
-                     name=new[]{new{family=lname,given=new[]{fname}}},
+                     name=new[]{new{family=lname,given=new[]{fname, mname}.Where(g => !string.IsNullOrEmpty(g)).ToArray()}},
                      gender=gender=="F"?"female":gender=="M"?"male":"unknown",
                      birthDate=IsoDt(dob),
                      identifier=new[]{new{system=$"urn:facility:{fac}:mrn",value=acct}}
