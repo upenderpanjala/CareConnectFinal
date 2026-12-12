@@ -344,6 +344,7 @@ namespace CareConnect.ViewModels
     public class MonitoringVm
     {
         public int    TotalToday     { get; set; }
+        public int    RejectedToday  { get; set; }
         public int    DeliveredToday { get; set; }
         public int    FailedToday    { get; set; }
         public int    RetryToday     { get; set; }

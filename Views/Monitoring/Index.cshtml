@@ -37,7 +37,7 @@
   <div class="stat-card stat-primary" style="cursor:pointer" title="Show all messages" onclick="location.href='@CardUrl(null)'"><div class="stat-val">@Model.TotalToday</div><div class="stat-lbl">@(filtered ? "Matching" : "Total") · @Model.RangeLabel</div></div>
   <div class="stat-card stat-success" style="cursor:pointer" title="Show delivered messages" onclick="location.href='@CardUrl("Delivered")'"><div class="stat-val">@Model.DeliveredToday</div><div class="stat-lbl">Delivered</div></div>
   <div class="stat-card stat-warn"><div class="stat-val">@Model.RetryToday</div><div class="stat-lbl">Retried</div></div>
-  <div class="stat-card stat-danger" style="cursor:pointer" title="Show failed and dead-letter messages" onclick="location.href='@CardUrl("Errors")'"><div class="stat-val">@Model.FailedToday</div><div class="stat-lbl">Failed</div></div>
+  <div class="stat-card stat-danger" style="cursor:pointer" title="Show failed and dead-letter messages" onclick="location.href='@CardUrl("Errors")'"><div class="stat-val">@Model.FailedToday</div><div class="stat-lbl">Failed</div>@if (Model.RejectedToday > 0){<div class="stat-sub" title="Duplicates and messages refused by an inactive channel. Shown in the log, not counted as failures.">+@Model.RejectedToday rejected</div>}</div>
   <div class="stat-card stat-info"><div class="stat-val">@Model.AvgLatency ms</div><div class="stat-lbl">Avg Latency</div></div>
   <div class="stat-card stat-neutral"><div class="stat-val">@Model.ErrorRate%</div><div class="stat-lbl">Error Rate</div></div>
 </div>
@@ -64,7 +64,7 @@
       </select>
       <select name="status" title="Status" style="padding:7px 28px 7px 10px;border:1.5px solid var(--border);border-radius:var(--r-md);font-size:.82rem;outline:none;font-family:var(--font);background:var(--white);color:var(--text);cursor:pointer;max-width:170px" onchange="this.form.submit()">
         <option value="">All statuses</option>
-        @foreach (var sk in new[] { ("Delivered","Delivered"), ("Errors","Failed + dead-letter"), ("Failed","Failed"), ("DeadLetter","DeadLetter"), ("Retrying","Retrying"), ("Processing","Processing"), ("Received","Received") })
+        @foreach (var sk in new[] { ("Delivered","Delivered"), ("Errors","Failed + dead-letter"), ("Rejected","Rejected (duplicate / inactive)"), ("Failed","Failed"), ("DeadLetter","DeadLetter"), ("Retrying","Retrying"), ("Processing","Processing"), ("Received","Received") })
         { <option value="@sk.Item1" selected="@(string.Equals(Model.Status, sk.Item1, StringComparison.OrdinalIgnoreCase))">@sk.Item2</option> }
       </select>
       <select name="type" title="Message type" style="padding:7px 28px 7px 10px;border:1.5px solid var(--border);border-radius:var(--r-md);font-size:.82rem;outline:none;font-family:var(--font);background:var(--white);color:var(--text);cursor:pointer;max-width:170px" onchange="this.form.submit()">

@@ -72,7 +72,10 @@ namespace CareConnect.Controllers
             if (!string.IsNullOrWhiteSpace(status))
             {
                 if (status.Equals("Errors", StringComparison.OrdinalIgnoreCase))
-                    src = src.Where(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter);
+                    src = src.Where(m => (m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter)
+                                      && m.TriggerEvent != "DUPLICATE" && m.TriggerEvent != "REJECTED-CHANNEL-DISABLED");
+                else if (status.Equals("Rejected", StringComparison.OrdinalIgnoreCase))
+                    src = src.Where(m => m.TriggerEvent == "DUPLICATE" || m.TriggerEvent == "REJECTED-CHANNEL-DISABLED");
                 else if (Enum.TryParse<MessageStatus>(status, true, out var st))
                     src = src.Where(m => m.Status == st);
             }
@@ -112,7 +115,11 @@ namespace CareConnect.Controllers
             {
                 Total     = g.Count(),
                 Delivered = g.Count(m => m.Status == MessageStatus.Delivered),
-                Failed    = g.Count(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter),
+                // Duplicates and "channel not active" refusals are rejections, not delivery failures:
+                // they stay in the log but do not count towards Failed or the error rate.
+                Failed    = g.Count(m => (m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter)
+                                      && m.TriggerEvent != "DUPLICATE" && m.TriggerEvent != "REJECTED-CHANNEL-DISABLED"),
+                Rejected  = g.Count(m => m.TriggerEvent == "DUPLICATE" || m.TriggerEvent == "REJECTED-CHANNEL-DISABLED"),
                 Retry     = g.Count(m => m.RetryCount > 0),
                 Latency   = g.Average(m => (double)m.LatencyMs)
             }).FirstOrDefaultAsync();
@@ -155,7 +162,9 @@ namespace CareConnect.Controllers
                 FailedToday    = agg?.Failed ?? 0,
                 RetryToday     = agg?.Retry ?? 0,
                 AvgLatency     = agg != null ? Math.Round(agg.Latency, 0) : 0,
-                ErrorRate      = agg != null && agg.Total > 0 ? Math.Round((double)agg.Failed / agg.Total * 100, 1) : 0,
+                RejectedToday  = agg?.Rejected ?? 0,
+                ErrorRate      = agg != null && agg.Total - agg.Rejected > 0
+                                    ? Math.Round((double)agg.Failed / (agg.Total - agg.Rejected) * 100, 1) : 0,
                 ThroughputByType = byType.ToDictionary(x => x.Key, x => x.N),
                 RecentLogs     = list,
                 Q = q?.Trim() ?? "", Status = status ?? "", Type = type ?? "", ChannelId = channelId,

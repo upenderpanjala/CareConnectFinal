@@ -17,6 +17,9 @@ namespace CareConnect.Controllers
         public DashboardController(AppDbContext db, UserManager<ApplicationUser> users)
         { _db = db; _users = users; }
 
+        // Duplicates and "channel not active" refusals are rejections, not delivery failures (same rule as Monitoring)
+        private static bool IsRejection(MessageLog m) => m.TriggerEvent == "DUPLICATE" || m.TriggerEvent == "REJECTED-CHANNEL-DISABLED";
+
         public async Task<IActionResult> Index()
         {
             ViewData["Title"] = "Dashboard";
@@ -56,11 +59,13 @@ namespace CareConnect.Controllers
                 ClientName        = clientName,
                 TotalMessages     = todayLogs.Count,
                 DeliveredMessages = todayLogs.Count(m => m.Status == MessageStatus.Delivered),
-                FailedMessages    = todayLogs.Count(m => m.Status is MessageStatus.Failed or MessageStatus.DeadLetter),
+                FailedMessages    = todayLogs.Count(m => (m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter) && !IsRejection(m)),
                 RetryMessages     = todayLogs.Count(m => m.RetryCount > 0),
                 AvgLatencyMs      = todayLogs.Count > 0 ? Math.Round(todayLogs.Average(m => m.LatencyMs), 0) : 0,
                 // UAT-02: use same formula as Monitoring (Failed + DeadLetter) so both pages agree
-                ErrorRate         = todayLogs.Count > 0 ? Math.Round((double)todayLogs.Count(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter) / todayLogs.Count * 100, 1) : 0,
+                ErrorRate         = todayLogs.Count(m => !IsRejection(m)) > 0
+                                    ? Math.Round((double)todayLogs.Count(m => (m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter) && !IsRejection(m))
+                                                 / todayLogs.Count(m => !IsRejection(m)) * 100, 1) : 0,
                 // CH-07: count all operational statuses, not just Active
                 ActiveChannels    = channels.Count(c => c.Status == ChannelStatus.Active
                                                      || c.Status == ChannelStatus.Running
