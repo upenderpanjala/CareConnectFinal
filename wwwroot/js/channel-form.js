@@ -872,6 +872,20 @@ function autoFillClientPaths(text){
             var inp=row.querySelector('.tf-client-input');
             if(!inp) return;
             var propm=row.dataset.propm;
+            // 1) The row's own standard HL7 field (e.g. SCH.1.1, AIP.3.2) is the right default for ANY message type.
+            //    It lives in the target cell, or in the path cell when the direction is reversed.
+            var tgtEl=row.querySelector('.tf-tgt');
+            var cand=[tgtEl?tgtEl.textContent.trim():'', propm];
+            var own=null;
+            for(var ci=0;ci<cand.length&&!own;ci++){
+                var mm=/^([A-Z][A-Z0-9]{2})(?:\[[^\]]*\])?\.(\d+(?:\.\d+)?)$/.exec(cand[ci]);
+                if(mm && segExists[mm[1]]) own=mm[1]+'.'+mm[2];
+            }
+            if(own){
+                inp.value=own;
+                window._clientPathMap[propm]=own;
+                return;
+            }
             var leaf=propm.split('/').pop().replace(/\[.*?\]/g,'');
             var ref=propm2hl7[leaf];
             // Fill if: exact field has non-empty value OR the segment exists (empty field still mappable)
