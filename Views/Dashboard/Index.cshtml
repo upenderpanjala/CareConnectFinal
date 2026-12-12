@@ -140,7 +140,7 @@
               <div class="ch-name">@ch.Name</div>
               <div class="ch-proto mono">@ch.Protocol</div>
             </div>
-            <span class="ch-count mono">@ch.MessageCount</span>
+            <span class="ch-count mono" title="@ch.MessageCount today, @ch.TotalCount in total">@ch.MessageCount <span style="font-size:.7em;color:var(--muted)">today</span> · @ch.TotalCount <span style="font-size:.7em;color:var(--muted)">total</span></span>
             <span class="badge @(ch.Status==ChannelStatus.Active?"badge-green":ch.Status==ChannelStatus.Error?"badge-red":ch.Status==ChannelStatus.Paused?"badge-orange":"badge-muted") badge-sm">@ch.Status</span>
           </div>
         }

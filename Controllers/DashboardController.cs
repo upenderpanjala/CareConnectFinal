@@ -69,7 +69,8 @@ namespace CareConnect.Controllers
                 {
                     Id = c.Id, Name = c.Name, Status = c.Status,
                     Protocol     = $"{c.SourceProtocol} :{c.SourcePort}",
-                    MessageCount = c.MessageLogs.Count(m => m.ReceivedAt >= since)
+                    MessageCount = c.MessageLogs.Count(m => m.ReceivedAt >= since),
+                    TotalCount   = c.MessageLogs.Count
                 }).ToList(),
                 RecentMessages = recent.Select(m => new MessageLogVm
                 {

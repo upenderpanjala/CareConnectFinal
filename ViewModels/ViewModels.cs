@@ -66,6 +66,7 @@ namespace CareConnect.ViewModels
         public string        Protocol     { get; set; } = "";
         public ChannelStatus Status       { get; set; }
         public int           MessageCount { get; set; }
+        public int           TotalCount   { get; set; }
     }
 
     public class MessageLogVm
