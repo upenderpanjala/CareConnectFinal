@@ -79,7 +79,25 @@
         <label style="font-weight:400"><input type="checkbox" id="jb-create"/> create the table if it is missing</label>
       </div>
       <label>Key column</label><input id="jb-key" class="mb-inp" placeholder="optional: update the row when this value already exists"/>
-      <label></label><label style="font-weight:400"><input type="checkbox" id="jb-trust" checked/> Trust the server certificate</label>
+      <label></label><label style="font-weight:400"><input type="checkbox" id="jb-trust" checked/> Trust the server certificate (needed when the client's SQL Server uses a self-signed certificate)</label>
+      <label></label>
+      <details style="font-size:.78rem">
+        <summary style="cursor:pointer;color:var(--blue);font-weight:600">What does the client's database administrator need to do?</summary>
+        <div style="margin-top:6px;color:var(--muted)">
+          1. Open the firewall so the CareConnect server can reach the SQL Server port (1433 by default).<br/>
+          2. Create a dedicated login for CareConnect with only these rights (do not use <code>sa</code> or <code>db_owner</code>). Replace the names and password:
+          <pre id="jb-dba-sql" style="user-select:all;white-space:pre-wrap;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:8px;margin:6px 0;color:var(--text);font-size:.74rem">-- Run in the client's SQL Server (SSMS), connected to the target database
+CREATE LOGIN careconnect_loader WITH PASSWORD = '&lt;strong password&gt;';
+USE [&lt;ClientDatabase&gt;];
+CREATE USER careconnect_loader FOR LOGIN careconnect_loader;
+-- If the table already exists:
+GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.&lt;TableName&gt; TO careconnect_loader;
+-- Only if CareConnect should create the table itself:
+-- GRANT CREATE TABLE TO careconnect_loader;
+-- GRANT ALTER ON SCHEMA::dbo TO careconnect_loader;</pre>
+          3. Give us the server, port, database, user, password and table name. Use <b>Test database</b> to confirm the login works and has the rights.
+        </div>
+      </details>
     </div>
 
     <div class="jb-sec">4. When to run (server time)</div>

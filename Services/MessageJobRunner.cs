@@ -104,6 +104,23 @@ namespace CareConnect.Services
                     cmd.Parameters.AddWithValue("@t", qt);
                     var exists = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)) == 1;
                     msg += exists ? " Table " + table + " exists." : " Table " + table + " does not exist yet.";
+                    // Tell the client's DBA now, not at 2 AM, if this login lacks the rights the job needs.
+                    string perm(string sql, string? p0 = null)
+                    {
+                        using var c = new SqlCommand(sql, cn);
+                        if (p0 != null) c.Parameters.AddWithValue("@t", p0);
+                        return Convert.ToString(c.ExecuteScalar()) ?? "0";
+                    }
+                    if (exists)
+                    {
+                        var missing = new List<string>();
+                        if (perm("SELECT ISNULL(HAS_PERMS_BY_NAME(@t,'OBJECT','INSERT'),0)", qt) != "1") missing.Add("INSERT");
+                        if (perm("SELECT ISNULL(HAS_PERMS_BY_NAME(@t,'OBJECT','UPDATE'),0)", qt) != "1") missing.Add("UPDATE");
+                        if (missing.Count > 0) return (false, msg + " But this login cannot " + string.Join(" or ", missing) + " on it. Ask the database administrator to grant it.");
+                        msg += " The login can insert and update.";
+                    }
+                    else if (perm("SELECT ISNULL(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE TABLE'),0)") != "1")
+                        msg += " Note: this login cannot create tables, so ask the administrator to create it, or grant CREATE TABLE.";
                 }
                 return (true, msg);
             }
