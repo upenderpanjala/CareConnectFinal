@@ -1685,6 +1685,29 @@ function testSource(){
         .then(function(d){el.style.color=d.ok?'var(--green)':'var(--red)';el.textContent=d.message||'No response';window.ccTest.src=!!d.ok;})
         .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 Network error: '+err.message;window.ccTest.src=false;});
 }
+/* Live socket self-test: server opens a real MLLP connection to this channel's port and sends 3 sample ADT messages. */
+function sendMllpTest(){
+    var el=document.getElementById('mllp-test-result');if(!el)return;
+    var proto=srcProtoName()||'MLLP';
+    if(proto!=='MLLP'){el.style.color='var(--red)';el.textContent='\u2717 This test is only for MLLP sources.';return;}
+    var port=parseInt((document.querySelector('[name="SourcePort"]')||{}).value)||0;
+    if(port<1||port>65535){el.style.color='var(--red)';el.textContent='\u2717 Enter a valid source port first.';return;}
+    el.style.color='var(--muted)';el.textContent='Sending 3 test messages\u2026';
+    fetch('/api/mllp/run-tests?host=127.0.0.1&port='+port,{method:'POST',credentials:'same-origin'})
+        .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+        .then(function(d){
+            var res=d.results||[],ok=res.filter(function(x){return x.passed;}).length;
+            if(ok===res.length&&res.length>0){
+                el.style.color='var(--green)';
+                el.textContent='\u2713 '+ok+' of '+res.length+' acknowledged (AA) on port '+d.port+'.';
+            }else{
+                var bad=res.filter(function(x){return !x.passed;})[0];
+                el.style.color='var(--red)';
+                el.textContent='\u2717 '+ok+' of '+res.length+' acknowledged. '+(bad?bad.test+': '+bad.ack:'No result')+' (Is the channel Active?)';
+            }
+        })
+        .catch(function(err){el.style.color='var(--red)';el.textContent='\u2717 '+err.message;});
+}
 (function(){
     /* Changing anything in a connector invalidates its earlier test result. */
     function watch(anchorSel,key,resultId){

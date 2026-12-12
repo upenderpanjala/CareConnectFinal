@@ -330,6 +330,14 @@
                 <button type="button" class="ch-btn" onclick="testSource()">&#x26A1; Test source</button>
                 <span id="src-test-result" style="font-size:.78rem;margin-left:8px"></span>
             </div>
+            @if (Model.Id > 0)
+            {
+            <div id="mllp-selftest" style="margin-top:8px">
+                <button type="button" class="ch-btn" onclick="sendMllpTest()" title="Sends 3 sample ADT messages (A01, A08, A03) to this channel's live MLLP port and shows the ACKs. They appear in Monitoring.">&#x25B6; Send test messages (MLLP)</button>
+                <span id="mllp-test-result" style="font-size:.78rem;margin-left:8px"></span>
+                <div class="chf-hint">Needs the channel to be <strong>Active</strong>. Sends sample ADT A01 / A08 / A03 to the port above and shows whether each one is acknowledged.</div>
+            </div>
+            }
         </div>
         <div class="ch-sec">
             <div class="ch-sec-title">&#x1F4E4; Destination Connector</div>
