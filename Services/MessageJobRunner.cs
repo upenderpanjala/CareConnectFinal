@@ -350,12 +350,27 @@ namespace CareConnect.Services
                             ? $"UPDATE {qt} SET {sets} WHERE {QCol(fields[keyIdx].DbCol)} = @p{keyIdx}; IF @@ROWCOUNT = 0 {insert};"
                             : $"IF NOT EXISTS (SELECT 1 FROM {qt} WHERE {QCol(fields[keyIdx].DbCol)} = @p{keyIdx}) {insert};";
                     }
+                    // One record the database refuses (text too long, constraint, wrong type) must not
+                    // throw away the whole batch: each record gets a savepoint and is rejected on its own.
+                    int rowNo = 0;
                     foreach (var row in good)
                     {
-                        await using var cmd = new SqlCommand(sql, cn, tx);
-                        for (int i = 0; i < fields.Count; i++) cmd.Parameters.AddWithValue("@p" + i, row[i] ?? DBNull.Value);
-                        await cmd.ExecuteNonQueryAsync(ct);
-                        run.RowsSaved++;
+                        rowNo++;
+                        var sp = "r" + rowNo;
+                        tx.Save(sp);
+                        try
+                        {
+                            await using var cmd = new SqlCommand(sql, cn, tx);
+                            for (int i = 0; i < fields.Count; i++) cmd.Parameters.AddWithValue("@p" + i, row[i] ?? DBNull.Value);
+                            await cmd.ExecuteNonQueryAsync(ct);
+                            run.RowsSaved++;
+                        }
+                        catch (SqlException ex) when (cn.State == System.Data.ConnectionState.Open && ex.Class < 20)
+                        {
+                            tx.Rollback(sp);
+                            run.RowsRejected++;
+                            if (rejects.Count < 10) rejects.Add($"record {rowNo} of the valid records was refused by the database ({ex.Message})");
+                        }
                     }
                     await tx.CommitAsync(ct);
                 }
@@ -380,8 +395,37 @@ namespace CareConnect.Services
                 job.LastMessage = run.Message != null && run.Message.Length > 480 ? run.Message[..480] : run.Message;
                 job.NextRunAt = job.IsEnabled ? ComputeNext(job, DateTime.Now) : null;
                 await db.SaveChangesAsync(CancellationToken.None);
+                await NotifyFailureAsync(db, job, run);
             }
             return run;
+        }
+
+        /// <summary>
+        /// Tells the client's alert webhook (Monitoring, Alert thresholds) when a job fails or only partly loads.
+        /// The text holds counts only, never record values, so no patient data leaves the system.
+        /// </summary>
+        private async Task NotifyFailureAsync(AppDbContext db, MessageJob job, MessageJobRun run)
+        {
+            try
+            {
+                if (run.Status != "Failed" && run.Status != "Partial") return;
+                var alert = await db.AlertSettings.AsNoTracking().FirstOrDefaultAsync(a => a.ClientId == job.ClientId);
+                var url = alert?.AlertWebhook?.Trim();
+                if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+                if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) return;
+                if (ConnectorSecurity.CheckHttpDestination(_cfg, uri) != null) return;
+
+                // A failure before any record was read is a system problem (connection, folder, login):
+                // its message holds no record data. Otherwise send counts only.
+                var detail = run.RowsRead == 0 && run.RowsRejected == 0 && !string.IsNullOrWhiteSpace(run.Message)
+                    ? run.Message!
+                    : $"read {run.RowsRead}, saved {run.RowsSaved}, rejected {run.RowsRejected}. Open Message Jobs for details.";
+                var text = $"CareConnect job \"{job.Name}\" {run.Status.ToLowerInvariant()}: {detail}";
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var content = new StringContent(JsonSerializer.Serialize(new { text }), Encoding.UTF8, "application/json");
+                using var resp = await _http.CreateClient("CareConnectOutbound").PostAsync(uri, content, cts.Token);
+            }
+            catch (Exception ex) { _log.LogWarning("MessageJob {Id}: alert webhook failed: {M}", job.Id, ex.Message); }
         }
 
         private void MoveProcessed(string path, bool ok)

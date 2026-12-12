@@ -1610,14 +1610,17 @@ namespace CareConnect.Controllers
         private readonly AppDbContext                   _db;
         private readonly UserManager<ApplicationUser>   _users;
         private readonly IAuditService                  _audit;
+        private readonly IConfiguration                 _cfg;
 
-        public MessageBuilderController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit)
-        { _db = db; _users = users; _audit = audit; }
+        public MessageBuilderController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit, IConfiguration cfg)
+        { _db = db; _users = users; _audit = audit; _cfg = cfg; }
 
         // GET /MessageBuilder
         public IActionResult Index()
         {
             ViewData["Title"] = "Custom Message Builder";
+            // The Windows-login option is a testing shortcut; show it only when an admin has switched it on.
+            ViewBag.AllowIntegratedDb = _cfg.GetValue<bool>("Security:AllowIntegratedDbAuth");
             return View();
         }
 

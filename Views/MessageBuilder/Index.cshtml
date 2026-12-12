@@ -63,7 +63,14 @@
       <label>Server</label>
       <div style="display:flex;gap:8px"><input id="jb-dbserver" class="mb-inp" style="flex:1" placeholder="sql.client.local or 10.0.0.5"/><input id="jb-dbport" class="mb-inp" style="width:80px" placeholder="1433"/></div>
       <label>Database</label><input id="jb-dbname" class="mb-inp"/>
-      <label></label><label style="font-weight:400"><input type="checkbox" id="jb-integ" onchange="jobIntegChanged()"/> Use the Windows login CareConnect runs as (no user or password; testing, needs <code>Security:AllowIntegratedDbAuth</code> in appsettings)</label>
+      @if ((bool?)ViewBag.AllowIntegratedDb == true)
+      {
+      <label></label><label style="font-weight:400"><input type="checkbox" id="jb-integ" onchange="jobIntegChanged()"/> Use the Windows login CareConnect runs as (testing only; real client databases use a SQL login)</label>
+      }
+      else
+      {
+      <input type="checkbox" id="jb-integ" style="display:none" disabled/>
+      }
       <label class="jb-sqllogin">User</label><input id="jb-dbuser" class="mb-inp jb-sqllogin" autocomplete="off"/>
       <label class="jb-sqllogin">Password</label><input id="jb-dbpw" type="password" class="mb-inp jb-sqllogin" autocomplete="new-password" placeholder=""/>
       <label>Table</label>

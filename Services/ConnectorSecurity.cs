@@ -150,7 +150,6 @@ namespace CareConnect.Services
         }
 
         // ── PHI in logs ─────────────────────────────────────────────────────
-        /// <summary>When the channel masks PHI, keep only the MSH header line of a raw message.</summary>
         /// <summary>
         /// Masks a PID-3 / MRN value for logs: keeps only the last 4 characters of the ID part
         /// ("MRN5010^^^FAC^MR" becomes "***5010"). Same format the engine uses for its audit rows.
@@ -187,6 +186,7 @@ namespace CareConnect.Services
             return raw.Length > 500 ? raw[..500] : raw;
         }
 
+        /// <summary>When the channel masks PHI, keep only the MSH header line of a raw message.</summary>
         public static string RedactRaw(string raw, bool maskPhi)
         {
             if (!maskPhi) return raw.Length > 2000 ? raw[..2000] : raw;
