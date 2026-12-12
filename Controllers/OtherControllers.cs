@@ -59,55 +59,106 @@ namespace CareConnect.Controllers
         public MonitoringController(AppDbContext db, UserManager<ApplicationUser> users, IAuditService audit)
         { _db = db; _users = users; _audit = audit; }
 
+        // Tenant scope: SuperAdmin sees all; others only their client; no client = nothing.
+        private IQueryable<MessageLog> TenantLogs(int? cid)
+        {
+            var q = _db.MessageLogs.AsNoTracking().AsQueryable();
+            if (User.IsInRole("SuperAdmin")) return q;
+            return cid.HasValue ? q.Where(m => m.ClientId == cid.Value) : q.Where(m => false);
+        }
+
+        private static IQueryable<MessageLog> ApplyLogFilters(IQueryable<MessageLog> src, string? q, string? status, string? type)
+        {
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                if (status.Equals("Errors", StringComparison.OrdinalIgnoreCase))
+                    src = src.Where(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter);
+                else if (Enum.TryParse<MessageStatus>(status, true, out var st))
+                    src = src.Where(m => m.Status == st);
+            }
+            if (!string.IsNullOrWhiteSpace(type))
+                src = src.Where(m => m.MessageType == type);
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var s = q.Trim();
+                src = src.Where(m => (m.PatientMRN ?? "").Contains(s) || m.SendingFacility.Contains(s)
+                                  || m.MessageId.Contains(s) || m.Channel.Name.Contains(s)
+                                  || (m.Client != null && m.Client.Name.Contains(s)));
+            }
+            return src;
+        }
+
         [HttpGet("")]
-        public async Task<IActionResult> Index()
+        public async Task<IActionResult> Index(string? q, string? status, string? type, int? channelId,
+                                               string? range, int page = 1, int size = 25)
         {
             ViewData["Title"] = "Monitoring";
-            var user  = await _users.GetUserAsync(User);
-            var cid   = user?.ClientId;
-            var since = DateTime.UtcNow.Date;
+            var user = await _users.GetUserAsync(User);
+            var cid  = user?.ClientId;
+            range = LogRange.Normalize(range);
+            if (size != 25 && size != 50 && size != 100) size = 25;
+            var since = LogRange.Since(range);
 
-            var q = _db.MessageLogs.AsQueryable();
-            // #5: SuperAdmin sees all; ClientAdmin/ChannelManager scoped to their client;
-            //     a user with no ClientId who is not SuperAdmin sees nothing (not all tenants).
-            if (User.IsInRole("SuperAdmin"))
-            {
-                // no filter — intentional
-            }
-            else if (cid.HasValue)
-            {
-                q = q.Where(m => m.ClientId == cid.Value);
-            }
-            else
-            {
-                // no client assigned and not SuperAdmin → return empty set
-                q = q.Where(m => false);
-            }
+            // Range + channel scope drives the KPI cards and the throughput bars.
+            var scoped = TenantLogs(cid).Where(m => m.ReceivedAt >= since);
+            if (channelId.HasValue) scoped = scoped.Where(m => m.ChannelId == channelId.Value);
 
-            var today  = await q.Where(m => m.ReceivedAt >= since).ToListAsync();
-            var recent = await q.OrderByDescending(m => m.ReceivedAt)
-                                .Take(60).Include(m => m.Channel).Include(m => m.Client).ToListAsync();
+            // One aggregate query: nothing is loaded into memory (no raw payloads).
+            var agg = await scoped.GroupBy(m => 1).Select(g => new
+            {
+                Total     = g.Count(),
+                Delivered = g.Count(m => m.Status == MessageStatus.Delivered),
+                Failed    = g.Count(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter),
+                Retry     = g.Count(m => m.RetryCount > 0),
+                Latency   = g.Average(m => (double)m.LatencyMs)
+            }).FirstOrDefaultAsync();
+
+            var byType = await scoped.GroupBy(m => m.MessageType)
+                                     .Select(g => new { Key = g.Key, N = g.Count() }).ToListAsync();
+
+            // Table: filtered, counted and paged in SQL, projected to the columns shown.
+            var rows      = ApplyLogFilters(scoped, q, status, type);
+            var totalRows = await rows.CountAsync();
+            var pages     = Math.Max(1, (int)Math.Ceiling(totalRows / (double)size));
+            page          = Math.Clamp(page, 1, pages);
+            var list = await rows.OrderByDescending(m => m.ReceivedAt).ThenByDescending(m => m.Id)
+                .Skip((page - 1) * size).Take(size)
+                .Select(m => new MessageLogVm
+                {
+                    Id = m.Id, MessageType = m.MessageType, TriggerEvent = m.TriggerEvent,
+                    SendingFacility = m.SendingFacility, PatientMRN = m.PatientMRN,
+                    Status = m.Status, LatencyMs = m.LatencyMs, RetryCount = m.RetryCount,
+                    ReceivedAt = m.ReceivedAt,
+                    ChannelName = m.Channel.Name,
+                    ClientName  = m.Client != null ? m.Client.Name : ""
+                }).ToListAsync();
+
+            var chQ = _db.Channels.AsNoTracking().AsQueryable();
+            if (!User.IsInRole("SuperAdmin"))
+                chQ = cid.HasValue ? chQ.Where(c => c.ClientId == cid.Value) : chQ.Where(c => false);
+            var channelOptions = await chQ.OrderBy(c => c.Name)
+                .Select(c => new ChannelOptionVm { Id = c.Id, Name = c.Name }).ToListAsync();
+
+            var typeOptions = await scoped.Select(m => m.MessageType).Distinct().OrderBy(t => t).ToListAsync();
+            if (!string.IsNullOrWhiteSpace(type) && !typeOptions.Contains(type)) typeOptions.Add(type);
 
             // DEF-11: Load persisted alert thresholds from DB
             var savedAlerts = await _db.AlertSettings.FirstOrDefaultAsync(a => a.ClientId == cid);
 
             var vm = new MonitoringVm
             {
-                TotalToday     = today.Count,
-                DeliveredToday = today.Count(m => m.Status == MessageStatus.Delivered),
-                FailedToday    = today.Count(m => m.Status is MessageStatus.Failed or MessageStatus.DeadLetter),
-                RetryToday     = today.Count(m => m.RetryCount > 0),
-                AvgLatency     = today.Count > 0 ? Math.Round(today.Average(m => m.LatencyMs), 0) : 0,
-                ErrorRate      = today.Count > 0 ? Math.Round((double)today.Count(m => m.Status == MessageStatus.Failed || m.Status == MessageStatus.DeadLetter) / today.Count * 100, 1) : 0,
-                ThroughputByType = today.GroupBy(m => m.MessageType).ToDictionary(g => g.Key, g => g.Count()),
-                RecentLogs = recent.Select(m => new MessageLogVm
-                {
-                    Id = m.Id, MessageType = m.MessageType, TriggerEvent = m.TriggerEvent,
-                    SendingFacility = m.SendingFacility, PatientMRN = m.PatientMRN,
-                    Status = m.Status, LatencyMs = m.LatencyMs, RetryCount = m.RetryCount,
-                    ErrorMessage = m.ErrorMessage, ReceivedAt = m.ReceivedAt,
-                    ChannelName = m.Channel?.Name ?? "", ClientName = m.Client?.Name ?? ""
-                }).ToList(),
+                TotalToday     = agg?.Total ?? 0,
+                DeliveredToday = agg?.Delivered ?? 0,
+                FailedToday    = agg?.Failed ?? 0,
+                RetryToday     = agg?.Retry ?? 0,
+                AvgLatency     = agg != null ? Math.Round(agg.Latency, 0) : 0,
+                ErrorRate      = agg != null && agg.Total > 0 ? Math.Round((double)agg.Failed / agg.Total * 100, 1) : 0,
+                ThroughputByType = byType.ToDictionary(x => x.Key, x => x.N),
+                RecentLogs     = list,
+                Q = q?.Trim() ?? "", Status = status ?? "", Type = type ?? "", ChannelId = channelId,
+                Range = range, RangeLabel = LogRange.Label(range),
+                Page = page, PageSize = size, TotalRows = totalRows, TotalPages = pages,
+                ChannelOptions = channelOptions, TypeOptions = typeOptions,
                 // DEF-11: Populate from DB if saved; otherwise defaults
                 ErrorThresholdPct = savedAlerts?.ErrorThresholdPct ?? 5,
                 LatencyAlertMs    = savedAlerts?.LatencyAlertMs    ?? 3000,
@@ -116,6 +167,45 @@ namespace CareConnect.Controllers
                 AlertEmail        = savedAlerts?.AlertEmail        ?? ""
             };
             return View(vm);
+        }
+
+        // CSV of the filtered log (same filters as the page, newest first, max 5000 rows).
+        [HttpGet("ExportCsv"), Authorize(Roles = "SuperAdmin,ClientAdmin,ChannelManager")]
+        public async Task<IActionResult> ExportCsv(string? q, string? status, string? type, int? channelId, string? range)
+        {
+            var user = await _users.GetUserAsync(User);
+            range = LogRange.Normalize(range);
+            var since = LogRange.Since(range);
+            var src = TenantLogs(user?.ClientId).Where(m => m.ReceivedAt >= since);
+            if (channelId.HasValue) src = src.Where(m => m.ChannelId == channelId.Value);
+            src = ApplyLogFilters(src, q, status, type);
+
+            var logs = await src.OrderByDescending(m => m.ReceivedAt).ThenByDescending(m => m.Id).Take(5000)
+                .Select(m => new
+                {
+                    m.ReceivedAt, m.MessageId, m.MessageType, m.TriggerEvent, m.SendingFacility, m.PatientMRN,
+                    Channel = m.Channel.Name, Client = m.Client != null ? m.Client.Name : "",
+                    m.Status, m.RetryCount, m.LatencyMs
+                }).ToListAsync();
+
+            // Cells starting with = + - @ are prefixed so spreadsheets don't run them as formulas.
+            static string Cell(string? v)
+            {
+                v ??= "";
+                if (v.Length > 0 && "=+-@\t\r".IndexOf(v[0]) >= 0) v = "'" + v;
+                return "\"" + v.Replace("\"", "\"\"") + "\"";
+            }
+            var csv = new System.Text.StringBuilder();
+            csv.AppendLine("Received (UTC),Message ID,Type,Event,Facility,MRN,Channel,Client,Status,Retries,Latency ms");
+            foreach (var l in logs)
+                csv.AppendLine(string.Join(",", new[]
+                {
+                    Cell(l.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss")), Cell(l.MessageId), Cell(l.MessageType),
+                    Cell(l.TriggerEvent), Cell(l.SendingFacility), Cell(l.PatientMRN), Cell(l.Channel), Cell(l.Client),
+                    Cell(l.Status.ToString()), l.RetryCount.ToString(), l.LatencyMs.ToString()
+                }));
+            return File(System.Text.Encoding.UTF8.GetBytes(csv.ToString()), "text/csv",
+                        $"message_log_{DateTime.UtcNow:yyyyMMdd_HHmm}.csv");
         }
 
         // BUG-006 fix: SaveAlerts now persists to DB via AlertSettings table.

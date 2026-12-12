@@ -360,6 +360,26 @@ namespace CareConnect.ViewModels
 
         public List<MessageLogVm>       RecentLogs       { get; set; } = new();
         public Dictionary<string, int>  ThroughputByType { get; set; } = new();
+
+        // Filters (applied in SQL) and paging
+        public string  Q          { get; set; } = "";
+        public string  Status     { get; set; } = "";
+        public string  Type       { get; set; } = "";
+        public int?    ChannelId  { get; set; }
+        public string  Range      { get; set; } = "today";
+        public string  RangeLabel { get; set; } = "Today";
+        public int     Page       { get; set; } = 1;
+        public int     PageSize   { get; set; } = 25;
+        public int     TotalRows  { get; set; }
+        public int     TotalPages { get; set; } = 1;
+        public List<ChannelOptionVm> ChannelOptions { get; set; } = new();
+        public List<string>          TypeOptions    { get; set; } = new();
+    }
+
+    public class ChannelOptionVm
+    {
+        public int    Id   { get; set; }
+        public string Name { get; set; } = "";
     }
 
     // ── Transformation preview ────────────────────────────────────────────────
