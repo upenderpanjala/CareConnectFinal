@@ -2980,7 +2980,7 @@ WHEN NOT MATCHED THEN
             var identifier = new[]{ new{
                 use="usual",
                 type=new{ coding=new[]{new{ system="http://terminology.hl7.org/CodeSystem/v2-0203", code="MR", display="Medical Record Number" }}, text="MRN" },
-                system=$"urn:facility:{fac}",
+                system=$"urn:facility:{fac}:mrn",
                 value=acct,
                 assigner=new{ reference=$"urn:uuid:{orgGuid}", display=fac }
             } };
@@ -3079,7 +3079,7 @@ WHEN NOT MATCHED THEN
                 ["name"]         = new[]{ new{ family=lname, given=new[]{ fname, V(doc, "DemographicEntity/Patient/Person/PersonName/MiddleName") }.Where(g => !string.IsNullOrEmpty(g)).ToArray() } },
                 ["gender"]       = fhirG,
                 ["birthDate"]    = fhirD,
-                ["identifier"]   = new[]{ new{ system=$"urn:facility:{fac}", value=acct } }
+                ["identifier"]   = new[]{ new{ system=$"urn:facility:{fac}:mrn", value=acct } }
             };
             var dSt = V(doc, "DemographicEntity/Patient/Person/PersonAddress/StreetAddress1");
             var dCity = V(doc, "DemographicEntity/Patient/Person/PersonAddress/City");
@@ -3197,7 +3197,7 @@ WHEN NOT MATCHED THEN
                      name=new[]{new{family=lname,given=new[]{fname}}},
                      gender=gender=="F"?"female":gender=="M"?"male":"unknown",
                      birthDate=IsoDt(dob),
-                     identifier=new[]{new{system=$"urn:facility:{fac}",value=acct}}
+                     identifier=new[]{new{system=$"urn:facility:{fac}:mrn",value=acct}}
                 }, request=new{method="PUT",url=$"Patient/{patFacSlug}-{acct}"}, fullUrl=$"urn:uuid:{patGuid}"},
 
                 // #11: Encounter resource — identifier uses visit/encounter number, not patient account
