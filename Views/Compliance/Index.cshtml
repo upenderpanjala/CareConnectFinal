@@ -571,6 +571,16 @@ else
 
 @section Scripts {
 <script>
+/* Require confirmation before disabling HIPAA-relevant settings.
+   Must live at top level: the toggles call it on their very first change,
+   before updateScore() has ever run. */
+window.confirmHipaaOff = function(cb, msg) {
+    if (!cb.checked) {
+        if (!confirm(msg)) { cb.checked = true; return false; }
+    }
+    return true;
+};
+
 /* Live compliance score update when toggles change */
 function updateScore() {
     var checks = [
@@ -600,13 +610,6 @@ function updateScore() {
         { checkbox: 'ValidateFhirProfile', rowIdx: 2 },
         { checkbox: 'MaskPhiInLogs',       rowIdx: 3 }
     ];
-    // Bug 7 fix: require confirmation before disabling HIPAA-relevant settings
-    window.confirmHipaaOff = function(cb, msg) {
-        if (!cb.checked) {
-            if (!confirm(msg)) { cb.checked = true; return false; }
-        }
-        return true;
-    };
     // Scope to the HIPAA controls card only — there are many .comp-item elements on the page
     var hipaaBody = document.getElementById('hipaa-controls-body');
     var rows = hipaaBody ? hipaaBody.querySelectorAll(':scope > .comp-item') : [];
