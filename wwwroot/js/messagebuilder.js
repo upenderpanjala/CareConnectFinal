@@ -804,16 +804,18 @@ function _mbFlatten(obj, prefix, out) {
 }
 function importModelFromJson(text) {
     var data;
-    try { data = JSON.parse(text); } catch (e) { toast('That is not valid JSON: ' + e.message, 'err'); return false; }
+    window._mbImportErr = '';
+    try { data = JSON.parse(text); } catch (e) { window._mbImportErr = 'That is not valid JSON: ' + e.message; toast(window._mbImportErr, 'err'); return false; }
+    if (Array.isArray(data) && data.length === 0) { window._mbImportErr = 'The API returned an empty list, so there is no record to build fields from.'; toast(window._mbImportErr, 'err'); return false; }
     // an API often wraps the record in an array or a {data:[...]} envelope: use the first record
     if (Array.isArray(data)) data = data[0];
     if (data && !Array.isArray(data) && typeof data === 'object') {
         var keys = Object.keys(data);
         if (keys.length === 1 && Array.isArray(data[keys[0]]) && data[keys[0]][0] && typeof data[keys[0]][0] === 'object') data = data[keys[0]][0];
     }
-    if (!data || typeof data !== 'object') { toast('No fields found in that JSON.', 'err'); return false; }
+    if (!data || typeof data !== 'object') { window._mbImportErr = 'No fields found in that JSON.'; toast(window._mbImportErr, 'err'); return false; }
     var list = _mbFlatten(data, '', []);
-    if (!list.length) { toast('No fields found in that JSON.', 'err'); return false; }
+    if (!list.length) { window._mbImportErr = 'No fields found in that JSON.'; toast(window._mbImportErr, 'err'); return false; }
     fields = [];
     list.forEach(function (f) { addFieldData(f.name, f.type, f.sample, f.name.replace(/[^A-Za-z0-9_]/g, '_'), '', false); });
     renderFields(); refreshPayload(); renderMappingReview();
@@ -840,7 +842,7 @@ async function importFromApi() {
         var r = await resp.json();
         if (!r.ok) { st.style.color = '#c0392b'; st.textContent = r.message || 'Failed'; return; }
         if (importModelFromJson(r.body)) { st.style.color = '#1a8754'; st.textContent = 'Fields created from the API response.'; }
-        else { st.style.color = '#c0392b'; st.textContent = 'The response was not usable JSON.'; }
+        else { st.style.color = '#c0392b'; st.textContent = window._mbImportErr || 'The response was not usable JSON.'; }
     } catch (e) { st.style.color = '#c0392b'; st.textContent = 'Request failed.'; }
 }
 function importFromPasted() {
