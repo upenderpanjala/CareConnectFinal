@@ -71,6 +71,12 @@ namespace CareConnect.Services
             return (b[0] == 169 && b[1] == 254) || b[0] >= 224;   // link-local/metadata, multicast+reserved
         }
 
+        private static bool IsMetadata(IPAddress ip)
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            return ip.Equals(IPAddress.Parse("169.254.169.254")) || ip.Equals(IPAddress.Parse("fd00:ec2::254"));
+        }
+
         /// <summary>Resolves the host and rejects forbidden targets. Returns an error or null.</summary>
         public static string? CheckHost(string? host)
         {
@@ -80,7 +86,11 @@ namespace CareConnect.Services
             {
                 var ips = IPAddress.TryParse(host, out var lit) ? new[] { lit } : Dns.GetHostAddresses(host);
                 if (ips.Length == 0) return $"Host '{host}' could not be resolved.";
-                if (ips.Any(IsForbidden)) return $"Host '{host}' points to a blocked address range (link-local / metadata / reserved).";
+                // The cloud metadata address is never allowed, even next to normal addresses.
+                if (ips.Any(IsMetadata)) return $"Host '{host}' points to a blocked address (cloud metadata service).";
+                // A real server's name often also resolves to a link-local (fe80::) address of its own network
+                // card. That alone must not block it: refuse only when no usable address is left.
+                if (ips.All(IsForbidden)) return $"Host '{host}' points to a blocked address range (link-local / metadata / reserved).";
                 return null;
             }
             catch (Exception ex) { return $"Host '{host}' could not be resolved: {ex.Message}"; }
