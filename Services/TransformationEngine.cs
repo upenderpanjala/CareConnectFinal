@@ -1641,7 +1641,7 @@ namespace CareConnect.Services
 
                 // ── FT1/DG1 (DFT) ────────────────────────────────────────────
                 var ft1SvcDate   = Field(ft1, 4);
-                var ft1TransType = Field(ft1, 7);
+                var ft1TransType = Field(ft1, 6);
                 // FT1-25 (procedure code) is often unused; the CPT/charge code normally travels in FT1-7.
                 var ft1ProcCode  = FieldComp(ft1, 25, 1).Length > 0 ? FieldComp(ft1, 25, 1) : FieldComp(ft1, 7, 1);
                 var ft1ProcDesc  = FieldComp(ft1, 25, 2).Length > 0 ? FieldComp(ft1, 25, 2) : (FieldComp(ft1, 7, 2).Length > 0 ? FieldComp(ft1, 7, 2) : Field(ft1, 8));
