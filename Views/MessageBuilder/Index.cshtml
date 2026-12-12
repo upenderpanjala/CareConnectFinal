@@ -97,6 +97,9 @@
   </div>
 </div>
 <style>
+@media (max-width:1350px){ .mb-main-grid{grid-template-columns:minmax(0,1fr) !important} }
+.field-row{min-width:560px}
+#field-list{overflow-x:auto}
 .fld-bad{border-color:#c0392b !important;background:#fdf1f0 !important;box-shadow:0 0 0 2px rgba(192,57,43,.12)}
 .jb-sec{font-size:.78rem;font-weight:700;color:var(--blue);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
 .jb-grid{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;align-items:center;font-size:.8rem}
@@ -171,7 +174,7 @@
 
 <!-- Main 2-panel layout -->
 <!-- MB-04: min-width:0 on left column prevents field grid from overflowing into sidebar after Load Schema -->
-<div style="display:grid;grid-template-columns:1fr 500px;gap:.85rem;align-items:start">
+<div class="mb-main-grid" style="display:grid;grid-template-columns:1fr 500px;gap:.85rem;align-items:start">
 
     <!-- LEFT: Schema / field definition + DB mapping -->
     <div style="min-width:0;overflow:hidden">
