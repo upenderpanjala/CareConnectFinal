@@ -18,7 +18,18 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // ── Transport change ──────────────────────────────────────────────────────
+function resetConnStatus() {
+    var c = document.getElementById('conn-status');
+    if (c) { c.innerHTML = '&#x26AA; Not tested'; c.style.color = 'var(--muted)'; }
+}
+document.addEventListener('DOMContentLoaded', function () {
+    ['mb-host', 'mb-port'].forEach(function (id) {
+        var e = document.getElementById(id);
+        if (e) e.addEventListener('input', resetConnStatus);
+    });
+});
 function onTransportChange(val) {
+    resetConnStatus();
     var portGrp  = document.getElementById('port-group');
     var hostInput = document.getElementById('mb-host');
     if (val === 'PORT_TCP' || val === 'PORT_UDP') {
