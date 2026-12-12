@@ -1051,7 +1051,7 @@ namespace CareConnect.Services
                 (stfFname,    "Provider First Name", "STF-3.2 (Given Name)"));
 
             if (outputFormat == "FHIRR4")
-                return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc);
+                return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfMname, stfStatus);
             if (outputFormat == "JSON")
                 return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
             if (outputFormat == "SQL")
@@ -3238,7 +3238,7 @@ WHEN NOT MATCHED THEN
         }
 
         private static string BuildMfnFhir(string id, string lname, string fname,
-            string gender, string dob, string dept, string svc)
+            string gender, string dob, string dept, string svc, string mname = "", string status = "")
         {
             var bundle = new
             {
@@ -3254,11 +3254,12 @@ WHEN NOT MATCHED THEN
                                       ? "http://hl7.org/fhir/sid/us-npi"
                                       : $"urn:oid:2.16.840.1.113883.4.6.local",
                              value = id }},
-                         name=new[]{new{family=lname,given=new[]{fname}}},
+                         name=new[]{new{family=lname,given=new[]{fname, mname}.Where(g => !string.IsNullOrEmpty(g)).ToArray()}},
                          gender=gender=="M"?"male":gender=="F"?"female":"unknown",
                          birthDate=IsoDt(dob),
+                         active=string.IsNullOrWhiteSpace(status) ? (bool?)null : (status.Trim().StartsWith("A", StringComparison.OrdinalIgnoreCase)),
                          qualification=string.IsNullOrEmpty(dept)?null:new[]{new{code=new{text=$"{dept}/{svc}"}}}
-                    }, request=new{method="PUT",url=$"Practitioner/{id}"}, fullUrl=$"urn:uuid:{id}"}
+                    }, request=new{method="PUT",url=$"Practitioner/{id}"}, fullUrl=$"urn:uuid:{Guid.NewGuid()}"}
                 }
             };
             return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
