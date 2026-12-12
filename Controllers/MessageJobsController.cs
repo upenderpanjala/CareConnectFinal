@@ -209,7 +209,9 @@ namespace CareConnect.Controllers
         public async Task<IActionResult> Preview([FromBody] MessageJobDto d)
         {
             var err = Validate(d, out var fields);
-            if (err != null && !err.StartsWith("Enter the database") && !err.StartsWith("Enter a valid target") && !err.StartsWith("Windows login"))
+            // Preview only reads the source, so ignore problems that concern the database or the schedule.
+            var dbOnly = new[] { "Enter the database", "Enter a valid target", "Windows login", "The key column", "The database", "Required field", "Choose how often", "Enter the run time", "The interval", "Map at least one", "Column '" };
+            if (err != null && !dbOnly.Any(x => err.StartsWith(x)))
                 return Json(new { ok = false, error = err });
             var tmp = new MessageJob { SourceType = d.SourceType, SourceLocation = d.SourceLocation, FilePattern = d.FilePattern ?? "*", FileFormat = d.FileFormat,
                 Delimiter = d.Delimiter ?? "|", HasHeader = d.HasHeader, SourcePostBody = d.SourcePostBody };
