@@ -77,6 +77,8 @@ function nextTab(){
         if(!box){box=document.createElement('div');box.id='wizard-err';box.style.cssText='background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:8px 12px;font-size:.82rem;color:#dc2626;margin-bottom:8px;';
         var panel=document.getElementById(panelId);if(panel)panel.insertBefore(box,panel.firstChild);}
         box.innerHTML=errs.map(function(e){return '&#x26A0; '+e;}).join('<br>');
+        // The Next button sits at the bottom of a long form: bring the message into view
+        try{box.scrollIntoView({behavior:'smooth',block:'center'});}catch(e){}
         return;
     }
     var box=document.getElementById('wizard-err');if(box)box.remove();
@@ -113,6 +115,7 @@ document.addEventListener('DOMContentLoaded',function(){
                 if(!box){box=document.createElement('div');box.id='wizard-err';box.style.cssText='background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:8px 12px;font-size:.82rem;color:#dc2626;margin-bottom:8px;';
                 var panel=document.getElementById(panelId);if(panel)panel.insertBefore(box,panel.firstChild);}
                 box.innerHTML='Please fix these issues in the '+TABS[i]+' tab:<br>'+errs.map(function(er){return '&#x26A0; '+er;}).join('<br>');
+                try{box.scrollIntoView({behavior:'smooth',block:'center'});}catch(e2){}
                 return;
             }
         }
