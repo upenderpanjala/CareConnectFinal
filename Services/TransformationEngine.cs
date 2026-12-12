@@ -3036,7 +3036,7 @@ WHEN NOT MATCHED THEN
                 sequence    = i+1,
                 description = b.Element("TransactionDescription")?.Value is { Length: > 0 } td ? td : (b.Element("TransactionType")?.Value??""),
                 quantity    = new{ value = decimal.TryParse(b.Element("TransactionQuantity")?.Value,out var qv)?qv:1m },
-                unitPrice   = new{ value = decimal.TryParse(b.Element("UnitCharge")?.Value,out var uv)?uv:0m, currency="USD" },
+                unitPrice   = new{ value = decimal.TryParse(b.Element("UnitCharge")?.Value,out var uv) && uv != 0m ? uv : (decimal.TryParse(b.Element("TransactionAmount")?.Value,out var ua) && decimal.TryParse(b.Element("TransactionQuantity")?.Value,out var uq) && uq > 0m ? Math.Round(ua/uq,2) : 0m), currency="USD" },
                 net         = new{ value = decimal.TryParse(b.Element("TransactionAmount")?.Value,out var nv)?nv:0m, currency="USD" },
                 productOrService = new{
                     coding=new[]{new{
