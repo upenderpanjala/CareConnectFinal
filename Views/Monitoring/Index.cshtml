@@ -66,7 +66,7 @@
             <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
             <td class="mono">@m.MessageType^@m.TriggerEvent</td>
             <td>@m.SendingFacility</td>
-            <td class="mono">@(m.PatientMRN ?? "—")</td>
+            <td class="mono" title="@m.PatientMRN">@(string.IsNullOrWhiteSpace(m.PatientMRN) ? "—" : m.PatientMRN.Split('^')[0])</td>
             <td>@m.ChannelName</td>
             <td>@m.ClientName</td>
             <td class="mono">@m.RetryCount</td>
