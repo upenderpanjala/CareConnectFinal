@@ -82,7 +82,7 @@
         {
           <tr>
             @* #21: append EST label so dashboard times are unambiguous *@
-            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") EST">@(m.ReceivedAt.Date == DateTime.Now.Date ? "" : m.ReceivedAt.ToString("MMM d") + " ")@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">EST</span></td>
+            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@(m.ReceivedAt.Date == DateTime.UtcNow.Date ? "" : m.ReceivedAt.ToString("MMM d") + " ")@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
             <td><span class="mono">@m.MessageType^@m.TriggerEvent</span></td>
             <td>@m.SendingFacility</td>
             <td class="mono">@(string.IsNullOrWhiteSpace(m.PatientMRN) ? "—" : m.PatientMRN.Split('^')[0])</td>
