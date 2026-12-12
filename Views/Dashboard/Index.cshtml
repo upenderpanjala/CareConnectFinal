@@ -82,10 +82,10 @@
         {
           <tr>
             @* #21: append EST label so dashboard times are unambiguous *@
-            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") EST">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">EST</span></td>
+            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") EST">@(m.ReceivedAt.Date == DateTime.Now.Date ? "" : m.ReceivedAt.ToString("MMM d") + " ")@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">EST</span></td>
             <td><span class="mono">@m.MessageType^@m.TriggerEvent</span></td>
             <td>@m.SendingFacility</td>
-            <td class="mono">@(m.PatientMRN ?? "—")</td>
+            <td class="mono">@(string.IsNullOrWhiteSpace(m.PatientMRN) ? "—" : m.PatientMRN.Split('^')[0])</td>
             <td>@m.ChannelName</td>
             <td>
               <span class="badge @(m.Status==MessageStatus.Delivered?"badge-green":m.Status==MessageStatus.Failed||m.Status==MessageStatus.DeadLetter?"badge-red":m.Status==MessageStatus.Retrying?"badge-orange":"badge-blue")">
