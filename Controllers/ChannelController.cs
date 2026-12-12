@@ -950,6 +950,8 @@ namespace CareConnect.Controllers
                               : pc == 405 ? " Reachable (the server just doesn't allow HEAD, which is fine)."
                               : "";
                     var pplain = uri.Scheme == Uri.UriSchemeHttp && pscope == "public internet" ? " ⚠ Plain http:// is not encrypted — use https:// for patient data." : "";
+                    if (pc >= 500)
+                        return Json(new { ok = false, message = $"⚠ The server is reachable ({pscope}, {sw.ElapsedMilliseconds} ms) but answered {pc} {resp.ReasonPhrase} to a test request. Some endpoints only accept POST, so delivery may still work. Check it with a real test message.{pplain}" });
                     return Json(new { ok = true, message = $"✓ {pc} {resp.ReasonPhrase} ({pscope}, {sw.ElapsedMilliseconds} ms).{pnote}{pplain}" });
                 }
             }
