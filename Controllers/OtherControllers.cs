@@ -103,8 +103,12 @@ namespace CareConnect.Controllers
             var scoped = TenantLogs(cid).Where(m => m.ReceivedAt >= since);
             if (channelId.HasValue) scoped = scoped.Where(m => m.ChannelId == channelId.Value);
 
+            // Cards and the table follow every filter; the throughput bars ignore the type filter
+            // (otherwise they would collapse to a single bar).
+            var rows = ApplyLogFilters(scoped, q, status, type);
+
             // One aggregate query: nothing is loaded into memory (no raw payloads).
-            var agg = await scoped.GroupBy(m => 1).Select(g => new
+            var agg = await rows.GroupBy(m => 1).Select(g => new
             {
                 Total     = g.Count(),
                 Delivered = g.Count(m => m.Status == MessageStatus.Delivered),
@@ -113,12 +117,11 @@ namespace CareConnect.Controllers
                 Latency   = g.Average(m => (double)m.LatencyMs)
             }).FirstOrDefaultAsync();
 
-            var byType = await scoped.GroupBy(m => m.MessageType)
+            var byType = await ApplyLogFilters(scoped, q, status, null).GroupBy(m => m.MessageType)
                                      .Select(g => new { Key = g.Key, N = g.Count() }).ToListAsync();
 
             // Table: filtered, counted and paged in SQL, projected to the columns shown.
-            var rows      = ApplyLogFilters(scoped, q, status, type);
-            var totalRows = await rows.CountAsync();
+            var totalRows = agg?.Total ?? 0;
             var pages     = Math.Max(1, (int)Math.Ceiling(totalRows / (double)size));
             page          = Math.Clamp(page, 1, pages);
             var list = await rows.OrderByDescending(m => m.ReceivedAt).ThenByDescending(m => m.Id)

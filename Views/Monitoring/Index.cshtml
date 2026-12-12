@@ -34,7 +34,7 @@
 }
 
 <div class="stat-row">
-  <div class="stat-card stat-primary" style="cursor:pointer" title="Show all messages" onclick="location.href='@CardUrl(null)'"><div class="stat-val">@Model.TotalToday</div><div class="stat-lbl">Total · @Model.RangeLabel</div></div>
+  <div class="stat-card stat-primary" style="cursor:pointer" title="Show all messages" onclick="location.href='@CardUrl(null)'"><div class="stat-val">@Model.TotalToday</div><div class="stat-lbl">@(filtered ? "Matching" : "Total") · @Model.RangeLabel</div></div>
   <div class="stat-card stat-success" style="cursor:pointer" title="Show delivered messages" onclick="location.href='@CardUrl("Delivered")'"><div class="stat-val">@Model.DeliveredToday</div><div class="stat-lbl">Delivered</div></div>
   <div class="stat-card stat-warn"><div class="stat-val">@Model.RetryToday</div><div class="stat-lbl">Retried</div></div>
   <div class="stat-card stat-danger" style="cursor:pointer" title="Show failed and dead-letter messages" onclick="location.href='@CardUrl("Errors")'"><div class="stat-val">@Model.FailedToday</div><div class="stat-lbl">Failed</div></div>
