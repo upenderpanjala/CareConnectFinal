@@ -3464,7 +3464,8 @@ WHEN NOT MATCHED THEN
                         // callers should not manually re-send the same control ID.
                         isDuplicate = await _db.MessageLogs.AnyAsync(m =>
                             m.ChannelId == channelId && m.MessageId == inboundCtrlId
-                            && m.Status != MessageStatus.DeadLetter);  // allow re-send only after dead-letter
+                            && m.Status != MessageStatus.DeadLetter   // allow re-send only after dead-letter
+                            && m.TriggerEvent != "REJECTED-CHANNEL-DISABLED");  // refused before processing (channel not Active): a resend is legitimate
                     }
                     catch { isDuplicate = false; }
 
