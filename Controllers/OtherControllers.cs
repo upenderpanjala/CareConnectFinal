@@ -687,8 +687,16 @@ namespace CareConnect.Controllers
                         return Json(new RunTransformationResult { Success = false, ErrorMessage = "Access denied to this channel." });
                 }
 
+                // HL7 v2 XML (any client layout) is converted to pipe HL7 v2 up front: the engine
+                // parses it directly, so it needs no client mapping table (same as .hl7 input).
+                if (Hl7V2XmlConverter.TryConvertToEr7(vm!.RawInput, out var er7FromXml))
+                {
+                    vm.RawInput = er7FromXml;
+                    vm.ClientMappings?.Clear();
+                }
+
                 // BUG-037: Server-side input type validation — must be XML or HL7 v2
-                var trimmedInput = (vm!.RawInput ?? "").TrimStart();
+                var trimmedInput = (vm!.RawInput ?? "").TrimStart('﻿', '​').TrimStart();
                 // Accept XML (<), HL7 v2 (MSH), or JSON ({) — JSON is rewritten to ProPM XML before engine runs
                 if (!string.IsNullOrWhiteSpace(trimmedInput) &&
                     !trimmedInput.StartsWith("<") &&

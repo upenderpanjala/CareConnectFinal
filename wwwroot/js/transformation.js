@@ -185,11 +185,24 @@ function filterMappingsBySeg(seg) {
 }
 
 /* ── Map button: auto-fill client paths from pasted message ── */
+/* HL7 v2 XML (any root / namespace, even no root) is identified by its message
+   header: an MSH element holding MSH.9. The server converts it; nothing is mapped here. */
+function isHl7V2Xml(text) {
+    var t = (text || '').replace(/^\uFEFF/, '').trim();
+    return t.charAt(0) === '<' && /<(\w+:)?MSH[\s>]/.test(t) && /<(\w+:)?MSH\.9[\s>]/.test(t);
+}
+
 function triggerMapFromInput() {
     var ta = document.getElementById('tf-input');
     var text = ta ? ta.value.trim() : '';
     if (!text) {
         showToast('⚠ Paste a message first, then click Map.', 'error');
+        return;
+    }
+    if (isHl7V2Xml(text)) {
+        // HL7 v2 XML is read by the engine itself (converted to HL7 v2 on the server),
+        // so it needs no client paths, whatever root element or layout the client uses.
+        showToast('\u2713 HL7 v2 XML detected \u2014 no mapping needed. Click Run on Channel.', 'ok');
         return;
     }
     if (typeof autoFillClientPaths === 'function') {
@@ -542,7 +555,7 @@ function validateMappings() {
     }
     // HL7 v2 input is parsed by the engine itself; the server ignores the client mapping table for it.
     var _inEl = document.getElementById('tf-input');
-    if (_inEl && /^\s*MSH\|/.test(_inEl.value)) return true;
+    if (_inEl && (/^\s*MSH\|/.test(_inEl.value) || isHl7V2Xml(_inEl.value))) return true;
     // Unmapped rows are optional (e.g. IN1/GT1 rows when the message has no such
     // segment). Only block when NOTHING is mapped; otherwise just flag the blanks.
     var empty = [], filled = 0;

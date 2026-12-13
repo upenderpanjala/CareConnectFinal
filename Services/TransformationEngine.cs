@@ -3353,7 +3353,21 @@ WHEN NOT MATCHED THEN
                 // doc is declared above the try block so the catch can access it for BUG-12 facility extraction
                 // M-11: Detect HL7 v2 input by any field separator (M-03: not just 'MSH|')
                 // Strip MLLP framing and check if first 3 chars are "MSH"
+                // A leading byte-order mark makes XmlReader fail with
+                // "Data at the root level is invalid. Line 1, position 1".
+                rawXml = rawXml.TrimStart('﻿', '​');
                 var trimmedRaw = rawXml.TrimStart('\u000B').TrimEnd('\u001C','\r','\n').TrimStart();
+
+                // HL7 v2 XML from any client layout (any root / namespace / segment groups,
+                // even no root element) is converted to pipe HL7 v2 here, so it follows the same
+                // path as MLLP and .hl7 input below. Detection keys on MSH/MSH.9, not the root.
+                if (!trimmedRaw.StartsWith("MSH", StringComparison.Ordinal)
+                    && Hl7V2XmlConverter.TryConvertToEr7(trimmedRaw, out var er7FromXml))
+                {
+                    rawXml     = er7FromXml;
+                    trimmedRaw = er7FromXml;
+                }
+
                 bool isHl7v2 = trimmedRaw.Length >= 3 && trimmedRaw[..3] == "MSH";
                 if (isHl7v2)
                     rawXml = Hl7Processor.Hl7v2ToXml(rawXml);
