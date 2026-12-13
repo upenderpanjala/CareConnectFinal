@@ -1,0 +1,4 @@
+{"header":{"sendingSystem":"QUEST","messageId":"Q-1"},
+ "patient":{"mrn":"M-2","name":{"family":"ROE","given":"SAM"},"birthDate":"19700202","gender":"M"},
+ "order":{"orderNumber":"O-2","testCode":"58410-2","testName":"CBC panel"},
+ "results":[{"code":"718-7","name":"Hemoglobin","value":"13.5","unit":"g/dL","range":"13-17","flag":"N","status":"F"}]}

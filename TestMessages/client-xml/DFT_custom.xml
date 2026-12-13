@@ -1,0 +1,8 @@
+<ChargeBatch>
+  <Source>CERNER</Source><ControlNo>CH-42</ControlNo>
+  <Patient><AcctNo>ACC555</AcctNo><Surname>PATEL</Surname><Forename>RAHUL</Forename><DOB>19880315</DOB><Gender>M</Gender></Patient>
+  <Charges>
+    <Charge><ServiceDate>20261210</ServiceDate><ChargeType>CG</ChargeType><CPT>99213</CPT><Qty>1</Qty><Amount>150.00</Amount><ICD10>J18.9</ICD10></Charge>
+    <Charge><ServiceDate>20261210</ServiceDate><ChargeType>CG</ChargeType><CPT>71045</CPT><Qty>1</Qty><Amount>85.50</Amount><ICD10>J18.9</ICD10></Charge>
+  </Charges>
+</ChargeBatch>

@@ -590,6 +590,19 @@ namespace CareConnect.Controllers
             return View(ch);
         }
 
+        // POST /Transformation/AutoMap — fills "Your XML Path" from a pasted client sample.
+        // The matching rules run here on the server; the page only sends the sample and the rows.
+        [HttpPost, ValidateAntiForgeryToken]
+        public IActionResult AutoMap([FromBody] AutoMapRequestVm vm)
+        {
+            if (vm == null) return Json(new { ok = false, error = "Invalid request" });
+            if ((vm.Sample ?? "").Length > 2_000_000)
+                return Json(new { ok = false, error = "The sample is too large to map (2 MB maximum)." });
+            var r = ClientPathAutoMapper.Map(vm.Sample, vm.Rows);
+            return Json(new { ok = r.Ok, format = r.Format, noMappingNeeded = r.NoMappingNeeded,
+                              filled = r.Filled, blank = r.Blank, error = r.Error, paths = r.Paths });
+        }
+
         // POST /Transformation/SaveMappings  — saves field mappings + script to DB
         [HttpPost, ValidateAntiForgeryToken]
         public async Task<IActionResult> SaveMappings([FromBody] SaveTransformationVm vm)
@@ -599,14 +612,21 @@ namespace CareConnect.Controllers
                 if (vm == null || vm.ChannelId <= 0)
                     return Json(new { ok = false, error = "Invalid request" });
 
-                // MAPPING GUARD: reject save if no mappings provided
-                if (vm.Mappings == null || vm.Mappings.Count == 0)
-                    return Json(new { ok = false, error = "No mappings to save. Fill in all field mappings before saving." });
+                // Rows without a client path are optional (e.g. insurance or guarantor rows when this
+                // client never sends them): they are not stored. At least one row must be mapped.
+                var filledRows = (vm.Mappings ?? new()).Where(m => !string.IsNullOrWhiteSpace(m.SourceField)).ToList();
+                if (filledRows.Count == 0)
+                    return Json(new { ok = false, error = "No mappings to save. Click Map to fill 'Your XML Path' from a sample message first." });
 
-                // MAPPING GUARD: reject if any mapping has an empty source (client path)
-                var emptyPaths = vm.Mappings.Where(m => string.IsNullOrWhiteSpace(m.SourceField)).ToList();
-                if (emptyPaths.Count > 0)
-                    return Json(new { ok = false, error = $"{emptyPaths.Count} mapping(s) have empty client paths. Fill all 'Your XML Path' fields before saving." });
+                // Client sends no message type of its own: store the workbench's type as constant rows
+                var byPropm = filledRows.Where(m => !string.IsNullOrWhiteSpace(m.TargetField))
+                                        .GroupBy(m => m.TargetField.Trim())
+                                        .ToDictionary(g => g.Key, g => g.First().SourceField.Trim());
+                XmlTemplateParser.AddMessageTypeFallback(byPropm, vm.MessageType);
+                foreach (var kv in byPropm.Where(kv => kv.Value.StartsWith("=")
+                             && !filledRows.Any(r => r.TargetField.Trim() == kv.Key)))
+                    filledRows.Add(new FieldMappingRowVm { SourceField = kv.Value, TargetField = kv.Key, TransformRule = "message type (constant)" });
+                vm.Mappings = filledRows;
 
                 // R4: Only load channels the caller is allowed to see
                 var caller = await _users.GetUserAsync(User);
@@ -721,10 +741,19 @@ namespace CareConnect.Controllers
                 bool isXmlInput  = trimmedInput.StartsWith("<");
                 bool isJsonInput = !isXmlInput && trimmedInput.StartsWith("{");
 
-                if ((isXmlInput || isJsonInput)
+                // ProPM XML is already the standard model, and a channel may have saved mappings that
+                // the engine applies itself; only block when neither is the case.
+                bool isProPmInput = isXmlInput && trimmedInput.Contains("<Mainroot");
+                bool hasSavedMaps = vm.ChannelId > 0 && await _db.FieldMappings.AnyAsync(f =>
+                    f.ChannelId == vm.ChannelId && f.TargetField.Contains("/") && f.SourceField != "");
+                if ((isXmlInput || isJsonInput) && !isProPmInput && !hasSavedMaps
                     && (vm.ClientMappings == null || vm.ClientMappings.Count == 0))
                     return Json(new RunTransformationResult { Success = false,
-                        ErrorMessage = "No field mappings found. Fill in 'Your XML/JSON Path' for each row in the mapping table, then transform." });
+                        ErrorMessage = "No field mappings found. Click Map to fill 'Your XML/JSON Path' from the pasted message, then transform." });
+
+                // Client sends no message type of its own: use the type selected in the workbench
+                if (vm.ClientMappings != null && vm.ClientMappings.Count > 0)
+                    XmlTemplateParser.AddMessageTypeFallback(vm.ClientMappings, vm.MessageType);
 
                 // CLIENT-MAPPING: Rewrite client XML/JSON to ProPM XML before the engine runs.
                 // ProPM is the certified intermediate for all output formats.

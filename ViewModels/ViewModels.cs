@@ -402,6 +402,14 @@ namespace CareConnect.ViewModels
         public List<FieldMappingRowVm> Mappings { get; set; } = new();
     }
 
+    /// <summary>Transformation workbench → server auto-map request (sample + the visible rows).</summary>
+    public class AutoMapRequestVm
+    {
+        public string Sample { get; set; } = "";
+        public string MessageType { get; set; } = "";
+        public List<CareConnect.Services.ClientPathAutoMapper.Row> Rows { get; set; } = new();
+    }
+
     public class FieldMappingRowVm
     {
         public string SourceField   { get; set; } = "";

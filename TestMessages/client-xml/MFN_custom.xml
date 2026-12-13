@@ -1,0 +1,5 @@
+<StaffMaster><Header><Source>HR</Source><MsgId>MF-5</MsgId></Header>
+  <Practitioner><ProviderId>DR100</ProviderId><Surname>JONES</Surname><GivenName>ANNA</GivenName><Sex>F</Sex><BirthDate>19750101</BirthDate>
+  <Dept>CARDIOLOGY</Dept><Specialty>CARD</Specialty><ActiveStatus>A</ActiveStatus><Phone>5185551212</Phone>
+  <Street>9 PARK AVE</Street><City>ALBANY</City><State>NY</State><Zip>12205</Zip></Practitioner>
+</StaffMaster>

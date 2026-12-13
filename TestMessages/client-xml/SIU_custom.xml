@@ -1,0 +1,7 @@
+<Booking>
+  <SendingApp>ATHENA</SendingApp><MessageId>BK-77</MessageId><TriggerEvent>S12</TriggerEvent>
+  <Appt><ApptId>APT20261215001</ApptId><StartTime>20261215140000</StartTime><EndTime>20261215143000</EndTime><Length>30</Length><Status>Booked</Status><Reason>OFFICE VISIT</Reason></Appt>
+  <Pt><PatientId>MRN987654</PatientId><LastName>PATEL</LastName><FirstName>RAHUL</FirstName><DOB>19880315</DOB><Gender>M</Gender></Pt>
+  <Doctor><NPI>1234567890</NPI><LastName>SMITH</LastName><FirstName>JOHN</FirstName></Doctor>
+  <Location><LocationCode>AMB</LocationCode><LocationName>MEMORIAL CLINIC</LocationName><Room>101</Room></Location>
+</Booking>

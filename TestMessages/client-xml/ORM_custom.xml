@@ -1,0 +1,4 @@
+<OrderMessage><Header><App>CPOE</App><Id>OR-11</Id></Header>
+  <Patient><MRN>MRN987654</MRN><LastName>PATEL</LastName><FirstName>RAHUL</FirstName><BirthDate>19880315</BirthDate><Sex>M</Sex></Patient>
+  <Request><OrderNumber>ORD-500</OrderNumber><FillerId>F-500</FillerId><OrderControl>NW</OrderControl><OrderDate>20261212090000</OrderDate><ProcedureCode>71045</ProcedureCode><ProcedureName>CHEST XRAY</ProcedureName></Request>
+</OrderMessage>

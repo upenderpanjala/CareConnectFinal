@@ -71,20 +71,37 @@ namespace CareConnect.Services
         /// Only mapped fields are written; unmapped fields are omitted.
         /// The result is a valid ProPM <Mainroot> document the engine can process directly.
         /// </summary>
-        private static XElement? GetElement(XDocument d, string path)
+        private static XElement? GetElement(XDocument d, string path) => GetElementFrom(d.Root, path);
+
+        // Client documents may carry a namespace or prefix: match on local names only.
+        private static XElement? GetElementFrom(XElement? start, string path)
         {
-            var cur = d.Root;
-            foreach (var rawPart in path.Split('/'))
+            var cur = start;
+            if (string.IsNullOrEmpty(path)) return cur;
+            foreach (var rawPart in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (cur == null) return null;
                 var m = Regex.Match(rawPart, @"^(.+)\[(\d+)\]$");
                 var tag = m.Success ? m.Groups[1].Value : rawPart;
                 var idx = m.Success ? int.Parse(m.Groups[2].Value) - 1 : 0;
-                var els = cur.Elements(tag).ToList();
+                var els = cur.Elements().Where(e => e.Name.LocalName == tag).ToList();
                 if (!els.Any()) return null;
                 cur = els.Count > idx ? els[idx] : els[0];
             }
             return cur;
+        }
+
+        // Loop placeholders in mapping paths: [n], [j], [i] (numeric [1] indexes are real positions)
+        private static readonly Regex MappingLoopMarker = new(@"\[(?!\d+\])[^\]]*\]", RegexOptions.Compiled);
+
+        private static void WriteProPM(XElement root, string propmPath, string value)
+        {
+            var parts = propmPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return;
+            XElement cur = root;
+            for (int i = 0; i < parts.Length - 1; i++)
+                cur = GetOrCreateChild(cur, parts[i]);
+            GetOrCreateChild(cur, parts[^1]).Value = value;
         }
 
         private static XElement GetOrCreateChild(XElement parent, string part)
@@ -103,14 +120,45 @@ namespace CareConnect.Services
             foreach (var kv in mappings)
             {
                 var propmPath  = kv.Key.Trim();    // e.g. DemographicEntity/Patient/Person/MedicalRecordNumber
-                var clientPath = kv.Value.Trim();  // e.g. Patient/MRN
+                var clientPath = kv.Value.Trim();  // e.g. Patient/MRN, Results/Result[n]/Value or =SIU
                 if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
-                // Skip non-numeric loop placeholders ([n]) and ellipsis placeholders (...); numeric [1] indexes are valid
-                var badIdx = new System.Text.RegularExpressions.Regex(@"\[(?!\d+\])[^\]]*\]");
-                if (badIdx.IsMatch(clientPath) || badIdx.IsMatch(propmPath)) continue;
                 if (clientPath.Contains("...") || propmPath.Contains("...")) continue;
+
+                // Constant value: "=SIU" writes SIU (used for message type when the client sends none)
+                if (clientPath.StartsWith("="))
+                {
+                    var constant = clientPath[1..].Trim();
+                    if (constant.Length > 0) WriteProPM(root, MappingLoopMarker.Replace(propmPath, "[1]"), constant);
+                    continue;
+                }
                 // Skip HL7 segment.field refs (e.g. PID.5, MSH.3) — not valid XML paths
                 if (System.Text.RegularExpressions.Regex.IsMatch(clientPath, @"^[A-Z]{2,3}\.\d+")) continue;
+
+                var cLoop = MappingLoopMarker.Match(clientPath);
+                var pLoop = MappingLoopMarker.Match(propmPath);
+                if (cLoop.Success && pLoop.Success)
+                {
+                    // Repeating group: every client repetition becomes ProPM repetition [1], [2], ...
+                    var prefix   = clientPath[..cLoop.Index];
+                    var rest     = clientPath[(cLoop.Index + cLoop.Length)..].TrimStart('/');
+                    var cut      = prefix.LastIndexOf('/');
+                    var parent   = cut < 0 ? clientDoc.Root : GetElementFrom(clientDoc.Root, prefix[..cut]);
+                    var repName  = cut < 0 ? prefix : prefix[(cut + 1)..];
+                    var reps     = parent?.Elements().Where(e => e.Name.LocalName == repName).ToList() ?? new();
+                    for (int i = 0; i < reps.Count; i++)
+                    {
+                        var src = string.IsNullOrEmpty(rest) ? reps[i] : GetElementFrom(reps[i], MappingLoopMarker.Replace(rest, "[1]"));
+                        if (src == null || src.HasElements) continue;
+                        var v = src.Value.Trim();
+                        if (v.Length == 0) continue;
+                        var target = propmPath[..pLoop.Index] + $"[{i + 1}]" + propmPath[(pLoop.Index + pLoop.Length)..];
+                        WriteProPM(root, MappingLoopMarker.Replace(target, "[1]"), v);
+                    }
+                    continue;
+                }
+                // Loop marker on one side only: use the first occurrence
+                clientPath = MappingLoopMarker.Replace(clientPath, "[1]");
+                propmPath  = MappingLoopMarker.Replace(propmPath, "[1]");
 
                 // Read value from client XML using their path. Only leaf elements count:
                 // auto-map can point at a parent node when the field is absent, and a parent's
@@ -120,13 +168,7 @@ namespace CareConnect.Services
                 var value = srcEl.Value.Trim();
                 if (string.IsNullOrEmpty(value)) continue;
 
-                // Write into ProPM structure, creating intermediate elements as needed (supports Tag[n])
-                var parts = propmPath.Split('/');
-                XElement cur = root;
-                for (int i = 0; i < parts.Length - 1; i++)
-                    cur = GetOrCreateChild(cur, parts[i]);
-                var leaf = GetOrCreateChild(cur, parts[^1]);
-                leaf.Value = value;
+                WriteProPM(root, propmPath, value);
             }
             // Client XML that is already ProPM-shaped: carry repeating blocks that have no flat mapping rows.
             if (clientDoc.Root?.Name.LocalName == "Mainroot")
@@ -168,37 +210,30 @@ namespace CareConnect.Services
         /// </summary>
         public static XDocument RewriteClientJsonToProPM(string json, Dictionary<string, string> mappings)
         {
-            // Build flat dotPath→leafValue map from JSON
-            var flatJson = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            using var jdoc = System.Text.Json.JsonDocument.Parse(json);
-            FlattenJsonLeaves(jdoc.RootElement, "", flatJson);
-
-            var root = new XElement("Mainroot");
+            // JSON is turned into an element tree (every array item kept) and mapped by the same
+            // loop-aware rewrite as client XML: "results[n].value" carries every result,
+            // "patient.name.family" / "items[0].code" read one value, "=X" writes a constant.
+            var clientDoc = ClientPathAutoMapper.JsonToXmlDocument(json)
+                            ?? throw new InvalidOperationException("Invalid JSON");
+            var xmlMaps = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var kv in mappings)
             {
-                var propmPath  = kv.Key.Trim();
-                var clientPath = kv.Value.Trim();
-                if (string.IsNullOrEmpty(propmPath) || string.IsNullOrEmpty(clientPath)) continue;
-
-                // Look up value by exact dot-path
-                if (!flatJson.TryGetValue(clientPath, out var value) || string.IsNullOrEmpty(value))
-                    continue;
-
-                // Write into ProPM XML structure
-                var parts = propmPath.Split('/');
-                XElement cur = root;
-                for (int i = 0; i < parts.Length - 1; i++)
+                var client = (kv.Value ?? "").Trim();
+                if (client.Length == 0) continue;
+                if (client.StartsWith("=")) { xmlMaps[kv.Key] = client; continue; }
+                var segs = client.Split('.', StringSplitOptions.RemoveEmptyEntries).Select(seg =>
                 {
-                    var existing = cur.Element(parts[i]);
-                    if (existing == null) { existing = new XElement(parts[i]); cur.Add(existing); }
-                    cur = existing;
-                }
-                var leaf = cur.Element(parts[^1]);
-                if (leaf == null) cur.Add(new XElement(parts[^1], value));
-                else leaf.Value = value;
+                    var m = Regex.Match(seg, @"^(.*?)(\[[^\]]*\])?$");
+                    var name = ClientPathAutoMapper.JsonKeyToXmlName(m.Groups[1].Value);
+                    var idx  = m.Groups[2].Value;
+                    if (idx.Length == 0) return name;
+                    if (Regex.IsMatch(idx, @"^\[\d+\]$"))   // JSON [0] is the first item = XML [1]
+                        return name + "[" + (int.Parse(idx.Trim('[', ']')) + 1) + "]";
+                    return name + idx;                          // loop marker [n] stays
+                });
+                xmlMaps[kv.Key] = string.Join("/", segs);
             }
-            EnsureAccountNumber(root);
-            return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+            return RewriteClientXmlToProPM(clientDoc, xmlMaps);
         }
 
         /// <summary>Recursively flatten a JSON element into dotPath→value entries (leaves only).</summary>
@@ -229,6 +264,22 @@ namespace CareConnect.Services
                             : el.ToString();
                     break;
             }
+        }
+
+        /// <summary>
+        /// When a client's XML/JSON carries no message type, the type chosen in the workbench is
+        /// stored as constant mapping rows (=ADT / =A08) so every inbound path can detect it.
+        /// Adds them only when the mapping table does not already map those ProPM fields.
+        /// </summary>
+        public static void AddMessageTypeFallback(IDictionary<string, string> propmToClient, string? msgType)
+        {
+            var type = (msgType ?? "").Trim().ToUpperInvariant();
+            if (type.Length == 0 || propmToClient.Count == 0) return;
+            if (!propmToClient.ContainsKey("MessageHeader/MessageType/Message"))
+                propmToClient["MessageHeader/MessageType/Message"] = "=" + type;
+            var sub = ClientPathAutoMapper.DefaultSubType(type);
+            if (sub.Length > 0 && !propmToClient.ContainsKey("MessageHeader/MessageType/SubMessage"))
+                propmToClient["MessageHeader/MessageType/SubMessage"] = "=" + sub;
         }
 
         /// <summary>Detect ADT/SIU/MFN/DFT from MessageHeader or MSH segment.</summary>
@@ -1832,6 +1883,40 @@ namespace CareConnect.Services
                     xml.AppendLine("  </Order>");
                 }
 
+                // Orders without results (ORM / OML): ORC + OBR (+ SPM) → the ProPM Order / Specimen
+                // that ProcessORM / ProcessOML read. ORU keeps its own Order block above.
+                var orc = root.Element("ORC");
+                var spm = root.Element("SPM");
+                if (obxs.Count == 0 && (obr != null || orc != null))
+                {
+                    var ordId   = FieldComp(orc, 2, 1).Length > 0 ? FieldComp(orc, 2, 1) : placerOrdNum;
+                    var fillId  = FieldComp(orc, 3, 1).Length > 0 ? FieldComp(orc, 3, 1) : fillerOrdNum;
+                    var ordDt   = Field(orc, 9).Length > 0 ? Field(orc, 9) : (Field(obr, 6).Length > 0 ? Field(obr, 6) : obsDateTime);
+                    var ordPrio = Field(obr, 5).Length > 0 ? Field(obr, 5) : FieldComp(orc, 7, 6);
+                    var ordProv = orc?.Element("ORC.12") != null ? orc : obr;
+                    var provFld = ordProv == orc ? 12 : 16;
+                    xml.AppendLine("  <Order>");
+                    xml.AppendLine($"    <OrderId>{Esc(ordId)}</OrderId>");
+                    xml.AppendLine($"    <PlacerOrderNumber>{Esc(ordId)}</PlacerOrderNumber>");
+                    xml.AppendLine($"    <FillerOrderNumber>{Esc(fillId)}</FillerOrderNumber>");
+                    xml.AppendLine($"    <OrderStatus>{Esc(Field(orc, 1))}</OrderStatus>");
+                    xml.AppendLine($"    <OrderDateTime>{Esc(ordDt)}</OrderDateTime>");
+                    xml.AppendLine($"    <Priority>{Esc(ordPrio)}</Priority>");
+                    xml.AppendLine($"    <ClinicalInfo>{Esc(FieldComp(obr, 13, 1).Length > 0 ? FieldComp(obr, 13, 1) : Field(obr, 13))}</ClinicalInfo>");
+                    xml.AppendLine($"    <OrderedTest><TestCode>{Esc(univSvcId)}</TestCode><TestName>{Esc(univSvcName)}</TestName></OrderedTest>");
+                    xml.AppendLine($"    <OrderingProvider><ProviderCode>{Esc(FieldComp(ordProv, provFld, 1))}</ProviderCode>" +
+                                   $"<LastName>{Esc(FieldComp(ordProv, provFld, 2))}</LastName><FirstName>{Esc(FieldComp(ordProv, provFld, 3))}</FirstName></OrderingProvider>");
+                    xml.AppendLine("  </Order>");
+                    if (spm != null)
+                    {
+                        xml.AppendLine("  <Specimen>");
+                        xml.AppendLine($"    <SpecimenId>{Esc(FieldComp(spm, 2, 1).Length > 0 ? FieldComp(spm, 2, 1) : Field(spm, 2))}</SpecimenId>");
+                        xml.AppendLine($"    <SpecimenType>{Esc(FieldComp(spm, 4, 1).Length > 0 ? FieldComp(spm, 4, 1) : Field(spm, 4))}</SpecimenType>");
+                        xml.AppendLine($"    <CollectionDateTime>{Esc(FieldComp(spm, 17, 1).Length > 0 ? FieldComp(spm, 17, 1) : Field(spm, 17))}</CollectionDateTime>");
+                        xml.AppendLine("  </Specimen>");
+                    }
+                }
+
                 // Appointment resources (SIU)
                 if (sch != null)
                 {
@@ -3326,6 +3411,25 @@ WHEN NOT MATCHED THEN
         private readonly SecretProtector _secrets;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _cfg;
 
+        /// <summary>
+        /// A channel's saved client mappings as ProPM path → client path. Only rows saved by the
+        /// workbench in the current form count (target is a ProPM path, source a client path or =constant).
+        /// </summary>
+        private static Dictionary<string, string> SavedClientMappings(HL7Channel? channel)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (channel?.FieldMappings == null) return map;
+            foreach (var f in channel.FieldMappings.OrderBy(f => f.SortOrder))
+            {
+                var propm  = (f.TargetField ?? "").Trim();
+                var client = (f.SourceField ?? "").Trim();
+                if (propm.Length == 0 || client.Length == 0 || !propm.Contains('/')) continue;
+                if (Regex.IsMatch(client, @"^[A-Z]{2,3}\.\d+")) continue;   // HL7 refs, not client paths
+                map.TryAdd(propm, client);
+            }
+            return map;
+        }
+
         public async Task<TransformationResult> TransformAsync(int channelId, string rawXml, string outputFormat="HL7v2")
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -3336,7 +3440,7 @@ WHEN NOT MATCHED THEN
             {
                 // H4: channelId==0 means Preview mode — no channel DB record needed
                 channel = channelId > 0
-                    ? (await _db.Channels.Include(c=>c.Client).FirstOrDefaultAsync(c=>c.Id==channelId)
+                    ? (await _db.Channels.Include(c=>c.Client).Include(c=>c.FieldMappings).FirstOrDefaultAsync(c=>c.Id==channelId)
                        ?? throw new InvalidOperationException($"Channel {channelId} not found"))
                     : new HL7Channel { Id = 0, Name = "Preview", OutputFormat = OutputFormat.HL7v2 };
 
@@ -3372,6 +3476,11 @@ WHEN NOT MATCHED THEN
                 if (isHl7v2)
                     rawXml = Hl7Processor.Hl7v2ToXml(rawXml);
 
+                // Client JSON (folder / HTTP / SFTP) on a channel with saved mappings → ProPM XML
+                var clientMaps = SavedClientMappings(channel);
+                if (!isHl7v2 && clientMaps.Count > 0 && (trimmedRaw.StartsWith("{") || trimmedRaw.StartsWith("[")))
+                    rawXml = XmlTemplateParser.RewriteClientJsonToProPM(trimmedRaw, clientMaps).ToString();
+
                 // H10: Use XmlReader with DTD processing disabled (prevent billion-laughs DoS)
                 try
                 {
@@ -3390,6 +3499,14 @@ WHEN NOT MATCHED THEN
                 // doc is guaranteed non-null here — XDocument.Load above either assigns it or throws.
                 if (isHl7v2)
                     doc = Hl7Processor.Hl7XmlNormalize(doc);
+
+                // Client XML in the client's own layout (not ProPM, not HL7 v2): apply the channel's
+                // saved client mappings (Transformation workbench → Save Mappings) for every
+                // inbound path — folder, MLLP, HTTP, SFTP — not only the workbench.
+                if (!isHl7v2 && clientMaps.Count > 0
+                    && doc.Root?.Name.LocalName != "Mainroot"
+                    && string.IsNullOrEmpty(XmlTemplateParser.GetValue(doc, "MessageHeader/MessageType/Message")))
+                    doc = XmlTemplateParser.RewriteClientXmlToProPM(doc, clientMaps);
 
                 var (msgType, subType) = XmlTemplateParser.DetectMessageType(doc);
                 result.DetectedMessageType = msgType;

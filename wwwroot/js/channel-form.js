@@ -293,7 +293,7 @@ document.querySelectorAll('[name="EncryptAtRest"],[name="AuditAllMessages"],[nam
    ================================================================= */
 var curDir='xml2hl7', curType='ADT';
 
-var SEG_COLOR={MSH:'#0369A1',EVN:'#7C3AED',PID:'#059669',PV1:'#D97706',IN1:'#DC2626',IN2:'#B91C1C',GT1:'#0891B2',FT1:'#16A34A',SCH:'#7C3AED',AIG:'#0369A1',AIL:'#D97706',AIP:'#059669',STF:'#DC2626',MFI:'#0891B2',PRA:'#16A34A',OBR:'#7C3AED',OBX:'#0369A1'};
+var SEG_COLOR={MSH:'#0369A1',EVN:'#7C3AED',PID:'#059669',PV1:'#D97706',IN1:'#DC2626',IN2:'#B91C1C',GT1:'#0891B2',FT1:'#16A34A',SCH:'#7C3AED',AIG:'#0369A1',AIL:'#D97706',AIP:'#059669',STF:'#DC2626',MFI:'#0891B2',PRA:'#16A34A',OBR:'#7C3AED',OBX:'#0369A1',ORC:'#059669',SPM:'#D97706'};
 
 /* Clean descriptions — no file references */
 var MSG_DESCS={
@@ -301,7 +301,10 @@ var MSG_DESCS={
     SIU:'<strong>SIU S12 / S14 / S15</strong> &mdash; Appointment new, update, or cancel.<br><small style="color:var(--muted)">Segments: MSH &middot; SCH (appt time, duration, status, filler contact, entered-by) &middot; PID &middot; AIG (resource) &middot; PV1 (locations) &middot; AIL (facility) &middot; AIP (provider)</small>',
     MFN:'<strong>MFN M02</strong> &mdash; Provider / practitioner master file update.<br><small style="color:var(--muted)">Segments: MSH &middot; MFI &middot; STF (name, gender, DOB, status, department, service, phone, address) &middot; PRA</small>',
     DFT:'<strong>DFT P03</strong> &mdash; Financial / billing transaction.<br><small style="color:var(--muted)">Segments: MSH &middot; EVN &middot; PID (DOB 8-char, postal default 78701) &middot; PV1 (facility, providers) &middot; FT1 loop (date, type/code/qty/amount, ICD-9 + ICD-10 dual rows, discount DS extra row)</small>',
-    ORU:'<strong>ORU R01</strong> &mdash; Observation / lab result.<br><small style="color:var(--muted)">Segments: MSH &middot; PID &middot; OBR (ordered test, datetime) &middot; OBX (result value, units, reference range, abnormal flag, status)</small>'
+    ORU:'<strong>ORU R01</strong> &mdash; Observation / lab result.<br><small style="color:var(--muted)">Segments: MSH &middot; PID &middot; OBR (ordered test, datetime) &middot; OBX (result value, units, reference range, abnormal flag, status)</small>',
+    BAR:'<strong>BAR P01 / P05</strong> &mdash; Patient account / billing add or update.<br><small style="color:var(--muted)">Segments: MSH &middot; PID &middot; PV1 (class, facility, admit / discharge) &middot; IN1 (payer, policy, group, plan, guarantor)</small>',
+    ORM:'<strong>ORM O01</strong> &mdash; General order.<br><small style="color:var(--muted)">Segments: MSH &middot; PID &middot; ORC (control, placer / filler numbers, order time) &middot; OBR (ordered test)</small>',
+    OML:'<strong>OML O21</strong> &mdash; Laboratory order.<br><small style="color:var(--muted)">Segments: MSH &middot; PID &middot; ORC (priority, ordering provider) &middot; OBR (test, clinical info) &middot; SPM (specimen) &middot; charges loop (JSON / SQL output)</small>'
 };
 
 /* Field mappings per type — clean, no file refs */
@@ -450,6 +453,7 @@ var MSG_MAPS={
         {seg:'EVN',src:'Event/LastName',tgt:'EVN.5.2',rule:'if not empty'},
         {seg:'EVN',src:'Event/FirstName',tgt:'EVN.5.3',rule:'if not empty'},
         {seg:'EVN',src:'Event/MiddleName',tgt:'EVN.5.4',rule:'if not empty'},
+        {seg:'PID',src:'DemographicEntity/Patient/Account/AccountNumber',tgt:'PID.3.1',rule:'MRN / account (required)'},
         {seg:'PID',src:'DemographicEntity/Patient/Person/MedicalRecordNumber',tgt:'PID.3.1',rule:'MRN — Bug22 fix'},
         {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/LastName',tgt:'PID.5[0].1',rule:''},
         {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/FirstName',tgt:'PID.5[0].2',rule:''},
@@ -486,22 +490,103 @@ var MSG_MAPS={
         {seg:'MSH',src:'MessageHeader/SendingFacility',tgt:'MSH.4.1',rule:'if not empty'},
         {seg:'MSH',src:'MessageHeader/MessageType/Message',tgt:'MSH.9.1',rule:'ORU'},
         {seg:'MSH',src:'MessageHeader/MessageType/SubMessage',tgt:'MSH.9.2',rule:'R01'},
-        {seg:'MSH',src:'MessageHeader/MessageControlId',tgt:'MSH.10.1',rule:''},
+        {seg:'MSH',src:'MessageHeader/MessageControlId',tgt:'MSH.10.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/ProcessingId',tgt:'MSH.11.1',rule:'P / T / D'},
         {seg:'PID',src:'DemographicEntity/Patient/Person/MedicalRecordNumber',tgt:'PID.3.1',rule:'MRN — Bug22 fix'},
         {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/LastName',tgt:'PID.5.1',rule:''},
         {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/FirstName',tgt:'PID.5.2',rule:''},
         {seg:'PID',src:'DemographicEntity/Patient/Person/DateOfBirth',tgt:'PID.7.1',rule:'yyyyMMdd'},
-        {seg:'PID',src:'DemographicEntity/Patient/Person/Gender',tgt:'PID.8.1',rule:''},
-        {seg:'OBR',src:'Observation/OrderedTest/TestCode',tgt:'OBR.4.1',rule:''},
-        {seg:'OBR',src:'Observation/OrderedTest/TestName',tgt:'OBR.4.2',rule:''},
-        {seg:'OBR',src:'Observation/ObservationDateTime',tgt:'OBR.7.1',rule:'DateUtil'},
-        {seg:'OBX',src:'Observation/Result/ValueType',tgt:'OBX.2.1',rule:''},
-        {seg:'OBX',src:'Observation/Result/TestCode',tgt:'OBX.3.1',rule:''},
-        {seg:'OBX',src:'Observation/Result/ObservationValue',tgt:'OBX.5',rule:''},
-        {seg:'OBX',src:'Observation/Result/Units',tgt:'OBX.6.1',rule:''},
-        {seg:'OBX',src:'Observation/Result/ReferenceRange',tgt:'OBX.7',rule:''},
-        {seg:'OBX',src:'Observation/Result/AbnormalFlag',tgt:'OBX.8.1',rule:''},
-        {seg:'OBX',src:'Observation/Result/ObservationStatus',tgt:'OBX.11.1',rule:''}
+        {seg:'PID',src:'DemographicEntity/Patient/Person/Gender',tgt:'PID.8.1',rule:'M / F / U'},
+        {seg:'OBR',src:'Order/PlacerOrderNumber',tgt:'OBR.2.1',rule:'if not empty'},
+        {seg:'OBR',src:'Order/FillerOrderNumber',tgt:'OBR.3.1',rule:'if not empty'},
+        {seg:'OBR',src:'Order/OrderedTest/TestCode',tgt:'OBR.4.1',rule:''},
+        {seg:'OBR',src:'Order/OrderedTest/TestName',tgt:'OBR.4.2',rule:''},
+        {seg:'OBR',src:'Order/ObservationDateTime',tgt:'OBR.7.1',rule:'DateUtil'},
+        {seg:'OBX',src:'Observations/Observation[n]/ObservationIdentifier',tgt:'OBX[n].3.1',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/ObservationName',tgt:'OBX[n].3.2',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/ObservationValue',tgt:'OBX[n].5',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/Units',tgt:'OBX[n].6.1',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/ReferenceRange',tgt:'OBX[n].7',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/AbnormalFlags',tgt:'OBX[n].8',rule:'per result'},
+        {seg:'OBX',src:'Observations/Observation[n]/ObservationStatus',tgt:'OBX[n].11',rule:'F / P / C'},
+        {seg:'OBX',src:'Observations/Observation[n]/ObservationDateTime',tgt:'OBX[n].14',rule:'DateUtil'}
+    ],
+    BAR:[
+        {seg:'MSH',src:'MessageHeader/SendingApplication',tgt:'MSH.3.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/SendingFacility',tgt:'MSH.4.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/MessageType/Message',tgt:'MSH.9.1',rule:'BAR'},
+        {seg:'MSH',src:'MessageHeader/MessageType/SubMessage',tgt:'MSH.9.2',rule:'P01 / P05'},
+        {seg:'MSH',src:'MessageHeader/MessageControlId',tgt:'MSH.10.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/ProcessingId',tgt:'MSH.11.1',rule:'P / T / D'},
+        {seg:'PID',src:'DemographicEntity/Patient/Account/AccountNumber',tgt:'PID.3.1',rule:'MRN / account'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/MedicalRecordNumber',tgt:'PID.3.1',rule:'MRN (copied to account)'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/LastName',tgt:'PID.5.1',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/FirstName',tgt:'PID.5.2',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/MiddleName',tgt:'PID.5.3',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/DateOfBirth',tgt:'PID.7.1',rule:'yyyyMMdd'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/Gender',tgt:'PID.8.1',rule:'M / F / U'},
+        {seg:'PV1',src:'Visit/PatientClass',tgt:'PV1.2.1',rule:'I / O / E'},
+        {seg:'PV1',src:'Visit/AssignedFacility/FacilityCode',tgt:'PV1.3.1',rule:'else sending facility'},
+        {seg:'PV1',src:'Visit/AssignedFacility/FacilityName',tgt:'PV1.3.4',rule:'else sending facility'},
+        {seg:'PV1',src:'Visit/AdmitDateTime',tgt:'PV1.38',rule:'DateUtil'},
+        {seg:'PV1',src:'Visit/DischargeDateTime',tgt:'PV1.41',rule:'DateUtil'},
+        {seg:'IN1',src:'Insurance/InsuranceId',tgt:'IN1.2.1',rule:'policy / member id'},
+        {seg:'IN1',src:'Insurance/InsuranceName',tgt:'IN1.3.1',rule:'payer name'},
+        {seg:'IN1',src:'Insurance/GroupNumber',tgt:'IN1.7.1',rule:'if not empty'},
+        {seg:'IN1',src:'Insurance/PlanName',tgt:'IN1.26.1',rule:'if not empty'},
+        {seg:'GT1',src:'Guarantor/LastName',tgt:'IN1.15.1',rule:'else patient'},
+        {seg:'GT1',src:'Guarantor/FirstName',tgt:'IN1.15.2',rule:'else patient'}
+    ],
+    ORM:[
+        {seg:'MSH',src:'MessageHeader/SendingApplication',tgt:'MSH.3.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/SendingFacility',tgt:'MSH.4.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/MessageType/Message',tgt:'MSH.9.1',rule:'ORM'},
+        {seg:'MSH',src:'MessageHeader/MessageType/SubMessage',tgt:'MSH.9.2',rule:'O01'},
+        {seg:'MSH',src:'MessageHeader/MessageControlId',tgt:'MSH.10.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/ProcessingId',tgt:'MSH.11.1',rule:'P / T / D'},
+        {seg:'PID',src:'DemographicEntity/Patient/Account/AccountNumber',tgt:'PID.3.1',rule:'MRN / account'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/MedicalRecordNumber',tgt:'PID.3.1',rule:'MRN (copied to account)'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/LastName',tgt:'PID.5.1',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/FirstName',tgt:'PID.5.2',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/DateOfBirth',tgt:'PID.7.1',rule:'yyyyMMdd'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/Gender',tgt:'PID.8.1',rule:'M / F / U'},
+        {seg:'ORC',src:'Order/OrderId',tgt:'ORC.2.1',rule:'placer order no.'},
+        {seg:'ORC',src:'Order/FillerOrderNumber',tgt:'ORC.3.1',rule:'if not empty'},
+        {seg:'ORC',src:'Order/OrderStatus',tgt:'ORC.1.1',rule:'NW / CA / XO'},
+        {seg:'ORC',src:'Order/OrderDateTime',tgt:'ORC.10.1',rule:'DateUtil'},
+        {seg:'OBR',src:'Order/OrderedTest/TestCode',tgt:'OBR.4.1',rule:''},
+        {seg:'OBR',src:'Order/OrderedTest/TestName',tgt:'OBR.4.2',rule:''}
+    ],
+    OML:[
+        {seg:'MSH',src:'MessageHeader/SendingApplication',tgt:'MSH.3.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/SendingFacility',tgt:'MSH.4.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/MessageType/Message',tgt:'MSH.9.1',rule:'OML'},
+        {seg:'MSH',src:'MessageHeader/MessageType/SubMessage',tgt:'MSH.9.2',rule:'O21'},
+        {seg:'MSH',src:'MessageHeader/MessageControlId',tgt:'MSH.10.1',rule:'if not empty'},
+        {seg:'MSH',src:'MessageHeader/ProcessingId',tgt:'MSH.11.1',rule:'P / T / D'},
+        {seg:'PID',src:'DemographicEntity/Patient/Account/AccountNumber',tgt:'PID.3.1',rule:'MRN / account'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/MedicalRecordNumber',tgt:'PID.3.1',rule:'MRN (copied to account)'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/LastName',tgt:'PID.5.1',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/PersonName/FirstName',tgt:'PID.5.2',rule:''},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/DateOfBirth',tgt:'PID.7.1',rule:'yyyyMMdd'},
+        {seg:'PID',src:'DemographicEntity/Patient/Person/Gender',tgt:'PID.8.1',rule:'M / F / U'},
+        {seg:'ORC',src:'Order/OrderId',tgt:'ORC.2.1',rule:'placer order no.'},
+        {seg:'ORC',src:'Order/FillerOrderNumber',tgt:'ORC.3.1',rule:'if not empty'},
+        {seg:'ORC',src:'Order/Priority',tgt:'ORC.6.1',rule:'R / S'},
+        {seg:'ORC',src:'Order/OrderDateTime',tgt:'ORC.10.1',rule:'DateUtil'},
+        {seg:'ORC',src:'Order/OrderingProvider/ProviderCode',tgt:'ORC.13.1',rule:'also OBR.18'},
+        {seg:'ORC',src:'Order/OrderingProvider/LastName',tgt:'ORC.13.2',rule:''},
+        {seg:'ORC',src:'Order/OrderingProvider/FirstName',tgt:'ORC.13.3',rule:''},
+        {seg:'OBR',src:'Order/OrderedTest/TestCode',tgt:'OBR.4.1',rule:''},
+        {seg:'OBR',src:'Order/OrderedTest/TestName',tgt:'OBR.4.2',rule:''},
+        {seg:'OBR',src:'Order/ClinicalInfo',tgt:'OBR.12.1',rule:'if not empty'},
+        {seg:'SPM',src:'Specimen/SpecimenId',tgt:'SPM.2.1',rule:''},
+        {seg:'SPM',src:'Specimen/SpecimenType',tgt:'SPM.4.1',rule:''},
+        {seg:'SPM',src:'Specimen/CollectionDateTime',tgt:'SPM.15.1',rule:'also OBR.7'},
+        {seg:'FT1',src:'Billing[j]/TransactionCode',tgt:'FT1[i].7.1',rule:'JSON / SQL output only'},
+        {seg:'FT1',src:'Billing[j]/TransactionType',tgt:'FT1[i].6.1',rule:'JSON / SQL output only'},
+        {seg:'FT1',src:'Billing[j]/TransactionAmount',tgt:'FT1[i].11.1',rule:'JSON / SQL output only'},
+        {seg:'FT1',src:'Billing[j]/PostingDate',tgt:'FT1[i].4.1',rule:'JSON / SQL output only'}
     ]
 };
 
@@ -583,7 +668,10 @@ var TYPE_SEGS={
     SIU:['MSH','SCH','PID','AIG','PV1','AIL','AIP'],
     MFN:['MSH','MFI','STF','PRA'],
     DFT:['MSH','EVN','PID','PV1','FT1'],
-    ORU:['MSH','PID','OBR','OBX']
+    ORU:['MSH','PID','OBR','OBX'],
+    BAR:['MSH','PID','PV1','IN1','GT1'],
+    ORM:['MSH','PID','ORC','OBR'],
+    OML:['MSH','PID','ORC','OBR','SPM','FT1']
 };
 var activeSegFilter=null;
 function renderSegChips(){
@@ -660,7 +748,7 @@ function loadMsgTypeMappings(){
         var SEG_COL={MSH:'#0369A1',EVN:'#7C3AED',PID:'#059669',PV1:'#D97706',
             IN1:'#DC2626',IN2:'#B91C1C',GT1:'#0891B2',FT1:'#16A34A',
             SCH:'#7C3AED',AIG:'#0369A1',AIL:'#D97706',AIP:'#059669',
-            STF:'#DC2626',MFI:'#0891B2',PRA:'#16A34A',OBR:'#7C3AED',OBX:'#0369A1'};
+            STF:'#DC2626',MFI:'#0891B2',PRA:'#16A34A',OBR:'#7C3AED',OBX:'#0369A1',ORC:'#059669',SPM:'#D97706'};
         var html='';
         maps.forEach(function(r){
             var propm=rev?r.tgt:r.src;   // ProPM path — always locked
@@ -713,272 +801,34 @@ function updateClientPath(input){
 // Auto-fill "Your XML Node Path" column from uploaded/pasted XML or HL7 v2.
 // For XML: extracts real node paths from the DOM.
 // For HL7 v2: maps known segment fields (PID.3.1 → MedicalRecordNumber etc).
+/* Auto-map: fills "Your XML Path" from a pasted client sample. The matching rules run on the
+   server (POST /Transformation/AutoMap); this page only sends the sample and the visible rows.
+   Returns a Promise resolving to the server result ({ok, format, noMappingNeeded, filled, blank, error}). */
 function autoFillClientPaths(text){
-    if(!text||!text.trim()) return;
     var rows=document.querySelectorAll('#map-rows tr[data-propm]');
-    if(!rows||!rows.length) return;
-
-    if(text.trimStart().startsWith('<')){
-        // ── XML input: build tagName→fullPath map from client XML ──────────
-        var xmlDoc;
-        try{
-            xmlDoc=new DOMParser().parseFromString(text,'application/xml');
-            if(xmlDoc.querySelector('parsererror')) return;
-        }catch(e){return;}
-
-        // tagMap: lowercase tagName → path WITHOUT the root element
-        // GetValue(doc, path) starts at doc.Root, so paths must NOT include the root tag
-        // FIRST occurrence wins (shallowest / most-specific patient path beats repeats in Guarantor etc.)
-        var tagMap={};
-        var xmlRoot=xmlDoc.documentElement;
-        (function walk(node,path){
-            if(node.nodeType!==1) return;
-            // Skip the root element itself — start paths from its children
-            var p=path?path+'/'+node.tagName:(node===xmlRoot?'':node.tagName);
-            if(p && !tagMap[node.tagName.toLowerCase()]) tagMap[node.tagName.toLowerCase()]=p;
-            Array.from(node.children).forEach(function(c){walk(c,p);});
-        })(xmlRoot,'');
-
-        // ── Alias table: ProPM leaf (lowercase) → common vendor tag names ──
-        // Covers Epic, Cerner, Allscripts, athenahealth, generic flat XML
-        var xmlAliases={
-            'firstname':         ['givenname','given_name','fname','first','f_name','patientfirstname','firstnm','given'],
-            'lastname':          ['familyname','family_name','lname','last','surname','l_name','patientlastname','lastnm','family'],
-            'middlename':        ['middlename','middle','middleinitial','mi','middlenm'],
-            'dateofbirth':       ['dob','birthdate','birth_date','bdate','patientdob','birthdt','dateofbirth','birthDay'],
-            'gender':            ['sex','administrativesex','gender','patientgender','gendercode','sexcode'],
-            'medicalrecordnumber':['mrn','patientid','patient_id','patientidentifier','pid','memberid','record_id','recordnumber','patientmrn','mrnnumber'],
-            'streetaddress1':    ['street','address','addressline1','addr1','streetaddress','address1','street1','streetline1','streetaddress1'],
-            'streetaddress2':    ['address2','addressline2','addr2','street2','aptno','suite'],
-            'city':              ['city','municipality','town','cityname'],
-            'state':             ['state','region','province','statecode','st'],
-            'postalcode':        ['zip','zipcode','postalcode','postal_code','postcode','zip5','postcode'],
-            'country':           ['country','countrycode','nation'],
-            'number':            ['phone','phonenumber','homephone','phone1','tel','primaryphone','contactphone'],
-            'homephone':         ['homephone','phone','phonenumber','phone1','primaryphone','contactphone','tel'],
-            'workphone':         ['workphone','businessphone','officephone','phone2','worktel'],
-            'emailaddress':      ['email','emailaddress','email_address','emailaddr','emailadr'],
-            'sendingapplication':['sendingapp','sourceapp','sendingsystem','sourcesystem','fromapp'],
-            'sendingfacility':   ['sendingfacility','facility','sourcefacility','fromfacility','site'],
-            'receivingapplication':['receivingapp','targetapp','destination','toapp'],
-            'receivingfacility': ['receivingfacility','targetfacility','tofacility'],
-            'messagecontrolid':  ['messageid','controlid','msgid','messagectrlid'],
-            'versionid':         ['version','hl7version','versionid','ver'],
-            'accountnumber':     ['accountno','accountnumber','account','acctno','acct'],
-            'ssnumber':          ['ssn','socialsecurity','ssnnumber','ssnumber','ss_number','ssno','socialsecuritynumber'],
-            'ssnnumber':         ['ssn','socialsecurity','ssnumber','ss_number','ssno'],
-            'patientclass':      ['patientclass','class','visittype','encountertype'],
-            'attendingdoctor':   ['attendingdoctor','attending','physician','doctor','primarydoctor','provider'],
-            'suffix':            ['suffix','namesuffix','jr','sr'],
-            'prefix':            ['prefix','salutation','title','dr','mr','mrs'],
-            'race':              ['race','racecode'],
-            'county':            ['county','district'],
-            'maritalstatus':     ['maritalstatus','marital','civil','civilstatus']
-        };
-
+    if(!text||!text.trim()||!rows||!rows.length) return Promise.resolve({ok:false,error:'Nothing to map.'});
+    window._clientPathMap=window._clientPathMap||{};
+    var payload={sample:text,messageType:(typeof curType!=='undefined'?curType:''),rows:[]};
+    rows.forEach(function(row){
+        var t=row.querySelector('.tf-tgt');
+        payload.rows.push({propmPath:row.dataset.propm,hl7Target:t?t.textContent.trim():''});
+    });
+    var tokEl=document.querySelector('input[name="__RequestVerificationToken"]');
+    return fetch('/Transformation/AutoMap',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','RequestVerificationToken':tokEl?tokEl.value:''},
+        body:JSON.stringify(payload)
+    }).then(function(r){return r.json();}).then(function(res){
+        if(!res||!res.ok||res.noMappingNeeded) return res||{ok:false};
+        var paths=res.paths||{};
         rows.forEach(function(row){
-            var inp=row.querySelector('.tf-client-input');
-            if(!inp) return;
-            var propm=row.dataset.propm;
-
-            // Loop paths (contain [n]) — use ProPM path directly as client path pattern
-            if(propm.indexOf('[n]')!==-1||propm.indexOf('[j]')!==-1||propm.indexOf('[i]')!==-1){
-                inp.value=propm;
-                window._clientPathMap[propm]=propm;
-                return;
-            }
-
-            // Non-loop: try each part of ProPM path as tag name, most-specific first
-            var parts=propm.split('/');
-            var leaf=parts[parts.length-1].toLowerCase();
-            var match=null;
-
-            // 1) Exact tag name match on any ProPM path part
-            for(var i=parts.length-1;i>=0;i--){
-                if(tagMap[parts[i].toLowerCase()]){match=tagMap[parts[i].toLowerCase()];break;}
-            }
-            // 2) Alias lookup: does client XML have a known alias for this ProPM leaf?
-            if(!match){
-                var alts=xmlAliases[leaf]||[];
-                for(var a=0;a<alts.length;a++){
-                    if(tagMap[alts[a]]){match=tagMap[alts[a]];break;}
-                }
-            }
-            // 3) Substring fuzzy: client tag contains leaf or leaf contains client tag
-            if(!match){
-                var keys=Object.keys(tagMap);
-                for(var k=0;k<keys.length;k++){
-                    if(keys[k].indexOf(leaf)!==-1||leaf.indexOf(keys[k])!==-1){
-                        match=tagMap[keys[k]];break;
-                    }
-                }
-            }
-            if(match){
-                inp.value=match;
-                window._clientPathMap[propm]=match;
-            }
+            var inp=row.querySelector('.tf-client-input'); if(!inp) return;
+            var v=paths[row.dataset.propm]||'';
+            inp.value=v;
+            if(v) window._clientPathMap[row.dataset.propm]=v; else delete window._clientPathMap[row.dataset.propm];
         });
-
-    } else if(text.trimStart().startsWith('MSH')){
-        // ── HL7 v2 input: map segment.field → ProPM path ──────────────────
-        // Build a lookup: segment name → field count (so we know the segment exists)
-        // Also track non-empty fields for precise matching.
-        var segData={};   // "MSH.3" → true (non-empty)
-        var segExists={}; // "MSH" → true (segment present, even if some fields empty)
-        var lines=text.split(/\r?\n/);
-        lines.forEach(function(line){
-            if(!line.trim()) return;
-            var seg=line.substring(0,3);
-            var fields=line.split('|');
-            var offset=(seg==='MSH')?1:0;  // MSH.1=field sep so fields shift
-            segExists[seg]=true;
-            for(var f=1;f<fields.length;f++){
-                // Mark all field positions present (even empty) so we can suggest the ref
-                segData[seg+'.'+(f+offset)]=true;
-            }
-        });
-
-        // ProPM-to-HL7-ref table (ProPM leaf → HL7 field ref to use as client path)
-        var propm2hl7={
-            // MSH — message header
-            'SendingApplication':'MSH.3','SendingFacility':'MSH.4',
-            'ReceivingApplication':'MSH.5','ReceivingFacility':'MSH.6',
-            'DateTimeofMessage':'MSH.7','DateTime':'MSH.7',
-            'Message':'MSH.9','SubMessage':'MSH.9','MessageType':'MSH.9',
-            'MessageControlId':'MSH.10','ProcessingId':'MSH.11',
-            'VersionId':'MSH.12',
-            // PID — patient demographics
-            'MedicalRecordNumber':'PID.3',
-            'LastName':'PID.5','FirstName':'PID.5','MiddleName':'PID.5',
-            'suffix':'PID.5','Prefix':'PID.5','Degree':'PID.5',
-            'DateOfBirth':'PID.7','Gender':'PID.8','Sex':'PID.8',
-            'StreetAddress1':'PID.11','City':'PID.11','State':'PID.11',
-            'PostalCode':'PID.11','Country':'PID.11','County':'PID.11',
-            'Number':'PID.13','HomePhone':'PID.13','WorkPhone':'PID.14',
-            'EmailAddress':'PID.13','MaritalStatus':'PID.16',
-            'AccountNumber':'PID.18','SSNumber':'PID.19','SSN':'PID.19',
-            'EthnicityCode':'PID.22','EthnicityDesc':'PID.22',
-            // PV1 — visit
-            'PatientClass':'PV1.2','AssignedPatientLocation':'PV1.3',
-            'AttendingDoctor':'PV1.7','ReferringDoctor':'PV1.8',
-            'PCPCode':'PV1.9','AdmitDateTime':'PV1.44',
-            // EVN
-            'EventDateTime':'EVN.2',
-            // Insurance IN1
-            'PlanType':'IN1.15','DateofBirth':'IN1.26',
-            'BillingStatus':'IN1.22','InsuredsSSNumber':'IN2.2',
-            // Guarantor GT1
-            'GuarantorCode':'GT1.2'
-        };
-
-        rows.forEach(function(row){
-            var inp=row.querySelector('.tf-client-input');
-            if(!inp) return;
-            var propm=row.dataset.propm;
-            // 1) The row's own standard HL7 field (e.g. SCH.1.1, AIP.3.2) is the right default for ANY message type.
-            //    It lives in the target cell, or in the path cell when the direction is reversed.
-            var tgtEl=row.querySelector('.tf-tgt');
-            var cand=[tgtEl?tgtEl.textContent.trim():'', propm];
-            var own=null;
-            for(var ci=0;ci<cand.length&&!own;ci++){
-                var mm=/^([A-Z][A-Z0-9]{2})(?:\[[^\]]*\])?\.(\d+(?:\.\d+)?)$/.exec(cand[ci]);
-                if(mm && segExists[mm[1]]) own=mm[1]+'.'+mm[2];
-            }
-            if(own){
-                inp.value=own;
-                window._clientPathMap[propm]=own;
-                return;
-            }
-            var leaf=propm.split('/').pop().replace(/\[.*?\]/g,'');
-            var ref=propm2hl7[leaf];
-            // Fill if: exact field has non-empty value OR the segment exists (empty field still mappable)
-            if(ref){
-                var seg=ref.split('.')[0];
-                // Rows under Guarantor / Insurance / NextOfKin may only map from their own segments.
-                // Without this, GT1/IN1 rows were filled with PID fields (same leaf name, e.g. DateOfBirth).
-                var ctxSegs=null;
-                if(/guarantor/i.test(propm)) ctxSegs=['GT1'];
-                else if(/insurance|insured/i.test(propm)) ctxSegs=['IN1','IN2','IN3'];
-                else if(/nextofkin|nk1/i.test(propm)) ctxSegs=['NK1'];
-                if(ctxSegs && ctxSegs.indexOf(seg)===-1) return;
-                if(segData[ref]||segExists[seg]){
-                    inp.value=ref;
-                    window._clientPathMap[propm]=ref;
-                }
-            }
-        });
-
-    } else {
-        // ── JSON input: build key→jsonPath map by walking object ───────────
-        var jsonObj=null;
-        try{ jsonObj=JSON.parse(text); }catch(e){ return; }
-        if(!jsonObj||typeof jsonObj!=='object') return;
-
-        // Build flat map: key.toLowerCase() → dot-path  e.g. "patient.name.first" → "patient.name.first"
-        var jsonMap={};
-        (function walkJson(obj,path){
-            if(!obj||typeof obj!=='object') return;
-            if(Array.isArray(obj)){
-                if(obj.length>0) walkJson(obj[0],path+'[0]');
-                return;
-            }
-            Object.keys(obj).forEach(function(k){
-                var p=path?path+'.'+k:k;
-                jsonMap[k.toLowerCase()]=p;
-                if(obj[k]&&typeof obj[k]==='object') walkJson(obj[k],p);
-            });
-        })(jsonObj,'');
-
-        // Same alias table as XML
-        var jsonAliases={
-            'firstname':['givenname','given_name','fname','first','f_name','given'],
-            'lastname':['familyname','family_name','lname','last','surname','family'],
-            'middlename':['middlename','middle','mi'],
-            'dateofbirth':['dob','birthdate','birth_date','bdate','birthdt'],
-            'gender':['sex','administrativesex','gender','patientgender'],
-            'medicalrecordnumber':['mrn','patientid','patient_id','memberid','record_id','id','pid'],
-            'streetaddress1':['street','address','addressline1','addr','addr1','address1','line1'],
-            'city':['city','municipality','town'],
-            'state':['state','region','province'],
-            'postalcode':['zip','zipcode','postalcode','postal_code','postcode'],
-            'homephone':['homephone','phone','phonenumber','phone1','primaryphone','tel'],
-            'workphone':['workphone','businessphone','officephone','phone2'],
-            'emailaddress':['email','emailaddress','email_address'],
-            'accountnumber':['accountno','accountnumber','account','acctno'],
-            'ssnumber':['ssn','socialsecurity','ssnnumber','ss_number','ssno'],
-            'ssnnumber':['ssn','socialsecurity','ssnumber','ss_number'],
-            'attendingdoctor':['attendingdoctor','attending','physician','doctor','provider']
-        };
-
-        rows.forEach(function(row){
-            var inp=row.querySelector('.tf-client-input');
-            if(!inp) return;
-            var propm=row.dataset.propm;
-            if(propm.indexOf('[n]')!==-1||propm.indexOf('[j]')!==-1){
-                inp.value=propm; window._clientPathMap[propm]=propm; return;
-            }
-            var parts=propm.split('/');
-            var leaf=parts[parts.length-1].toLowerCase();
-            var match=null;
-            // 1) exact key match
-            for(var i=parts.length-1;i>=0;i--){
-                if(jsonMap[parts[i].toLowerCase()]){match=jsonMap[parts[i].toLowerCase()];break;}
-            }
-            // 2) alias
-            if(!match){
-                var alts=jsonAliases[leaf]||[];
-                for(var a=0;a<alts.length;a++){if(jsonMap[alts[a]]){match=jsonMap[alts[a]];break;}}
-            }
-            // 3) fuzzy
-            if(!match){
-                var keys=Object.keys(jsonMap);
-                for(var k=0;k<keys.length;k++){
-                    if(keys[k].indexOf(leaf)!==-1||leaf.indexOf(keys[k])!==-1){match=jsonMap[keys[k]];break;}
-                }
-            }
-            if(match){ inp.value=match; window._clientPathMap[propm]=match; }
-        });
-    }
+        return res;
+    }).catch(function(e){ return {ok:false,error:'Network error: '+e.message}; });
 }
 function addMapping(){var list=document.getElementById('mapping-list');if(!list)return;var row=document.createElement('div');row.className='ch-mrow';row.innerHTML='<input type="text" class="mono-in" placeholder="XML source path"/><span style="color:var(--orange);font-weight:700;text-align:center">&rarr;</span><input type="text" placeholder="HL7/FHIR target" class="mono-in"/><input type="text" placeholder="Transform rule" style="font-size:.73rem"/><button type="button" class="ch-btn-del" onclick="this.closest(\'.ch-mrow\').remove();updCnt()">&times;</button>';list.appendChild(row);updCnt();}
 function updCnt(){var c=document.getElementById('mapping-list'),b=document.getElementById('mapping-count');if(c&&b)b.textContent=c.querySelectorAll('.ch-mrow').length+' rows';}

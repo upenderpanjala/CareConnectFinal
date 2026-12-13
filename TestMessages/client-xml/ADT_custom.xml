@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<epic:PatientUpdate xmlns:epic="urn:epic:interconnect">
+  <epic:Header><epic:SourceSystem>EPIC</epic:SourceSystem><epic:Facility>MEMORIAL</epic:Facility><epic:MessageId>EP-1001</epic:MessageId><epic:Event>A08</epic:Event></epic:Header>
+  <epic:Patient>
+    <epic:MRN>MRN987654</epic:MRN>
+    <epic:Name><epic:Family>PATEL</epic:Family><epic:Given>RAHUL</epic:Given><epic:Middle>K</epic:Middle></epic:Name>
+    <epic:BirthDate>19880315</epic:BirthDate><epic:Sex>M</epic:Sex>
+    <epic:Address><epic:Line1>123 MAIN ST</epic:Line1><epic:City>ALBANY</epic:City><epic:State>NY</epic:State><epic:Zip>12203</epic:Zip></epic:Address>
+    <epic:HomePhone>5185550199</epic:HomePhone><epic:Email>rahul@example.com</epic:Email>
+  </epic:Patient>
+  <epic:Coverages>
+    <epic:Coverage><epic:PayerId>BCBS01</epic:PayerId><epic:PayerName>BLUE CROSS</epic:PayerName></epic:Coverage>
+    <epic:Coverage><epic:PayerId>AET02</epic:PayerId><epic:PayerName>AETNA</epic:PayerName></epic:Coverage>
+  </epic:Coverages>
+  <epic:Guarantor><epic:Family>PATEL</epic:Family><epic:Given>PRIYA</epic:Given></epic:Guarantor>
+</epic:PatientUpdate>

@@ -196,21 +196,28 @@ function triggerMapFromInput() {
     var ta = document.getElementById('tf-input');
     var text = ta ? ta.value.trim() : '';
     if (!text) {
-        showToast('⚠ Paste a message first, then click Map.', 'error');
+        showToast('\u26A0 Paste a message first, then click Map.', 'error');
         return;
     }
-    if (isHl7V2Xml(text)) {
-        // HL7 v2 XML is read by the engine itself (converted to HL7 v2 on the server),
-        // so it needs no client paths, whatever root element or layout the client uses.
-        showToast('\u2713 HL7 v2 XML detected \u2014 no mapping needed. Click Run on Channel.', 'ok');
+    if (typeof autoFillClientPaths !== 'function') {
+        showToast('\u26A0 Auto-fill not available \u2014 load a channel first.', 'error');
         return;
     }
-    if (typeof autoFillClientPaths === 'function') {
-        autoFillClientPaths(text);
-        showToast('✓ Mappings auto-filled from pasted message.', 'ok');
-    } else {
-        showToast('⚠ Auto-fill not available — load a channel first.', 'error');
-    }
+    var btn = document.getElementById('btn-map');
+    if (btn) btn.disabled = true;
+    Promise.resolve(autoFillClientPaths(text)).then(function (res) {
+        if (btn) btn.disabled = false;
+        if (!res || !res.ok) {
+            showToast('\u2717 ' + ((res && res.error) || 'Could not map this sample.'), 'error');
+        } else if (res.noMappingNeeded) {
+            showToast('\u2713 ' + (res.format === 'HL7v2' ? 'HL7 v2' : 'HL7 v2 XML') +
+                      ' detected \u2014 no mapping needed. Click Run on Channel.', 'ok');
+        } else {
+            showToast('\u2713 Mapped ' + res.filled + ' field(s)' +
+                      (res.blank ? ' \u00B7 ' + res.blank + ' not in this sample (optional)' : '') +
+                      '. Check the paths, then Save Mappings.', 'ok');
+        }
+    });
 }
 
 /* ── loadSampleInput uses tf-input ──────────────────────── */
@@ -540,7 +547,11 @@ function getCurrentMappings() {
             var inp = td.querySelector('input');
             return inp ? inp.value.trim() : td.textContent.trim();
         }
-        maps.push({ sourceField: cellVal(cells[0]), targetField: cellVal(cells[2]), transformRule: cellVal(cells[3]), sortOrder: i });
+        // Saved per channel and applied by the engine to every inbound file:
+        // sourceField = client path, targetField = ProPM path (the row's key), transformRule = rule text.
+        var propm = tr.dataset && tr.dataset.propm ? tr.dataset.propm : cellVal(cells[1]);
+        var rule  = cells.length > 4 ? cellVal(cells[4]) : cellVal(cells[3]);
+        maps.push({ sourceField: cellVal(cells[0]), targetField: propm, transformRule: rule, sortOrder: i });
     });
     return maps;
 }
@@ -889,10 +900,9 @@ function getCleanClientMappings() {
     var clean = {};
     Object.keys(raw).forEach(function(k) {
         var v = raw[k];
-        // Skip loop-path placeholders ([n], [j]) or ellipsis placeholders (...)
         if (!v || !v.trim()) return;
-        // Numeric indexes like PersonPhoneNumber[1] are valid; only non-numeric placeholders ([n], [j]) are skipped
-        if (/\[(?!\d+\])[^\]]*\]/.test(v) || /\[(?!\d+\])[^\]]*\]/.test(k)) return;
+        // Loop markers ([n], [j], [i]) are kept: the server carries every repetition
+        // (insurance, charges, results). Only ellipsis placeholders are skipped.
         if (v.includes('...') || k.includes('...')) return;
         // Skip HL7 segment.field refs like PID.5, MSH.3 — they are not XML paths
         if (/^[A-Z]{2,3}\.\d+/.test(v.trim())) return;

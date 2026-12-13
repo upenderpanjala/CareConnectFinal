@@ -1,0 +1,7 @@
+<cerner:Registration xmlns:cerner="urn:cerner:millennium">
+  <cerner:Envelope><cerner:SendingApp>MILLENNIUM</cerner:SendingApp><cerner:ControlId>CR-8</cerner:ControlId><cerner:EventType>A04</cerner:EventType></cerner:Envelope>
+  <cerner:Person><cerner:PersonId>MRN-77</cerner:PersonId><cerner:NameLast>KHAN</cerner:NameLast><cerner:NameFirst>ALI</cerner:NameFirst><cerner:BirthDt>19811111</cerner:BirthDt><cerner:Gender>M</cerner:Gender>
+    <cerner:Addresses><cerner:Address><cerner:Street1>5 ELM</cerner:Street1><cerner:City>TROY</cerner:City><cerner:State>NY</cerner:State><cerner:PostalCode>12180</cerner:PostalCode></cerner:Address></cerner:Addresses>
+  </cerner:Person>
+  <cerner:Encounter><cerner:EncounterClass>O</cerner:EncounterClass><cerner:AttendingPhysician><cerner:Npi>999</cerner:Npi><cerner:LastName>LEE</cerner:LastName><cerner:FirstName>MAY</cerner:FirstName></cerner:AttendingPhysician></cerner:Encounter>
+</cerner:Registration>

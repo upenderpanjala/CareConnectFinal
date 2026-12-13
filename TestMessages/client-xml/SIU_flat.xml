@@ -1,0 +1,5 @@
+<appointment_feed>
+  <msg_type>SIU</msg_type><event_code>S14</event_code><control_id>X1</control_id>
+  <appointment_id>A-9</appointment_id><appointment_start>20270101090000</appointment_start><duration_minutes>15</duration_minutes>
+  <patient_mrn>M-1</patient_mrn><patient_last_name>DOE</patient_last_name><patient_first_name>JANE</patient_first_name><patient_dob>19900101</patient_dob><patient_sex>F</patient_sex>
+</appointment_feed>

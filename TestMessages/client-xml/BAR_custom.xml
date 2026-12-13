@@ -1,0 +1,6 @@
+<AccountUpdate><Source>MEDITECH</Source><MsgId>BA-3</MsgId>
+  <Patient><AccountNumber>ACC555</AccountNumber><Last>PATEL</Last><First>RAHUL</First><DOB>19880315</DOB><Sex>M</Sex></Patient>
+  <Encounter><EncounterClass>I</EncounterClass><FacilityId>MEM</FacilityId><AdmissionDate>20261201</AdmissionDate><DischargeDate>20261205</DischargeDate></Encounter>
+  <Policy><PolicyNumber>POL123</PolicyNumber><CarrierName>UNITED</CarrierName><GroupNo>G77</GroupNo><Plan>PPO GOLD</Plan></Policy>
+  <ResponsibleParty><LastName>PATEL</LastName><FirstName>PRIYA</FirstName></ResponsibleParty>
+</AccountUpdate>

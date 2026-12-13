@@ -1,0 +1,10 @@
+<LabReport xmlns="urn:vendor:lab">
+  <Header><SendingSystem>LABSYS</SendingSystem><MessageId>LR-900</MessageId></Header>
+  <Patient><MRN>MRN987654</MRN><LastName>PATEL</LastName><FirstName>RAHUL</FirstName><DOB>19880315</DOB><Sex>M</Sex></Patient>
+  <Order><OrderNumber>ORD-1</OrderNumber><AccessionNumber>ACC-77</AccessionNumber><TestCode>80053</TestCode><TestName>CMP</TestName><ObservationDate>20261212080000</ObservationDate></Order>
+  <Results>
+    <Result><Code>2345-7</Code><Name>Glucose</Name><Value>98</Value><Unit>mg/dL</Unit><Range>70-99</Range><Flag>N</Flag><ResultStatus>F</ResultStatus></Result>
+    <Result><Code>2160-0</Code><Name>Creatinine</Name><Value>1.4</Value><Unit>mg/dL</Unit><Range>0.6-1.2</Range><Flag>H</Flag><ResultStatus>F</ResultStatus></Result>
+    <Result><Code>3094-0</Code><Name>BUN</Name><Value>18</Value><Unit>mg/dL</Unit><Range>7-20</Range><Flag>N</Flag><ResultStatus>F</ResultStatus></Result>
+  </Results>
+</LabReport>
