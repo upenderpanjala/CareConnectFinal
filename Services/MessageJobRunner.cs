@@ -477,7 +477,19 @@ namespace CareConnect.Services
                     var runner = scope.ServiceProvider.GetRequiredService<MessageJobRunner>();
                     var now = DateTime.Now;
                     var due = await db.MessageJobs.Where(j => j.IsEnabled && j.NextRunAt != null && j.NextRunAt <= now).ToListAsync(ct);
-                    foreach (var j in due) { if (ct.IsCancellationRequested) break; await runner.RunAsync(db, j, "Schedule", ct); }
+                    foreach (var j in due)
+                    {
+                        if (ct.IsCancellationRequested) break;
+                        // With two servers on one database, both see the same due job. Whoever moves NextRunAt
+                        // forward first owns this run; the other gets 0 rows updated and skips it.
+                        var expected = j.NextRunAt;
+                        var next = MessageJobRunner.ComputeNext(j, DateTime.Now);
+                        var claimed = await db.MessageJobs
+                            .Where(x => x.Id == j.Id && x.NextRunAt == expected)
+                            .ExecuteUpdateAsync(set => set.SetProperty(x => x.NextRunAt, (DateTime?)next), ct);
+                        if (claimed == 0) continue;
+                        await runner.RunAsync(db, j, "Schedule", ct);
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "MessageJobWorker sweep failed."); }
                 try { await Task.Delay(TimeSpan.FromSeconds(30), ct); } catch (OperationCanceledException) { }

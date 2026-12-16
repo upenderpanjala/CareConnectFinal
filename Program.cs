@@ -102,7 +102,19 @@ builder.Services.Configure<CareConnect.Models.InboundStorageOptions>(
 // ── Transport workers ──────────────────────────────────────────────────────
 // FolderTransportWorker: polls InboundFolderPath on channels whose
 // SourceProtocol == FolderWatch.  Switch a channel to MLLP + port to go live.
-builder.Services.AddDataProtection();
+// Data Protection encrypts saved secrets (job and channel passwords) and sign-in cookies.
+// Single server: nothing to configure. Two or more servers: point every server at the same shared folder
+// (DataProtection:KeyPath) and give them the same DataProtection:ApplicationName, or a secret saved on one
+// server cannot be read on the other. Only set these on a fresh install, or re-enter the saved secrets afterwards.
+var dpBuilder = builder.Services.AddDataProtection();
+var dpKeyPath = builder.Configuration["DataProtection:KeyPath"];
+var dpAppName = builder.Configuration["DataProtection:ApplicationName"];
+if (!string.IsNullOrWhiteSpace(dpAppName)) dpBuilder.SetApplicationName(dpAppName.Trim());
+if (!string.IsNullOrWhiteSpace(dpKeyPath)) dpBuilder.PersistKeysToFileSystem(new DirectoryInfo(dpKeyPath.Trim()));
+
+// Health checks for load balancers and monitors: /health/live (process is up), /health/ready (database reachable).
+builder.Services.AddHealthChecks()
+    .AddCheck<CareConnect.Services.DatabaseHealthCheck>("database", tags: new[] { "ready" });
 builder.Services.AddSingleton<SecretProtector>();   // encrypts SFTP / certificate passwords at rest
 builder.Services.AddHostedService<FolderTransportWorker>();
 // InboundHttpWorker: DEF-20 — listens on the SourcePort of every Active
@@ -272,6 +284,10 @@ app.MapControllerRoute(
 
 // Map [ApiController] attribute-routed controllers (e.g. /api/inbound/*)
 app.MapControllers();
+
+// Anonymous on purpose (load balancers cannot sign in). They return only "Healthy" / "Unhealthy", never details.
+app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") }).AllowAnonymous();
 
 
 app.Run();

@@ -130,3 +130,9 @@ CareConnect/
 - **Field mappings**: PID.3.1 → Patient.identifier, PID.5 → name, PID.7 → birthDate, PID.8 → gender
 - **Routing rules**: ADT → FHIR Server, ORU → FHIR Server, default → Audit DB
 - **Message logs**: 80 sample messages with mixed statuses
+
+## Testing, availability and load
+
+- Automated tests: `dotnet test CareConnect.Tests`
+- Health checks, two-server layout and load test: see `docs/HIGH-AVAILABILITY.md`
+- Draft the Message Builder fields from a sample: Message Builder, "Draft from a sample"

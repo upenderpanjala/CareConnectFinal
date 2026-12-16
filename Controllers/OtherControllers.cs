@@ -1641,6 +1641,8 @@ namespace CareConnect.Controllers
     //   GET  /MessageBuilder/Template/{id} → load a template by ID
     // ══════════════════════════════════════════════════════════════════════════
     // AUTHZ-03: ReadOnly users must not access Message Builder or save schemas
+    public class DraftSampleVm { public string? Sample { get; set; } }
+
     [Authorize(Roles = "SuperAdmin,ClientAdmin,ChannelManager")]
     public class MessageBuilderController : Controller
     {
@@ -1659,6 +1661,24 @@ namespace CareConnect.Controllers
             // The Windows-login option is a testing shortcut; show it only when an admin has switched it on.
             ViewBag.AllowIntegratedDb = _cfg.GetValue<bool>("Security:AllowIntegratedDbAuth");
             return View();
+        }
+
+        // POST /MessageBuilder/DraftFromSample
+        // Drafts the fields (name, type, DB column) from a client's sample: HL7 v2 message, JSON record or CSV file.
+        // Rule based and local: the sample is read, answered and forgotten. Nothing is stored or sent elsewhere.
+        [HttpPost, ValidateAntiForgeryToken]
+        public IActionResult DraftFromSample([FromBody] DraftSampleVm? vm)
+        {
+            var text = vm?.Sample;
+            if (string.IsNullOrWhiteSpace(text)) return Json(new { ok = false, message = "Paste a sample first." });
+            if (text.Length > 200_000) return Json(new { ok = false, message = "The sample is too large (limit 200 KB). Paste the first few records." });
+            var r = SchemaDrafter.Draft(text);
+            if (r.Fields.Count == 0) return Json(new { ok = false, message = r.Notes.FirstOrDefault() ?? "No fields could be found in that sample." });
+            return Json(new
+            {
+                ok = true, format = r.Format, notes = r.Notes,
+                fields = r.Fields.Select(f => new { name = f.Name, type = f.Type, sample = f.Sample, dbCol = f.DbCol, required = f.Required })
+            });
         }
 
         // POST /MessageBuilder/Build

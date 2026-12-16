@@ -833,6 +833,34 @@ function importModelFromJson(text) {
     toast('Imported ' + list.length + ' fields from the sample', 'ok');
     return true;
 }
+function toggleDraftPanel() {
+    var p = document.getElementById('mb-draft-panel');
+    if (p) p.style.display = (p.style.display === 'none' || !p.style.display) ? 'block' : 'none';
+}
+async function draftFromSample() {
+    var st = document.getElementById('mb-draft-status'), nt = document.getElementById('mb-draft-notes');
+    var sample = document.getElementById('mb-draft-sample').value;
+    nt.textContent = '';
+    if (!sample.trim()) { st.style.color = '#c0392b'; st.textContent = 'Paste a sample first.'; return; }
+    if (fields.length && !confirm('Replace the ' + fields.length + ' field(s) already in the builder with the drafted ones?')) return;
+    st.style.color = 'var(--blue)'; st.textContent = 'Drafting...';
+    var token = (document.querySelector('[name="__RequestVerificationToken"]') || {}).value || '';
+    try {
+        var resp = await fetch('/MessageBuilder/DraftFromSample', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
+            body: JSON.stringify({ sample: sample })
+        });
+        if (!resp.ok) { st.style.color = '#c0392b'; st.textContent = resp.status === 400 ? 'The request was rejected. Reload the page and try again.' : 'Could not draft (HTTP ' + resp.status + ').'; return; }
+        var r = await resp.json();
+        if (!r.ok) { st.style.color = '#c0392b'; st.textContent = r.message || 'Could not draft.'; return; }
+        fields = [];
+        r.fields.forEach(function (f) { addFieldData(f.name, f.type, f.sample, f.dbCol, '', f.required); });
+        renderFields(); refreshPayload(); renderMappingReview();
+        st.style.color = '#1a8754'; st.textContent = 'Drafted ' + r.fields.length + ' fields from the ' + r.format.toUpperCase() + ' sample. Please review them.';
+        nt.textContent = (r.notes || []).join(' ');
+    } catch (e) { st.style.color = '#c0392b'; st.textContent = 'Request failed.'; }
+}
 function toggleImportPanel() {
     var p = document.getElementById('mb-import-panel');
     if (p) p.style.display = (p.style.display === 'none' || !p.style.display) ? 'block' : 'none';
