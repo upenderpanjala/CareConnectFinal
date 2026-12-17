@@ -136,3 +136,9 @@ CareConnect/
 - Automated tests: `dotnet test CareConnect.Tests`
 - Health checks, two-server layout and load test: see `docs/HIGH-AVAILABILITY.md`
 - Draft the Message Builder fields from a sample: Message Builder, "Draft from a sample"
+
+### Mapping designer and delivery proof
+
+- Field mappings saved in the Transformation designer are applied to **JSON and FHIR R4** output of **HL7 v2** input. Source = HL7 path (`PID.5.1`), target = a path in the output (`patient.name[0].family`), rule = `YYYYMMDD→YYYY-MM-DD`, `M→male, F→female`, `trim`, `upper`, `lower` or `default=text`. A mapping that cannot be applied is listed in the message's mapping notes and never blocks the message. XML, SQL and HL7 v2 output are not changed by mappings.
+- `dotnet test CareConnect.Tests` runs the mapping tests and the golden-file tests over every sample in `Samples/HL7`. The first run writes `CareConnect.Tests/Golden/*.txt`; review and commit them. Set `UPDATE_GOLDEN=1` to accept intended changes.
+- `scripts/Test-Delivery-EndToEnd.ps1` sends every sample through a live channel to the built-in echo receiver and checks the ACK and what arrived.

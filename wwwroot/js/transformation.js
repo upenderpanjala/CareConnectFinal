@@ -541,7 +541,7 @@ function getCurrentMappings() {
         var inputs = tr.querySelectorAll('input[type="text"],td');
         // Table rows: src cell, arrow cell, tgt cell, rule cell
         var cells = tr.querySelectorAll('td');
-        if (cells.length < 4) return;
+        if (cells.length < 5) return;   // client path, ProPM path, segment badge, target, rule
         // Get input values where available, else cell text
         function cellVal(td) {
             var inp = td.querySelector('input');

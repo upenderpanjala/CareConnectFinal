@@ -8,6 +8,10 @@
     <UserSecretsId>careconnect-secrets</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="CareConnect.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The test project lives in a sub-folder: keep its files out of the web app build -->
     <Compile Remove="CareConnect.Tests\**" />
     <Content Remove="CareConnect.Tests\**" />

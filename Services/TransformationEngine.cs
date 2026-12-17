@@ -3473,6 +3473,7 @@ WHEN NOT MATCHED THEN
                 }
 
                 bool isHl7v2 = trimmedRaw.Length >= 3 && trimmedRaw[..3] == "MSH";
+                string? originalHl7 = isHl7v2 ? trimmedRaw : null;   // kept so the channel's field mappings can read PID.5.1 etc.
                 if (isHl7v2)
                     rawXml = Hl7Processor.Hl7v2ToXml(rawXml);
 
@@ -3691,6 +3692,20 @@ WHEN NOT MATCHED THEN
 
                 result.Success     = true;
                 result.OutputFormat= outputFormat;
+
+                // Field mappings saved in the Transformation designer: applied to JSON and FHIR R4 output.
+                // A mapping that cannot be applied is reported in MappingNotes and never stops the message.
+                if (channelId > 0 && originalHl7 != null && channel.FieldMappings.Count > 0
+                    && (outputFormat == "JSON" || outputFormat == "FHIRR4"))
+                {
+                    result.Output = MappingOverlay.Apply(result.Output ?? "", originalHl7,
+                                        channel.FieldMappings.OrderBy(f => f.SortOrder), out var mapNotes);
+                    if (mapNotes.Count > 0)
+                    {
+                        result.MappingNotes = string.Join(" ", mapNotes);
+                        _log.LogWarning("Channel {Id}: {Notes}", channelId, result.MappingNotes);
+                    }
+                }
 
                 // TRF-06 / TRF-08: Post-process HL7 v2 output:
                 //   TRF-08: Normalize line endings to CR-only (\r) — HL7 v2 §2.6 segment separator is 0x0D.
@@ -4115,5 +4130,7 @@ WHEN NOT MATCHED THEN
         public string? Ack                 { get; set; }
         // DEF-16: Outbound delivery status
         public string? DeliveryStatus      { get; set; }
+        // Field mappings that could not be applied (bad path, bad rule, date that did not match). Empty when all applied.
+        public string? MappingNotes        { get; set; }
     }
 }

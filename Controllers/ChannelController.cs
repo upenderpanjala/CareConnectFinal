@@ -174,7 +174,6 @@ namespace CareConnect.Controllers
             MapVm(vm, ch);
             _db.Channels.Add(ch);
             await _db.SaveChangesAsync();
-            await SeedMappings(ch.Id);
             await SeedRules(ch.Id);
 
             var u = await _users.GetUserAsync(User);
@@ -544,19 +543,6 @@ namespace CareConnect.Controllers
                 TargetField=f.TargetField, TransformRule=f.TransformRule, SortOrder=f.SortOrder
             }).OrderBy(f => f.SortOrder).ToList()
         };
-
-        private async Task SeedMappings(int chId)
-        {
-            _db.FieldMappings.AddRange(new[]
-            {
-                new FieldMapping { ChannelId=chId, SourceField="PID.3.1", TargetField="Patient.identifier.value", SortOrder=1 },
-                new FieldMapping { ChannelId=chId, SourceField="PID.5.1", TargetField="Patient.name.family",      SortOrder=2 },
-                new FieldMapping { ChannelId=chId, SourceField="PID.5.2", TargetField="Patient.name.given[0]",    SortOrder=3 },
-                new FieldMapping { ChannelId=chId, SourceField="PID.7.1", TargetField="Patient.birthDate",        TransformRule="YYYYMMDD→YYYY-MM-DD", SortOrder=4 },
-                new FieldMapping { ChannelId=chId, SourceField="PID.8",   TargetField="Patient.gender",           TransformRule="M→male, F→female",    SortOrder=5 },
-            });
-            await _db.SaveChangesAsync();
-        }
 
         private async Task SeedRules(int chId)
         {

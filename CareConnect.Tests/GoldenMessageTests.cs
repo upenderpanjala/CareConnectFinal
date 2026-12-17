@@ -1,0 +1,117 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using CareConnect.Services;
+
+namespace CareConnect.Tests
+{
+    /// <summary>
+    /// Runs every sample in Samples/HL7 through the real processors for each output format.
+    /// 1. Field-level checks: key input values (MRN, names, DOB) must appear in every output.
+    /// 2. Golden files: the output is compared with CareConnect.Tests/Golden/{sample}.{format}.txt.
+    ///    A missing golden file is created on first run. Review it, then commit it.
+    ///    To accept intended changes later, set UPDATE_GOLDEN=1 and run again.
+    /// </summary>
+    public class GoldenMessageTests
+    {
+        private static string Root()
+        {
+            var d = new DirectoryInfo(AppContext.BaseDirectory);
+            while (d != null && !Directory.Exists(Path.Combine(d.FullName, "Samples", "HL7"))) d = d.Parent;
+            return d?.FullName ?? throw new DirectoryNotFoundException("Samples/HL7 not found above " + AppContext.BaseDirectory);
+        }
+
+        public static IEnumerable<object[]> Cases()
+        {
+            foreach (var f in Directory.GetFiles(Path.Combine(Root(), "Samples", "HL7"), "*.hl7").OrderBy(x => x))
+                foreach (var fmt in new[] { "FHIRR4", "JSON", "SQL", "XML", "HL7v2" })
+                    yield return new object[] { Path.GetFileNameWithoutExtension(f), fmt };
+        }
+
+        private static string Run(string sample, string fmt)
+        {
+            var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", sample + ".hl7"));
+            var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+            var parts = hl7.Split('\r', '\n').First(l => l.StartsWith("MSH")).Split('|')[8].Split('^');
+            string type = parts[0], sub = parts.Length > 1 ? parts[1] : "";
+            return type switch
+            {
+                "ADT" => Hl7Processor.ProcessADT(doc, sub, fmt),
+                "DFT" => Hl7Processor.ProcessDFT(doc, fmt),
+                "BAR" => Hl7Processor.ProcessBAR(doc, sub, fmt),
+                "SIU" => Hl7Processor.ProcessSIU(doc, sub, fmt),
+                "MFN" => Hl7Processor.ProcessMFN(doc, fmt),
+                "ORU" => Hl7Processor.ProcessORU(doc, sub, fmt),
+                "ORM" => Hl7Processor.ProcessORM(doc, sub, fmt),
+                "OML" => Hl7Processor.ProcessOML(doc, sub, fmt),
+                _ => throw new InvalidOperationException("No processor for " + type)
+            };
+        }
+
+        // Values that change on every run are replaced so golden files stay stable.
+        private static string Stable(string s)
+        {
+            s = Regex.Replace(s, @"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?", "<timestamp>");
+            s = Regex.Replace(s, @"\b\d{14}(\.\d+)?\b", "<hl7-timestamp>");
+            s = Regex.Replace(s, @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<guid>");
+            return s.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd();
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void Output_is_valid_for_its_format(string sample, string fmt)
+        {
+            var output = Run(sample, fmt);
+            Assert.False(string.IsNullOrWhiteSpace(output), sample + " " + fmt + " produced nothing");
+            if (fmt == "FHIRR4" || fmt == "JSON") using (JsonDocument.Parse(output)) { }
+            else if (fmt == "XML") XDocument.Parse(output);
+            else if (fmt == "HL7v2") Assert.StartsWith("MSH|", output.TrimStart('\u000B'));
+        }
+
+        [Theory]
+        [InlineData("ADT_A01_Admit", "MRN100245", "Smith", "John")]
+        [InlineData("DFT_P03_Charge", "", "", "")]
+        public void Patient_values_reach_every_format(string sample, string mrn, string family, string given)
+        {
+            foreach (var fmt in new[] { "FHIRR4", "JSON", "SQL", "XML", "HL7v2" })
+            {
+                var o = Run(sample, fmt);
+                foreach (var needle in new[] { mrn, family, given })
+                    if (needle.Length > 0) Assert.True(o.Contains(needle), sample + " " + fmt + " is missing '" + needle + "'");
+            }
+        }
+
+        [Fact]
+        public void Adt_birth_date_is_present_in_json_and_fhir()
+        {
+            foreach (var fmt in new[] { "FHIRR4", "JSON" })
+            {
+                var o = Run("ADT_A01_Admit", fmt);
+                Assert.True(o.Contains("1985-03-15") || o.Contains("19850315"), fmt + " is missing the date of birth");
+            }
+        }
+
+        [Fact]
+        public void Ssn_is_not_sent_unless_the_channel_allows_it()
+        {
+            foreach (var fmt in new[] { "FHIRR4", "JSON", "SQL", "XML", "HL7v2" })
+                Assert.DoesNotContain("987-65-4321", Run("ADT_A01_Admit", fmt));
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void Output_matches_golden_file(string sample, string fmt)
+        {
+            var actual = Stable(Run(sample, fmt));
+            var dir = Path.Combine(Root(), "CareConnect.Tests", "Golden");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, sample + "." + fmt + ".txt");
+            if (!File.Exists(file) || Environment.GetEnvironmentVariable("UPDATE_GOLDEN") == "1")
+            {
+                File.WriteAllText(file, actual);
+                return;   // first run or approved update: review the file in source control
+            }
+            Assert.Equal(Stable(File.ReadAllText(file)), actual);
+        }
+    }
+}
