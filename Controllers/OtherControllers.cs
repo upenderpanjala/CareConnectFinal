@@ -849,7 +849,7 @@ namespace CareConnect.Controllers
 
                     // Reject unsupported message types
                     var msgType9 = msh9.Split('^')[0];
-                    var supportedTypes = new[]{"ADT","DFT","SIU","ORM","ORU","MFN","ACK","QRY","DSR"};
+                    var supportedTypes = new[]{"ADT","DFT","BAR","SIU","ORM","OML","ORU","MFN","ACK","QRY","DSR"};   // BAR and OML are handled by the engine and listed in the designer
                     if (!supportedTypes.Contains(msgType9))
                         return Json(new RunTransformationResult { Success = false,
                             ErrorMessage = $"Unsupported message type '{msgType9}'. Supported: {string.Join(", ", supportedTypes)}.",
@@ -931,6 +931,8 @@ namespace CareConnect.Controllers
                             ["DFT"] = new[]{"P01","P02","P03","P04","P05","P06","P07","P08","P09","P10","P11","P12"},
                             ["SIU"] = new[]{"S01","S02","S03","S04","S05","S06","S07","S08","S09","S10","S11","S12","S13","S14","S15","S16","S17","S18","S19","S20","S21","S22","S23","S24","S25","S26"},
                             ["ORM"] = new[]{"O01"},
+                            ["BAR"] = new[]{"P01","P02","P05","P06","P10","P12"},
+                            ["OML"] = new[]{"O21","O33","O35","O39"},
                             ["ORU"] = new[]{"R01","R02","R03","R04","R30","R31","R32","W01","W02"},
                             ["MFN"] = new[]{"M01","M02","M03","M04","M05","M06","M07","M08","M09","M10","M11","M12","M13","M14","M15"},
                         };
