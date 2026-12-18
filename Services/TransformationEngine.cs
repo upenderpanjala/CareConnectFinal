@@ -2947,7 +2947,7 @@ WHEN NOT MATCHED THEN
                     }, request = new{ method="PUT", url=$"Organization/{orgId}" }, fullUrl=$"urn:uuid:{orgGuid}" },
 
                     // FHIR-04: build Patient resource with telecom only when present (FHIR forbids null array values)
-                    BuildPatientEntry(acct, fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList,
+                    BuildPatientEntry(PatientKey(srcDoc, acct), fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList,
                         srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/MaritalStatus") : ""),
 
                     // FHIR-05: Practitioner resource referenced by Encounter.participant
@@ -3068,21 +3068,65 @@ WHEN NOT MATCHED THEN
             return DropEmptyProvider(JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull}), provCode, provLname, provFname);
         }
 
-        // When the message has no attending provider (PV1-7 empty), do not send an empty Practitioner
-        // (blank identifier, blank name) or an Encounter participant that points at it.
+        // Final tidy of the ADT FHIR bundle:
+        //  - when the message has no attending provider (PV1-7 empty), drop the empty Practitioner and the Encounter participant that points at it;
+        //  - FHIR forbids null and empty-string values, so remove them (for example a Coverage with no policy number);
+        //  - drop an identifier that has no value.
         private static string DropEmptyProvider(string json, string provCode, string provLname, string provFname)
         {
-            if (!string.IsNullOrWhiteSpace(provCode) || !string.IsNullOrWhiteSpace(provLname) || !string.IsNullOrWhiteSpace(provFname)) return json;
             var root = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
-            if (root?["entry"] is not System.Text.Json.Nodes.JsonArray entries) return json;
-            for (int i = entries.Count - 1; i >= 0; i--)
+            if (root == null) return json;
+            bool noProvider = string.IsNullOrWhiteSpace(provCode) && string.IsNullOrWhiteSpace(provLname) && string.IsNullOrWhiteSpace(provFname);
+            if (noProvider && root["entry"] is System.Text.Json.Nodes.JsonArray entries)
             {
-                var res = entries[i]?["resource"];
-                var type = res?["resourceType"]?.GetValue<string>();
-                if (type == "Practitioner") entries.RemoveAt(i);
-                else if (type == "Encounter" && res is System.Text.Json.Nodes.JsonObject enc) enc.Remove("participant");
+                for (int i = entries.Count - 1; i >= 0; i--)
+                {
+                    var res = entries[i]?["resource"];
+                    var type = res?["resourceType"]?.GetValue<string>();
+                    if (type == "Practitioner") entries.RemoveAt(i);
+                    else if (type == "Encounter" && res is System.Text.Json.Nodes.JsonObject enc) enc.Remove("participant");
+                }
             }
+            StripEmpty(root);
             return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        private static void StripEmpty(System.Text.Json.Nodes.JsonNode? node)
+        {
+            if (node is System.Text.Json.Nodes.JsonObject o)
+            {
+                foreach (var key in o.Select(kv => kv.Key).ToList())
+                {
+                    var v = o[key];
+                    StripEmpty(v);
+                    bool empty = v == null
+                        || (v is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<string>(out var str) && string.IsNullOrEmpty(str))
+                        || (v is System.Text.Json.Nodes.JsonArray ja && ja.Count == 0);
+                    if (empty) o.Remove(key);
+                }
+            }
+            else if (node is System.Text.Json.Nodes.JsonArray a)
+            {
+                for (int i = a.Count - 1; i >= 0; i--)
+                {
+                    StripEmpty(a[i]);
+                    if (a[i] == null || (a[i] is System.Text.Json.Nodes.JsonObject eo && eo.Count == 0)) a.RemoveAt(i);
+                }
+            }
+            // an identifier with a system but no value says nothing
+            if (node is System.Text.Json.Nodes.JsonObject parent && parent["identifier"] is System.Text.Json.Nodes.JsonArray ids)
+            {
+                for (int i = ids.Count - 1; i >= 0; i--)
+                    if (ids[i] is System.Text.Json.Nodes.JsonObject io && io["value"] == null) ids.RemoveAt(i);
+                if (ids.Count == 0) parent.Remove("identifier");
+            }
+        }
+
+        // The Patient key is the MRN when the message carries one (ProPM XML has both an MRN and an account number); otherwise the account number.
+        private static string PatientKey(XDocument? srcDoc, string acct)
+        {
+            var mrn = srcDoc == null ? "" : V(srcDoc, "DemographicEntity/Patient/Person/MedicalRecordNumber");
+            return string.IsNullOrWhiteSpace(mrn) ? acct : mrn.Trim();
         }
 
         // FHIR-04: build Patient bundle entry without telecom property when list is empty

@@ -134,5 +134,19 @@ namespace CareConnect.Tests
             var codes = d.RootElement.GetProperty("charges").EnumerateArray().Select(c => c.GetProperty("transactionCode").GetString()).ToArray();
             Assert.Equal(new[] { "93010", "93458", "99285" }, codes);
         }
+
+        [Fact]
+        public void Xml_input_to_fhir_uses_the_mrn_and_has_no_nulls_or_empty_values()
+        {
+            var xml = "<Mainroot><MessageHeader><SendingFacility>HOSP</SendingFacility><MessageType><Message>ADT</Message><SubMessage>A08</SubMessage></MessageType><MessageControlId>C1</MessageControlId></MessageHeader>" +
+                "<DemographicEntity><Patient><Person><MedicalRecordNumber>MRN987654</MedicalRecordNumber><PersonName><LastName>Fam</LastName><FirstName>Giv</FirstName></PersonName><DateOfBirth>19780520</DateOfBirth><Gender>M</Gender></Person>" +
+                "<Account><AccountNumber>ACC1</AccountNumber></Account><PatientClass>I</PatientClass></Patient></DemographicEntity>" +
+                "<IN><Insurance><SetId>1</SetId><InsuranceCompanyCode>B1</InsuranceCompanyCode><InsuranceCompanyName>Blue</InsuranceCompanyName><PlanType>G</PlanType><RelationshiptoPatient>SELF</RelationshiptoPatient></Insurance></IN></Mainroot>";
+            var o = Hl7Processor.ProcessADT(XDocument.Parse(xml), "A08", "FHIRR4");
+            Assert.Contains("MRN987654", o);
+            Assert.DoesNotContain("null", o);
+            Assert.DoesNotContain("\"\"", o);
+            Assert.DoesNotContain("\"Practitioner\"", o);
+        }
 }
 }
