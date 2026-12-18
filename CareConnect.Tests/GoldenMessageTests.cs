@@ -133,6 +133,8 @@ namespace CareConnect.Tests
             using var d = JsonDocument.Parse(o);
             var codes = d.RootElement.GetProperty("charges").EnumerateArray().Select(c => c.GetProperty("transactionCode").GetString()).ToArray();
             Assert.Equal(new[] { "93010", "93458", "99285" }, codes);
+            var amounts = d.RootElement.GetProperty("charges").EnumerateArray().Select(c => c.GetProperty("amount").GetString()).ToArray();
+            Assert.Equal(new[] { "325.00", "4850.00", "750.00" }, amounts);
         }
 
         [Theory]
