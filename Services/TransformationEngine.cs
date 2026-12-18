@@ -2539,7 +2539,42 @@ namespace CareConnect.Services
                     fullUrl = $"urn:uuid:{drGuid}"
                 };
 
-                var allEntries = new object[]{ patEntry, diagReportEntry }.Concat(obsEntries).ToArray();
+                // One DiagnosticReport per ordered test when the message reports on several (OBR groups).
+                var oruOrders = doc.Root?.Elements("Order").ToList() ?? new List<XElement>();
+                var reportEntries = new List<object>();
+                if (oruOrders.Count > 1)
+                {
+                    for (int oi = 0; oi < oruOrders.Count; oi++)
+                    {
+                        var o = oruOrders[oi];
+                        var placer = o.Element("PlacerOrderNumber")?.Value ?? "";
+                        var oCode = o.Element("OrderedTest")?.Element("TestCode")?.Value ?? testCode;
+                        var oName = o.Element("OrderedTest")?.Element("TestName")?.Value ?? testName;
+                        var (oSys, oRc, oRn) = ResolveCodeSystem(oCode, oName);
+                        var idxs = results.Select((r, ri) => (r, ri))
+                            .Where(t => { var on = t.r.Element("OrderNumber")?.Value ?? ""; return on == placer || (on.Length == 0 && oi == 0); })
+                            .Select(t => t.ri).ToList();
+                        var oStatus = idxs.Any(ri => (results[ri].Element("ObservationStatus")?.Value ?? "F") != "F") ? "partial" : "final";
+                        var oId = $"{ctrlId}-{oi + 1}";
+                        reportEntries.Add(new {
+                            resource = new {
+                                resourceType = "DiagnosticReport",
+                                id = $"dr-{oId}",
+                                status = oStatus,
+                                code = new { coding = new[]{ new { system = oSys, code = oRc, display = oRn } }, text = oName },
+                                subject = new { reference = $"urn:uuid:{patGuidOru}" },
+                                effectiveDateTime = EffectiveOrNull(o.Element("ObservationDateTime")?.Value, orderDtRaw),
+                                issued = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                                result = idxs.Select((ri, n) => new { reference = $"urn:uuid:{obsGuids[ri]}", display = $"Result {n + 1}" }).ToArray()
+                            },
+                            request = new { method = "PUT", url = $"DiagnosticReport?identifier=urn:careconnect:ctrl-id|{oId}" },
+                            fullUrl = $"urn:uuid:{Guid.NewGuid()}"
+                        });
+                    }
+                }
+                else reportEntries.Add(diagReportEntry);
+
+                var allEntries = new object[]{ patEntry }.Concat(reportEntries).Concat(obsEntries).ToArray();
                 // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
                 var bundle = new { resourceType = "Bundle", type = "transaction", timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), entry = allEntries };
                 return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });

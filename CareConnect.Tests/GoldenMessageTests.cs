@@ -177,6 +177,18 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Oru_fhir_has_one_diagnostic_report_per_order()
+        {
+            using var d = JsonDocument.Parse(Run("ORU_R01_Results", "FHIRR4"));
+            var reports = d.RootElement.GetProperty("entry").EnumerateArray()
+                .Select(e => e.GetProperty("resource"))
+                .Where(r => r.GetProperty("resourceType").GetString() == "DiagnosticReport").ToArray();
+            Assert.Equal(2, reports.Length);
+            Assert.Equal(4, reports[0].GetProperty("result").GetArrayLength());
+            Assert.Equal(2, reports[1].GetProperty("result").GetArrayLength());
+        }
+
+        [Fact]
         public void Bar_json_has_visit_dates_insurance_diagnoses_and_procedures()
         {
             using var d = JsonDocument.Parse(Run("BAR_P01_Billing", "JSON"));
