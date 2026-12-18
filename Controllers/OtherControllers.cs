@@ -1641,7 +1641,7 @@ namespace CareConnect.Controllers
     //   GET  /MessageBuilder/Template/{id} → load a template by ID
     // ══════════════════════════════════════════════════════════════════════════
     // AUTHZ-03: ReadOnly users must not access Message Builder or save schemas
-    public class DraftSampleVm { public string? Sample { get; set; } }
+    public class DraftSampleVm { public string? Sample { get; set; } public string? Delimiter { get; set; } public bool HasHeader { get; set; } = true; }
 
     [Authorize(Roles = "SuperAdmin,ClientAdmin,ChannelManager")]
     public class MessageBuilderController : Controller
@@ -1672,7 +1672,7 @@ namespace CareConnect.Controllers
             var text = vm?.Sample;
             if (string.IsNullOrWhiteSpace(text)) return Json(new { ok = false, message = "Paste a sample first." });
             if (text.Length > 200_000) return Json(new { ok = false, message = "The sample is too large (limit 200 KB). Paste the first few records." });
-            var r = SchemaDrafter.Draft(text);
+            var r = SchemaDrafter.Draft(text, vm?.Delimiter, vm?.HasHeader ?? true);
             if (r.Fields.Count == 0) return Json(new { ok = false, message = r.Notes.FirstOrDefault() ?? "No fields could be found in that sample." });
             return Json(new
             {

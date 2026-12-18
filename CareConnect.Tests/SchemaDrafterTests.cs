@@ -138,5 +138,40 @@ namespace CareConnect.Tests
             }
             Assert.Contains(r.Notes, n => n.Contains("Patient details"));
         }
-    }
+    
+        [Theory]
+        [InlineData("Id~Name~Amount\n1~Ann~10.5\n2~Bob~7\n3~Cy~9", "~")]
+        [InlineData("Id]Name]Amount\n1]Ann]10.5\n2]Bob]7\n3]Cy]9", "]")]
+        [InlineData("Id;Name;Amount\n1;Ann;10.5\n2;Bob;7\n3;Cy;9", ";")]
+        [InlineData("Id-Name-Amount\n1-Ann-10.5\n2-Bob-7\n3-Cy-9", "-")]      // '-' only when typed
+        [InlineData("Id~~Name~~Amount\n1~~Ann~~10.5\n2~~Bob~~7\n3~~Cy~~9", "~~")] // more than one character
+        public void Delimited_samples_with_any_separator(string sample, string sep)
+        {
+            var r = SchemaDrafter.Draft(sample, sep);
+            Assert.Equal(new[] { "Id", "Name", "Amount" }, r.Fields.Select(f => f.Name).ToArray());
+            Assert.Equal("decimal", r.Fields[2].Type);
+        }
+
+        [Fact]
+        public void Separator_is_detected_without_being_typed()
+        {
+            var r = SchemaDrafter.Draft("Id~Name\n1~Ann\n2~Bob");
+            Assert.Equal(2, r.Fields.Count);
+        }
+
+        [Fact]
+        public void File_without_a_header_gets_Field_names_and_keeps_the_first_row()
+        {
+            var r = SchemaDrafter.Draft("1001~Smith~250.00\n1002~Jones~75.50", "~", hasHeader: false);
+            Assert.Equal(new[] { "Field1", "Field2", "Field3" }, r.Fields.Select(f => f.Name).ToArray());
+            Assert.Equal("1001", r.Fields[0].Sample);
+        }
+
+        [Fact]
+        public void Wrong_separator_is_reported()
+        {
+            var r = SchemaDrafter.Draft("a,b,c\n1,2,3", "~");
+            Assert.Empty(r.Fields);
+        }
+}
 }

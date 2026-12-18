@@ -57,6 +57,32 @@ namespace CareConnect.Tests
             Assert.Equal("1,5", rows[1]["Amount"]);
         }
 
+        [Theory]
+        [InlineData("~")]
+        [InlineData("]")]
+        [InlineData(";")]
+        [InlineData("-")]
+        [InlineData("~~")]
+        public void ParseRecords_delimited_with_any_separator(string sep)
+        {
+            var job = new MessageJob { FileFormat = "Delimited", Delimiter = sep, HasHeader = true };
+            var text = "JobId" + sep + "Amount\nBJ-1" + sep + "10\nBJ-2" + sep + "20";
+            var rows = MessageJobRunner.ParseRecords(text, job, F(("JobId", "string", false), ("Amount", "decimal", false)), out var err);
+            Assert.Null(err);
+            Assert.Equal(2, rows.Count);
+            Assert.Equal("BJ-2", rows[1]["JobId"]);
+            Assert.Equal("20", rows[1]["Amount"]);
+        }
+
+        [Fact]
+        public void ParseRecords_delimited_tab_typed_as_backslash_t()
+        {
+            var job = new MessageJob { FileFormat = "Delimited", Delimiter = "\\t", HasHeader = false };
+            var rows = MessageJobRunner.ParseRecords("BJ-1\t10", job, F(("JobId", "string", false), ("Amount", "decimal", false)), out var err);
+            Assert.Null(err);
+            Assert.Equal("10", rows[0]["Amount"]);
+        }
+
         [Fact]
         public void ParseRecords_delimited_without_header_uses_field_order()
         {

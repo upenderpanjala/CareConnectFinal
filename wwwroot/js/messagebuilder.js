@@ -849,7 +849,7 @@ async function draftFromSample() {
         var resp = await fetch('/MessageBuilder/DraftFromSample', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token },
-            body: JSON.stringify({ sample: sample })
+            body: JSON.stringify({ sample: sample, delimiter: (document.getElementById('mb-draft-delim') || {}).value || '', hasHeader: !!(document.getElementById('mb-draft-hdr') || { checked: true }).checked })
         });
         if (!resp.ok) { st.style.color = '#c0392b'; st.textContent = resp.status === 400 ? 'The request was rejected. Reload the page and try again.' : 'Could not draft (HTTP ' + resp.status + ').'; return; }
         var r = await resp.json();

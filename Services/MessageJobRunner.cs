@@ -204,7 +204,8 @@ namespace CareConnect.Services
                     }
                     return rows;
                 }
-                char delim = j.FileFormat == "Csv" ? ',' : (string.IsNullOrEmpty(j.Delimiter) ? '|' : j.Delimiter[0]);
+                // Any separator the client uses, one or more characters (| ~ ; ] ^ -, or tab typed as \t).
+                string delim = j.FileFormat == "Csv" ? "," : (string.IsNullOrEmpty(j.Delimiter) ? "|" : j.Delimiter.Replace("\\t", "\t"));
                 var lines = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n', StringSplitOptions.RemoveEmptyEntries);
                 string[]? header = null;
                 int start = 0;
@@ -247,9 +248,10 @@ namespace CareConnect.Services
             }
         }
 
-        private static string[] SplitLine(string line, char delim, bool quotes)
+        private static string[] SplitLine(string line, string delimText, bool quotes)
         {
-            if (!quotes) return line.Split(delim);
+            if (!quotes || delimText.Length != 1) return line.Split(delimText, StringSplitOptions.None);
+            char delim = delimText[0];
             var res = new List<string>(); var sb = new StringBuilder(); bool inq = false;
             for (int i = 0; i < line.Length; i++)
             {

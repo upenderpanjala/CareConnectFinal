@@ -210,19 +210,21 @@ GRANT SELECT, INSERT, UPDATE ON OBJECT::dbo.&lt;TableName&gt; TO careconnect_loa
             <span style="font-size:.75rem;color:var(--muted);margin-right:auto">Define the fields your message carries</span>
             <button class="mb-btn-xs" onclick="addField()">+ Add Field</button>
             <button class="mb-btn-xs-sec" onclick="addGroup()">+ Add Group</button>
-            <button class="mb-btn-xs" onclick="toggleDraftPanel()" title="Paste an HL7 message, JSON record or CSV file and get the fields drafted for review">&#x2728; Draft from a sample</button>
+            <button class="mb-btn-xs" onclick="toggleDraftPanel()" title="Paste a few lines of the client's file (any separator) and get the fields drafted for review">&#x2728; Draft from a sample</button>
             <button class="mb-btn-xs-sec" onclick="toggleImportPanel()">&#x1F310; Import from API / JSON</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('billing')">&#x1F4CB; Billing sample</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('patient')">&#x1F4CB; Patient sample</button>
             <button class="mb-btn-xs-sec" onclick="loadSampleSchema('lab')">&#x1F4CB; Lab sample</button>
         </div>
 
-        <!-- Draft from a sample (HL7 v2 / JSON / CSV) -->
+        <!-- Draft from a sample (delimited file / JSON / HL7 v2) -->
         <div id="mb-draft-panel" style="display:none;background:var(--bg2);border:1px solid var(--border);border-top:none;padding:12px 14px;font-size:.8rem">
             <div style="font-weight:700;color:var(--blue);margin-bottom:4px">Draft the fields from the client's sample</div>
-            <div style="color:var(--muted);margin-bottom:6px">Paste an HL7 v2 message (starts with MSH|), one JSON record, or a CSV / delimited file with a header line. CareConnect drafts the field names, types and database columns for you to review. Nothing is sent to an outside service. Use made-up or de-identified values.</div>
-            <textarea id="mb-draft-sample" class="mb-inp" rows="6" style="width:100%;font-family:monospace" placeholder="MSH|^~\&amp;|EHR|HOSP|CARECONNECT|CC|20251027143000||ADT^A01|MSG0001|P|2.5"></textarea>
+            <div style="color:var(--muted);margin-bottom:6px">Paste a few lines of the client's data file, separated by any character (, | ; ~ ] ^ - or tab). Leave Separator empty to let CareConnect find it, or type it. JSON records and HL7 v2 samples also work. CareConnect drafts the field names, types and database columns for you to review. Nothing is sent to an outside service. Use made-up or de-identified values.</div>
+            <textarea id="mb-draft-sample" class="mb-inp" rows="6" style="width:100%;font-family:monospace" placeholder="1001~Smith~2025-01-15~250.00&#10;1002~Jones~2025-01-16~75.50"></textarea>
             <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <span>Separator <input id="mb-draft-delim" class="mb-inp" style="width:56px" placeholder="auto" title="One or more characters. Type \t for tab."/></span>
+                <label><input type="checkbox" id="mb-draft-hdr" checked/> First line is a header</label>
                 <button class="mb-btn-xs" onclick="draftFromSample()">&#x2728; Draft fields</button>
                 <span id="mb-draft-status" style="font-size:.75rem;color:var(--muted)"></span>
             </div>

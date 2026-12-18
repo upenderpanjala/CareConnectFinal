@@ -49,15 +49,17 @@ namespace CareConnect.Services
         private static readonly HashSet<string> Hl7Required = new(StringComparer.OrdinalIgnoreCase)
             { "MSH-9", "MSH-10", "PID-3" };
 
-        public static DraftResult Draft(string? sample)
+        public static DraftResult Draft(string? sample, string? delimiter = null, bool hasHeader = true)
         {
             var notes = new List<string>();
             var text = (sample ?? "").Trim().TrimStart('\uFEFF');
             if (text.Length == 0) return new DraftResult("none", new List<DraftField>(), new List<string> { "The sample is empty." });
 
-            if (text.StartsWith("MSH|", StringComparison.Ordinal)) return DraftHl7(text, notes);
-            if (text[0] == '{' || text[0] == '[') return DraftJson(text, notes);
-            return DraftDelimited(text, notes);
+            // A separator the person chose means a delimited file, whatever it starts with.
+            bool chosen = !string.IsNullOrEmpty(delimiter);
+            if (!chosen && text.StartsWith("MSH|", StringComparison.Ordinal)) return DraftHl7(text, notes);
+            if (!chosen && (text[0] == '{' || text[0] == '[')) return DraftJson(text, notes);
+            return DraftDelimited(text, notes, chosen ? delimiter!.Replace("\\t", "\t") : null, hasHeader);
         }
 
         // ── Names, types ─────────────────────────────────────────────────────
@@ -188,7 +190,8 @@ namespace CareConnect.Services
         private static char DetectDelimiter(string firstLine)
         {
             char best = ','; int max = 0;
-            foreach (var d in new[] { ',', '|', '\t', ';' })
+            // '-' is left out because dates and names contain it; type it into the Separator box when a file uses it.
+            foreach (var d in new[] { ',', '|', '\t', ';', '~', '^', ']' })
             {
                 int n = firstLine.Count(c => c == d);
                 if (n > max) { max = n; best = d; }
@@ -211,15 +214,21 @@ namespace CareConnect.Services
             return res.ToArray();
         }
 
-        private static DraftResult DraftDelimited(string text, List<string> notes)
+        private static string[] SplitBy(string line, string delim)
+            => delim.Length == 1 ? SplitCsvLine(line, delim[0]) : line.Split(delim, StringSplitOptions.None);
+
+        private static DraftResult DraftDelimited(string text, List<string> notes, string? chosen, bool hasHeader)
         {
             var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n', StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length == 0) return new DraftResult("delimited", new(), new() { "The sample is empty." });
-            var delim = DetectDelimiter(lines[0]);
+            string delim = chosen ?? DetectDelimiter(lines[0]).ToString();
             if (!lines[0].Contains(delim))
-                return new DraftResult("delimited", new(), new() { "Could not recognise the sample. Paste an HL7 v2 message (starts with MSH|), a JSON record, or a CSV file with a header line." });
-            var header = SplitCsvLine(lines[0], delim).Select(h => h.Trim()).ToArray();
-            var rows = lines.Skip(1).Take(20).Select(l => SplitCsvLine(l, delim)).ToList();
+                return new DraftResult("delimited", new(), new() { chosen != null
+                    ? "The separator '" + chosen + "' was not found in the first line. Check the Separator box."
+                    : "Could not find a separator (, | ; ~ ^ ] or tab) in the first line. Type the separator into the Separator box." });
+            var first = SplitBy(lines[0], delim).Select(h => h.Trim()).ToArray();
+            string[] header = hasHeader ? first : Enumerable.Range(1, first.Length).Select(n => "Field" + n).ToArray();
+            var rows = lines.Skip(hasHeader ? 1 : 0).Take(20).Select(l => SplitBy(l, delim)).ToList();
             var list = new List<DraftField>();
             for (int c = 0; c < header.Length; c++)
             {
@@ -231,7 +240,9 @@ namespace CareConnect.Services
                 list.Add(new DraftField(name, type, Short(nonEmpty.FirstOrDefault() ?? ""), ToDbColumn(name), required));
             }
             list = Uniquify(list);
-            notes.Add("The first line was used as the header, with '" + (delim == '\t' ? "tab" : delim.ToString()) + "' as the separator.");
+            var shown = delim == "\t" ? "tab" : delim;
+            notes.Add(hasHeader ? "The first line was used as the header, with '" + shown + "' as the separator."
+                                : "No header line: fields are named Field1, Field2 and so on. Rename them. The separator is '" + shown + "'.");
             notes.Add(rows.Count >= 3 ? "Types and 'required' were guessed from " + rows.Count + " rows." : "Only " + rows.Count + " data row(s) were given, so nothing was marked required.");
             return new DraftResult("delimited", list, notes);
         }
