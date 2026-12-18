@@ -188,6 +188,21 @@ namespace CareConnect.Services
                     }
                 }
             }
+            // Results keep the fields the flat rows do not map (which order a result belongs to, its comment).
+            if (clientDoc.Root?.Name.LocalName == "Mainroot")
+            {
+                var srcObs = clientDoc.Root.Element("Observations")?.Elements("Observation").ToList() ?? new();
+                var outBlock = root.Element("Observations");
+                if (srcObs.Count > 0 && outBlock == null)
+                    root.Add(new XElement(clientDoc.Root.Element("Observations")!));
+                else if (srcObs.Count > 0)
+                {
+                    var outObs = outBlock!.Elements("Observation").ToList();
+                    for (int i = 0; i < Math.Min(srcObs.Count, outObs.Count); i++)
+                        foreach (var c in srcObs[i].Elements())
+                            if (outObs[i].Element(c.Name) == null) outObs[i].Add(new XElement(c));
+                }
+            }
             EnsureAccountNumber(root);
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         }

@@ -66,5 +66,24 @@ namespace CareConnect.Tests
             Assert.Equal(2, specs.Count);
             Assert.Equal("SP-2", specs[1].Element("SpecimenId")?.Value);
         }
+
+        [Fact]
+        public void Propm_oru_xml_keeps_which_order_each_result_belongs_to_and_the_comment()
+        {
+            const string xml = @"<Mainroot><MessageHeader><MessageType><Message>ORU</Message><SubMessage>R01</SubMessage></MessageType></MessageHeader>
+  <Order><PlacerOrderNumber>A1</PlacerOrderNumber></Order><Order><PlacerOrderNumber>A2</PlacerOrderNumber></Order>
+  <Observations>
+    <Observation><OrderNumber>A1</OrderNumber><ObservationIdentifier>1</ObservationIdentifier><ObservationValue>5</ObservationValue></Observation>
+    <Observation><OrderNumber>A2</OrderNumber><ObservationIdentifier>2</ObservationIdentifier><ObservationValue>6</ObservationValue><Comment>high</Comment></Observation>
+  </Observations></Mainroot>";
+            var rows = new[] { "Observations/Observation[n]/ObservationIdentifier", "Observations/Observation[n]/ObservationValue" }
+                .ToDictionary(p => p, p => p);
+            var propm = XmlTemplateParser.RewriteClientXmlToProPM(XDocument.Parse(xml), rows);
+            var obs = propm.Root!.Element("Observations")!.Elements("Observation").ToList();
+            Assert.Equal(2, obs.Count);
+            Assert.Equal("A1", obs[0].Element("OrderNumber")?.Value);
+            Assert.Equal("A2", obs[1].Element("OrderNumber")?.Value);
+            Assert.Equal("high", obs[1].Element("Comment")?.Value);
+        }
     }
 }
