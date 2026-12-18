@@ -1680,6 +1680,9 @@ namespace CareConnect.Services
                     if (!string.IsNullOrEmpty(xtnLocal)) phone = string.IsNullOrEmpty(xtnArea) ? xtnLocal : xtnArea + "-" + xtnLocal;
                 }
                 if (string.IsNullOrEmpty(phone)) phone = Field(pid, 13);
+                // PID-14: business (work) phone, carried as a second PersonPhoneNumber
+                var workPh = FieldComp(pid, 14, 1);
+                if (string.IsNullOrEmpty(workPh)) workPh = Field(pid, 14);
                 var pidMiddle = FieldComp(pid, 5, 3);
                 // #4: PID-18 is the visit/account number (distinct from PID-3 MRN).
                 // Extract it here so ProcessORU and ProcessADT can expose separate MRN and AccountNumber fields.
@@ -1836,6 +1839,7 @@ namespace CareConnect.Services
                 // ProPM-shaped address/phone: processors read Person/PersonAddress and Person/PersonPhoneNumber.
                 xml.AppendLine($"        <PersonAddress><StreetAddress1>{Esc(addr1)}</StreetAddress1><City>{Esc(city)}</City><State>{Esc(state)}</State><PostalCode>{Esc(zip)}</PostalCode></PersonAddress>");
                 if (!string.IsNullOrEmpty(phone)) xml.AppendLine($"        <PersonPhoneNumber><Number>{Esc(phone)}</Number></PersonPhoneNumber>");
+                if (!string.IsNullOrEmpty(workPh) && workPh != phone) xml.AppendLine($"        <PersonPhoneNumber><Number>{Esc(workPh)}</Number></PersonPhoneNumber>");
                 xml.AppendLine("      </Person>");
                 xml.AppendLine($"      <PatientClass>{Esc(patClass)}</PatientClass>");
                 xml.AppendLine("      <Address>");
