@@ -1852,9 +1852,26 @@ namespace CareConnect.Services
                 // Observations (OBX segments)
                 if (obxs.Count > 0)
                 {
+                    // Which OBR does each OBX belong to, and which NTE comments follow it?
+                    var obxInfo = new Dictionary<XElement, (XElement? Obr, List<string> Notes)>();
+                    XElement? curObr = null, lastObx = null;
+                    foreach (var seg in root.Elements())
+                    {
+                        var nm = seg.Name.LocalName;
+                        if (nm == "OBR") { curObr = seg; lastObx = null; }
+                        else if (nm == "OBX") { obxInfo[seg] = (curObr, new List<string>()); lastObx = seg; }
+                        else if (nm == "NTE" && lastObx != null)
+                        {
+                            var note = FieldComp(seg, 3, 1).Length > 0 ? FieldComp(seg, 3, 1) : Field(seg, 3);
+                            if (note.Length > 0) obxInfo[lastObx].Notes.Add(note);
+                        }
+                    }
                     xml.AppendLine("  <Observations>");
                     foreach (var obx in obxs)
                     {
+                        obxInfo.TryGetValue(obx, out var info);
+                        var obxOrderNo = info.Obr == null ? "" : (FieldComp(info.Obr, 2, 1).Length > 0 ? FieldComp(info.Obr, 2, 1) : Field(info.Obr, 2));
+                        var obxComment = info.Notes == null ? "" : string.Join(" | ", info.Notes);
                         var obxSetId = Field(obx, 1);  // #24: OBX-1 set ID needed for stable Observation id
                         var obxType  = FieldComp(obx, 3, 1);
                         var obxName  = FieldComp(obx, 3, 2);
@@ -1874,17 +1891,24 @@ namespace CareConnect.Services
                         xml.AppendLine($"      <AbnormalFlags>{Esc(obxFlag)}</AbnormalFlags>");
                         xml.AppendLine($"      <ObservationStatus>{Esc(obxStat)}</ObservationStatus>");
                         xml.AppendLine($"      <ObservationDateTime>{Esc(obxTs)}</ObservationDateTime>");
+                        xml.AppendLine($"      <OrderNumber>{Esc(obxOrderNo)}</OrderNumber>");
+                        xml.AppendLine($"      <Comment>{Esc(obxComment)}</Comment>");
                         xml.AppendLine("    </Observation>");
                     }
                     xml.AppendLine("  </Observations>");
-                    // Also populate the OBR Order section for ORU
-                    xml.AppendLine("  <Order>");
-                    xml.AppendLine($"    <PlacerOrderNumber>{Esc(placerOrdNum)}</PlacerOrderNumber>");
-                    xml.AppendLine($"    <FillerOrderNumber>{Esc(fillerOrdNum)}</FillerOrderNumber>");
-                    xml.AppendLine($"    <OrderedTest><TestCode>{Esc(univSvcId)}</TestCode><TestName>{Esc(univSvcName)}</TestName></OrderedTest>");
-                    xml.AppendLine($"    <ObservationDateTime>{Esc(obsDateTime)}</ObservationDateTime>");
-                    xml.AppendLine($"    <OrderStatus>{Esc(ordStatus)}</OrderStatus>");
-                    xml.AppendLine("  </Order>");
+                    // Also populate the OBR Order section for ORU: one <Order> per OBR (a message can report on several ordered tests)
+                    foreach (var oneObr in root.Elements("OBR"))
+                    {
+                        var oPlacer = FieldComp(oneObr, 2, 1).Length > 0 ? FieldComp(oneObr, 2, 1) : Field(oneObr, 2);
+                        var oFiller = FieldComp(oneObr, 3, 1).Length > 0 ? FieldComp(oneObr, 3, 1) : Field(oneObr, 3);
+                        xml.AppendLine("  <Order>");
+                        xml.AppendLine($"    <PlacerOrderNumber>{Esc(oPlacer)}</PlacerOrderNumber>");
+                        xml.AppendLine($"    <FillerOrderNumber>{Esc(oFiller)}</FillerOrderNumber>");
+                        xml.AppendLine($"    <OrderedTest><TestCode>{Esc(FieldComp(oneObr, 4, 1))}</TestCode><TestName>{Esc(FieldComp(oneObr, 4, 2))}</TestName></OrderedTest>");
+                        xml.AppendLine($"    <ObservationDateTime>{Esc(Field(oneObr, 7))}</ObservationDateTime>");
+                        xml.AppendLine($"    <OrderStatus>{Esc(Field(oneObr, 25))}</OrderStatus>");
+                        xml.AppendLine("  </Order>");
+                    }
                 }
 
                 // Orders without results (ORM / OML): ORC + OBR (+ SPM) → the ProPM Order / Specimen
@@ -2503,15 +2527,31 @@ namespace CareConnect.Services
                         testCode, testName,
                         observedAt = (order?.Element("ObservationDateTime")?.Value ?? legacyObs?.Element("ObservationDateTime")?.Value ?? "").Replace("-","").Replace("T","").Replace(":","")
                     },
+                    // every ordered test with its own results (a message can report on several)
+                    orders = (doc.Root?.Elements("Order").ToList() is { Count: > 0 } ol ? ol : new List<XElement>()).Select((o, idx) => {
+                        var placer = o.Element("PlacerOrderNumber")?.Value ?? "";
+                        return new {
+                            placerOrderNumber = placer,
+                            fillerOrderNumber = o.Element("FillerOrderNumber")?.Value ?? "",
+                            testCode = o.Element("OrderedTest")?.Element("TestCode")?.Value ?? "",
+                            testName = o.Element("OrderedTest")?.Element("TestName")?.Value ?? "",
+                            observedAt = (o.Element("ObservationDateTime")?.Value ?? "").Replace("-","").Replace("T","").Replace(":",""),
+                            observations = results
+                                .Where(r => { var on = r.Element("OrderNumber")?.Value ?? ""; return on == placer || (on.Length == 0 && idx == 0); })
+                                .Select(r => r.Element("ObservationIdentifier")?.Value ?? "").ToArray()
+                        };
+                    }).ToArray(),
                     observations = results.Select(r => new {
                         code  = r.Element("ObservationIdentifier")?.Value ?? testCode,
+                        orderNumber = r.Element("OrderNumber")?.Value ?? "",
                         observedAt = (r.Element("ObservationDateTime")?.Value ?? "").Replace("-","").Replace("T","").Replace(":",""),
                         name  = r.Element("ObservationName")?.Value ?? testName,
                         value = r.Element("ObservationValue")?.Value ?? "",
                         units = r.Element("Units")?.Value ?? "",
                         refRange     = r.Element("ReferenceRange")?.Value ?? "",
                         abnormalFlag = r.Element("AbnormalFlags")?.Value ?? "",
-                        status       = r.Element("ObservationStatus")?.Value ?? ""
+                        status       = r.Element("ObservationStatus")?.Value ?? "",
+                        comment      = r.Element("Comment")?.Value ?? ""
                     }).ToArray()
                 }, new JsonSerializerOptions { WriteIndented = true });
 

@@ -163,6 +163,18 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Oru_json_groups_results_under_their_own_order_and_keeps_the_comments()
+        {
+            using var d = JsonDocument.Parse(Run("ORU_R01_Results", "JSON"));
+            var orders = d.RootElement.GetProperty("orders").EnumerateArray().ToArray();
+            Assert.Equal(2, orders.Length);
+            Assert.Equal(4, orders[0].GetProperty("observations").GetArrayLength());
+            Assert.Equal(2, orders[1].GetProperty("observations").GetArrayLength());
+            var obs = d.RootElement.GetProperty("observations").EnumerateArray().ToArray();
+            Assert.Contains("Troponin", obs[^1].GetProperty("comment").GetString());
+        }
+
+        [Fact]
         public void Siu_json_carries_status_end_time_and_location()
         {
             using var d = JsonDocument.Parse(Run("SIU_S12_Schedule", "JSON"));
