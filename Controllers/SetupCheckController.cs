@@ -72,6 +72,20 @@ namespace CareConnect.Controllers
                     rows.Add(new SetupCheckRow { Area = c.Name, Name = "Listener port " + c.SourcePort, Ok = ok,
                         Detail = ok ? "Listening." : "Nothing is listening. Is the channel running, and is the port free? (" + why + ")" });
                 }
+                if (c.SourceProtocol == TransportProtocol.FolderWatch)
+                {
+                    foreach (var (label, path, needWrite) in new[]
+                    {
+                        ("Inbound folder", c.InboundFolderPath, false),
+                        ("Output folder", c.OutboundFolderPath, true),
+                        ("Processed folder", c.ProcessedFolderPath, true),
+                        ("Error folder", c.ErrorFolderPath, true),
+                    })
+                    {
+                        if (string.IsNullOrWhiteSpace(path)) continue;
+                        rows.Add(FolderRow(c.Name, label, path!, needWrite));
+                    }
+                }
                 var dest = DestinationHostPort(c);
                 if (dest != null)
                 {
@@ -81,6 +95,26 @@ namespace CareConnect.Controllers
                 }
             }
             return View(rows);
+        }
+
+        // Checks the folder exists and can be read (and written, when the engine writes there). A test file is created and removed.
+        private static SetupCheckRow FolderRow(string area, string label, string path, bool needWrite)
+        {
+            var row = new SetupCheckRow { Area = area, Name = label + " " + path };
+            try
+            {
+                if (!Directory.Exists(path)) { row.Detail = "Folder does not exist."; return row; }
+                _ = Directory.EnumerateFileSystemEntries(path).FirstOrDefault();
+                if (needWrite)
+                {
+                    var probe = Path.Combine(path, ".cc-setupcheck-" + Guid.NewGuid().ToString("N") + ".tmp");
+                    System.IO.File.WriteAllText(probe, "x");
+                    System.IO.File.Delete(probe);
+                }
+                row.Ok = true; row.Detail = needWrite ? "Exists and is writable." : "Exists and is readable.";
+            }
+            catch (Exception) { row.Detail = needWrite ? "Folder exists but CareConnect cannot write to it." : "Folder exists but CareConnect cannot read it."; }
+            return row;
         }
 
         private static (string host, int port)? DestinationHostPort(HL7Channel c)
