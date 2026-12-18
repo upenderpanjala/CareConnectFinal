@@ -189,6 +189,8 @@ namespace CareConnect.Tests
         {
             using var d = JsonDocument.Parse(Run("MFN_M02_Staff", "JSON"));
             Assert.Equal("518-5550300", d.RootElement.GetProperty("phone").GetString());
+            Assert.Equal("CARD", d.RootElement.GetProperty("department").GetString());
+            Assert.Equal("CARDIOLOGY", d.RootElement.GetProperty("specialty").GetString());
         }
 
         [Fact]
