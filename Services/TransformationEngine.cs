@@ -1848,6 +1848,14 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <Person><PersonName><LastName>{Esc(gt1LName)}</LastName><FirstName>{Esc(gt1FName)}</FirstName></PersonName></Person>");
                     xml.AppendLine("  </Gurantor>");
                 }
+                // BAR: every diagnosis (DG1) and procedure (PR1) on the account, in message order
+                if (msgType == "BAR")
+                {
+                    foreach (var dg in root.Elements("DG1"))
+                        xml.AppendLine($"  <BarDiagnosis><Code>{Esc(FieldComp(dg, 3, 1))}</Code><Description>{Esc(FieldComp(dg, 3, 2))}</Description><Type>{Esc(Field(dg, 6))}</Type><DateTime>{Esc(Field(dg, 5))}</DateTime></BarDiagnosis>");
+                    foreach (var pr in root.Elements("PR1"))
+                        xml.AppendLine($"  <BarProcedure><Code>{Esc(FieldComp(pr, 3, 1))}</Code><Description>{Esc(FieldComp(pr, 3, 2).Length > 0 ? FieldComp(pr, 3, 2) : Field(pr, 4))}</Description><DateTime>{Esc(Field(pr, 5))}</DateTime></BarProcedure>");
+                }
 
                 // Observations (OBX segments)
                 if (obxs.Count > 0)
@@ -2644,7 +2652,8 @@ namespace CareConnect.Services
             var dob8   = dob.Length >= 8 ? dob[..8] : dob;
             var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
 
-            var admit  = doc.Root?.Element("Visit");
+            // the Visit block sits under DemographicEntity when the message came from HL7 v2, at the root in hand-written ProPM XML
+            var admit  = doc.Root?.Element("Visit") ?? doc.Descendants("Visit").FirstOrDefault();
             var admitDt = admit?.Element("AdmitDateTime")?.Value ?? admit?.Element("VisitStartDateTime")?.Value ?? "";
             admitDt = admitDt.Replace("-","").Replace("T","").Replace(":","");
             if (admitDt.Length > 14) admitDt = admitDt[..14];
@@ -2656,15 +2665,25 @@ namespace CareConnect.Services
             var facName = admit?.Element("AssignedFacility")?.Element("FacilityName")?.Value ?? sendFac;
 
             // Insurance / guarantor
-            var ins      = doc.Root?.Element("Insurance");
-            var insId    = ins?.Element("InsuranceId")?.Value ?? ins?.Element("PolicyNumber")?.Value ?? "";
-            var insName  = ins?.Element("InsuranceName")?.Value ?? ins?.Element("CompanyName")?.Value ?? "";
-            var insPlan  = ins?.Element("PlanName")?.Value ?? ins?.Element("GroupName")?.Value ?? "";
-            var insGroup = ins?.Element("GroupNumber")?.Value ?? "";
+            // ProPM shape: IN/Insurance (company code + name, policy number); the HL7-derived Demographic Insurance block carries group and plan.
+            var ins      = doc.Root?.Element("Insurance") ?? doc.Root?.Element("IN")?.Element("Insurance");
+            var insAlt   = doc.Descendants("Insurance").FirstOrDefault(e => e != ins);
+            static string First(params string?[] vals) => vals.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
+            var insId    = First(ins?.Element("InsuranceId")?.Value, ins?.Element("PolicyNumber")?.Value, ins?.Element("InsuranceCompanyCode")?.Value);
+            var insName  = First(ins?.Element("InsuranceName")?.Value, ins?.Element("CompanyName")?.Value, ins?.Element("InsuranceCompanyName")?.Value);
+            var insPlan  = First(ins?.Element("PlanName")?.Value, insAlt?.Element("PlanName")?.Value, ins?.Element("GroupName")?.Value);
+            var insGroup = First(ins?.Element("GroupNumber")?.Value, insAlt?.Element("GroupNumber")?.Value);
 
-            var guar     = doc.Root?.Element("Guarantor");
-            var guarLast = guar?.Element("LastName")?.Value ?? lname;
-            var guarFirst= guar?.Element("FirstName")?.Value ?? fname;
+            var guar     = doc.Root?.Element("Guarantor") ?? doc.Descendants("Guarantor").FirstOrDefault();
+            var guarName = doc.Root?.Element("Gurantor")?.Element("Person")?.Element("PersonName");
+            var guarLast = First(guar?.Element("LastName")?.Value, guarName?.Element("LastName")?.Value, lname);
+            var guarFirst= First(guar?.Element("FirstName")?.Value, guarName?.Element("FirstName")?.Value, fname);
+
+            // diagnoses and procedures (DG1 / PR1), when the message carries them
+            var diagnoses  = (doc.Root?.Elements("BarDiagnosis") ?? Enumerable.Empty<XElement>())
+                .Select(d => new { code = d.Element("Code")?.Value ?? "", description = d.Element("Description")?.Value ?? "", type = d.Element("Type")?.Value ?? "", dateTime = d.Element("DateTime")?.Value ?? "" }).ToArray();
+            var procedures = (doc.Root?.Elements("BarProcedure") ?? Enumerable.Empty<XElement>())
+                .Select(d => new { code = d.Element("Code")?.Value ?? "", description = d.Element("Description")?.Value ?? "", dateTime = d.Element("DateTime")?.Value ?? "" }).ToArray();
 
             // ── MAPPING VALIDATION (BAR) ──
             ValidateMappingFields($"BAR^{subType}", outputFormat,
@@ -2725,6 +2744,7 @@ namespace CareConnect.Services
                     patient = new { account = acct, lastName = lname, firstName = fname, dob = dob8, gender },
                     visit   = new { admitDateTime = admitDt, dischargeDateTime = dischargeDt, patientClass = patCls, facility = facCode },
                     insurance = new { id = insId, name = insName, plan = insPlan, group = insGroup },
+                    diagnoses, procedures,
                     guarantor = new { lastName = guarLast, firstName = guarFirst }
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
             }

@@ -177,6 +177,18 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Bar_json_has_visit_dates_insurance_diagnoses_and_procedures()
+        {
+            using var d = JsonDocument.Parse(Run("BAR_P01_Billing", "JSON"));
+            var r = d.RootElement;
+            Assert.Equal("20241115083000", r.GetProperty("visit").GetProperty("admitDateTime").GetString());
+            Assert.Equal("20241117070000", r.GetProperty("visit").GetProperty("dischargeDateTime").GetString());
+            Assert.Equal("Blue Cross Blue Shield of New York", r.GetProperty("insurance").GetProperty("name").GetString());
+            Assert.Equal(2, r.GetProperty("diagnoses").GetArrayLength());
+            Assert.Equal(2, r.GetProperty("procedures").GetArrayLength());
+        }
+
+        [Fact]
         public void Siu_json_carries_status_end_time_and_location()
         {
             using var d = JsonDocument.Parse(Run("SIU_S12_Schedule", "JSON"));
