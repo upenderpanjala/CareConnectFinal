@@ -1889,29 +1889,55 @@ namespace CareConnect.Services
 
                 // Orders without results (ORM / OML): ORC + OBR (+ SPM) → the ProPM Order / Specimen
                 // that ProcessORM / ProcessOML read. ORU keeps its own Order block above.
+                // Orders without results (ORM / OML): every ORC + OBR pair becomes its own ProPM <Order>
+                // (a message can carry several), and every SPM becomes a <Specimen>, in the order they appear.
+                // ORU keeps its own Order block above.
                 var orc = root.Element("ORC");
-                var spm = root.Element("SPM");
                 if (obxs.Count == 0 && (obr != null || orc != null))
                 {
-                    var ordId   = FieldComp(orc, 2, 1).Length > 0 ? FieldComp(orc, 2, 1) : placerOrdNum;
-                    var fillId  = FieldComp(orc, 3, 1).Length > 0 ? FieldComp(orc, 3, 1) : fillerOrdNum;
-                    var ordDt   = Field(orc, 9).Length > 0 ? Field(orc, 9) : (Field(obr, 6).Length > 0 ? Field(obr, 6) : obsDateTime);
-                    var ordPrio = Field(obr, 5).Length > 0 ? Field(obr, 5) : FieldComp(orc, 7, 6);
-                    var ordProv = orc?.Element("ORC.12") != null ? orc : obr;
-                    var provFld = ordProv == orc ? 12 : 16;
-                    xml.AppendLine("  <Order>");
-                    xml.AppendLine($"    <OrderId>{Esc(ordId)}</OrderId>");
-                    xml.AppendLine($"    <PlacerOrderNumber>{Esc(ordId)}</PlacerOrderNumber>");
-                    xml.AppendLine($"    <FillerOrderNumber>{Esc(fillId)}</FillerOrderNumber>");
-                    xml.AppendLine($"    <OrderStatus>{Esc(Field(orc, 1))}</OrderStatus>");
-                    xml.AppendLine($"    <OrderDateTime>{Esc(ordDt)}</OrderDateTime>");
-                    xml.AppendLine($"    <Priority>{Esc(ordPrio)}</Priority>");
-                    xml.AppendLine($"    <ClinicalInfo>{Esc(FieldComp(obr, 13, 1).Length > 0 ? FieldComp(obr, 13, 1) : Field(obr, 13))}</ClinicalInfo>");
-                    xml.AppendLine($"    <OrderedTest><TestCode>{Esc(univSvcId)}</TestCode><TestName>{Esc(univSvcName)}</TestName></OrderedTest>");
-                    xml.AppendLine($"    <OrderingProvider><ProviderCode>{Esc(FieldComp(ordProv, provFld, 1))}</ProviderCode>" +
-                                   $"<LastName>{Esc(FieldComp(ordProv, provFld, 2))}</LastName><FirstName>{Esc(FieldComp(ordProv, provFld, 3))}</FirstName></OrderingProvider>");
-                    xml.AppendLine("  </Order>");
-                    if (spm != null)
+                    var groups = new List<(XElement? Orc, XElement? Obr)>();
+                    (XElement? Orc, XElement? Obr)? cur = null;
+                    foreach (var seg in root.Elements())
+                    {
+                        var nm = seg.Name.LocalName;
+                        if (nm == "ORC")
+                        {
+                            if (cur != null) groups.Add(cur.Value);
+                            cur = (seg, null);
+                        }
+                        else if (nm == "OBR")
+                        {
+                            if (cur != null && cur.Value.Obr == null) cur = (cur.Value.Orc, seg);
+                            else { if (cur != null) groups.Add(cur.Value); cur = (null, seg); }
+                        }
+                    }
+                    if (cur != null) groups.Add(cur.Value);
+
+                    foreach (var (gOrc, gObr) in groups)
+                    {
+                        var gPlacer = FieldComp(gObr, 2, 1).Length > 0 ? FieldComp(gObr, 2, 1) : Field(gObr, 2);
+                        var gFiller = FieldComp(gObr, 3, 1).Length > 0 ? FieldComp(gObr, 3, 1) : Field(gObr, 3);
+                        var ordId   = FieldComp(gOrc, 2, 1).Length > 0 ? FieldComp(gOrc, 2, 1) : gPlacer;
+                        var fillId  = FieldComp(gOrc, 3, 1).Length > 0 ? FieldComp(gOrc, 3, 1) : gFiller;
+                        var gObsDt  = Field(gObr, 7);
+                        var ordDt   = Field(gOrc, 9).Length > 0 ? Field(gOrc, 9) : (Field(gObr, 6).Length > 0 ? Field(gObr, 6) : gObsDt);
+                        var ordPrio = Field(gObr, 5).Length > 0 ? Field(gObr, 5) : FieldComp(gOrc, 7, 6);
+                        var ordProv = gOrc?.Element("ORC.12") != null ? gOrc : gObr;
+                        var provFld = ordProv == gOrc ? 12 : 16;
+                        xml.AppendLine("  <Order>");
+                        xml.AppendLine($"    <OrderId>{Esc(ordId)}</OrderId>");
+                        xml.AppendLine($"    <PlacerOrderNumber>{Esc(ordId)}</PlacerOrderNumber>");
+                        xml.AppendLine($"    <FillerOrderNumber>{Esc(fillId)}</FillerOrderNumber>");
+                        xml.AppendLine($"    <OrderStatus>{Esc(Field(gOrc, 1))}</OrderStatus>");
+                        xml.AppendLine($"    <OrderDateTime>{Esc(ordDt)}</OrderDateTime>");
+                        xml.AppendLine($"    <Priority>{Esc(ordPrio)}</Priority>");
+                        xml.AppendLine($"    <ClinicalInfo>{Esc(FieldComp(gObr, 13, 1).Length > 0 ? FieldComp(gObr, 13, 1) : Field(gObr, 13))}</ClinicalInfo>");
+                        xml.AppendLine($"    <OrderedTest><TestCode>{Esc(FieldComp(gObr, 4, 1))}</TestCode><TestName>{Esc(FieldComp(gObr, 4, 2))}</TestName></OrderedTest>");
+                        xml.AppendLine($"    <OrderingProvider><ProviderCode>{Esc(FieldComp(ordProv, provFld, 1))}</ProviderCode>" +
+                                       $"<LastName>{Esc(FieldComp(ordProv, provFld, 2))}</LastName><FirstName>{Esc(FieldComp(ordProv, provFld, 3))}</FirstName></OrderingProvider>");
+                        xml.AppendLine("  </Order>");
+                    }
+                    foreach (var spm in root.Elements("SPM"))
                     {
                         xml.AppendLine("  <Specimen>");
                         xml.AppendLine($"    <SpecimenId>{Esc(FieldComp(spm, 2, 1).Length > 0 ? FieldComp(spm, 2, 1) : Field(spm, 2))}</SpecimenId>");
@@ -2067,6 +2093,50 @@ namespace CareConnect.Services
         }
 
         // ── DEF-25: ORM O01 processor ────────────────────────────────────────
+        // One ordered test: the same shape ORM and OML both need. A message may carry several (ORC + OBR pairs).
+        private sealed record OrderInfo(string OrderId, string FillerId, string Code, string Name, string DateTime,
+            string Status, string Priority, string ClinicalInfo, string ProvCode, string ProvLast, string ProvFirst,
+            string SpecimenId, string SpecimenType, string SpecimenDateTime);
+
+        private static List<OrderInfo> ReadOrders(XDocument doc, string ctrlId, string defaultPriority)
+        {
+            static string Dt(string v)
+            {
+                v = (v ?? "").Replace("-", "").Replace("T", "").Replace(":", "");
+                return v.Length > 14 ? v[..14] : v;
+            }
+            var list = new List<OrderInfo>();
+            var orders = doc.Root?.Elements("Order").ToList() ?? new List<XElement>();
+            var specs  = doc.Root?.Elements("Specimen").ToList() ?? new List<XElement>();
+            for (int i = 0; i < orders.Count; i++)
+            {
+                var o = orders[i];
+                // the nth specimen goes with the nth order; a lone specimen (or one nested in the order) belongs to the first
+                var sp = o.Element("Specimen") ?? (i < specs.Count ? specs[i] : (specs.Count == 1 && i == 0 ? specs[0] : null));
+                var prov = o.Element("OrderingProvider");
+                list.Add(new OrderInfo(
+                    o.Element("OrderId")?.Value ?? o.Element("PlacerOrderNumber")?.Value ?? ctrlId,
+                    o.Element("FillerOrderNumber")?.Value ?? "",
+                    o.Element("OrderedTest")?.Element("TestCode")?.Value ?? o.Element("OrderCode")?.Value ?? "",
+                    o.Element("OrderedTest")?.Element("TestName")?.Value ?? o.Element("OrderName")?.Value ?? "",
+                    Dt(o.Element("OrderDateTime")?.Value ?? "") is { Length: > 0 } d ? d : Ts(),
+                    o.Element("OrderStatus")?.Value is { Length: > 0 } st ? st : "NW",
+                    o.Element("Priority")?.Value is { Length: > 0 } pr ? pr : defaultPriority,
+                    o.Element("ClinicalInfo")?.Value ?? o.Element("ReasonForStudy")?.Value ?? "",
+                    prov?.Element("ProviderCode")?.Value ?? prov?.Element("ProviderId")?.Value ?? "",
+                    prov?.Element("LastName")?.Value ?? "",
+                    prov?.Element("FirstName")?.Value ?? "",
+                    sp?.Element("SpecimenId")?.Value ?? sp?.Element("SpecimenNumber")?.Value ?? "",
+                    sp?.Element("SpecimenType")?.Value ?? sp?.Element("SpecimenSource")?.Value ?? "",
+                    Dt(sp?.Element("CollectionDateTime")?.Value ?? "")));
+            }
+            if (list.Count == 0)
+                list.Add(new OrderInfo(ctrlId, "", "", "", Ts(), "NW", defaultPriority, "", "", "", "", "", "", ""));
+            return list;
+        }
+
+        private static string FhirDate(string d) => d.Length >= 8 ? d[..4] + "-" + d[4..6] + "-" + d[6..8] : d;
+
         public static string ProcessORM(XDocument doc, string subType, string outputFormat, string hl7Version = "2.5.1")
         {
             var sendApp = V(doc, "MessageHeader/SendingApplication");
@@ -2083,15 +2153,15 @@ namespace CareConnect.Services
             var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
             var dob8   = dob.Length >= 8 ? dob[..8] : dob;
 
-            // Order information
-            var order     = doc.Root?.Element("Order");
-            var orderId   = order?.Element("OrderId")?.Value   ?? order?.Element("PlacerOrderNumber")?.Value ?? ctrlId;
-            var fillerId  = order?.Element("FillerOrderNumber")?.Value ?? "";
-            var orderCode = order?.Element("OrderedTest")?.Element("TestCode")?.Value ?? order?.Element("OrderCode")?.Value ?? "";
-            var orderName = order?.Element("OrderedTest")?.Element("TestName")?.Value ?? order?.Element("OrderName")?.Value ?? "";
-            var orderDt   = order?.Element("OrderDateTime")?.Value.Replace("-","").Replace("T","").Replace(":","") ?? Ts();
-            if (orderDt.Length > 14) orderDt = orderDt[..14];
-            var orderStatus = order?.Element("OrderStatus")?.Value ?? "NW"; // NW=New
+            // Order information: a message can carry several orders; the first stays available as "order" for older consumers.
+            var orders      = ReadOrders(doc, ctrlId, "R");
+            var first       = orders[0];
+            var orderId     = first.OrderId;
+            var fillerId    = first.FillerId;
+            var orderCode   = first.Code;
+            var orderName   = first.Name;
+            var orderDt     = first.DateTime;
+            var orderStatus = first.Status;
 
             // ── MAPPING VALIDATION (ORM) ──
             ValidateMappingFields($"ORM^{subType}", outputFormat,
@@ -2101,64 +2171,50 @@ namespace CareConnect.Services
                 (orderId,   "Order ID",              "ORC-2 (Placer Order Number)"),
                 (orderCode, "Order Code",            "OBR-4.1 (Universal Service Identifier)"));
 
+            var jsonOpts = new JsonSerializerOptions { WriteIndented = true };
             if (outputFormat == "FHIRR4")
             {
-                return $$"""
-{
-  "resourceType": "Bundle",
-  "id": "{{ctrlId}}",
-  "type": "message",
-  "entry": [
-    {
-      "resource": {
-        "resourceType": "ServiceRequest",
-        "id": "{{orderId}}",
-        "status": "{{(orderStatus == "NW" ? "active" : "completed")}}",
-        "intent": "order",
-        "subject": { "identifier": { "value": "{{acct}}" } },
-        "code": { "coding": [{ "code": "{{orderCode}}", "display": "{{orderName}}" }] },
-        "authoredOn": "{{(orderDt.Length >= 8 ? orderDt[..4] + "-" + orderDt[4..6] + "-" + orderDt[6..8] : orderDt)}}"
-      }
-    }
-  ]
-}
-""";
+                var entries = orders.Select(o => new {
+                    resource = new {
+                        resourceType = "ServiceRequest",
+                        id = o.OrderId,
+                        status = o.Status == "NW" ? "active" : "completed",
+                        intent = "order",
+                        subject = new { identifier = new { value = acct } },
+                        code = new { coding = new[] { new { code = o.Code, display = o.Name } } },
+                        authoredOn = FhirDate(o.DateTime)
+                    }
+                }).ToArray();
+                return JsonSerializer.Serialize(new { resourceType = "Bundle", id = ctrlId, type = "message", entry = entries }, jsonOpts);
             }
             if (outputFormat == "JSON")
             {
-                return $$"""
-{
-  "messageType": "ORM",
-  "subType": "{{subType}}",
-  "sendingApp": "{{sendApp}}",
-  "sendingFacility": "{{sendFac}}",
-  "controlId": "{{ctrlId}}",
-  "patient": { "account": "{{acct}}", "lastName": "{{lname}}", "firstName": "{{fname}}", "dob": "{{dob8}}", "gender": "{{gender}}" },
-  "order": { "orderId": "{{orderId}}", "fillerId": "{{fillerId}}", "code": "{{orderCode}}", "name": "{{orderName}}", "dateTime": "{{orderDt}}", "status": "{{orderStatus}}" }
-}
-""";
+                return JsonSerializer.Serialize(new {
+                    messageType = "ORM", subType, sendingApp = sendApp, sendingFacility = sendFac, controlId = ctrlId,
+                    patient = new { account = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    order  = new { orderId, fillerId, code = orderCode, name = orderName, dateTime = orderDt, status = orderStatus },
+                    orders = orders.Select(o => new { orderId = o.OrderId, fillerId = o.FillerId, code = o.Code, name = o.Name, dateTime = o.DateTime, status = o.Status }).ToArray()
+                }, jsonOpts);
             }
             if (outputFormat == "SQL")
             {
-                var safeAcct  = acct.Replace("'","''");
-                var safeLname = lname.Replace("'","''");
-                var safeFname = fname.Replace("'","''");
-                var safeCode  = orderCode.Replace("'","''");
-                var safeName  = orderName.Replace("'","''");
-                return $"INSERT INTO Orders (OrderId, FillerOrderId, AccountNumber, LastName, FirstName, DOB, Gender, OrderCode, OrderName, OrderDateTime, OrderStatus, ReceivedAt)\r\n"
-                     + $"VALUES ('{orderId}', '{fillerId}', '{safeAcct}', '{safeLname}', '{safeFname}', '{dob8}', '{gender}', '{safeCode}', '{safeName}', '{orderDt}', '{orderStatus}', GETUTCDATE());";
+                string E(string v) => v.Replace("'", "''");
+                return string.Join("\r\n", orders.Select(o =>
+                    "INSERT INTO Orders (OrderId, FillerOrderId, AccountNumber, LastName, FirstName, DOB, Gender, OrderCode, OrderName, OrderDateTime, OrderStatus, ReceivedAt)\r\n"
+                  + $"VALUES ('{E(o.OrderId)}', '{E(o.FillerId)}', '{E(acct)}', '{E(lname)}', '{E(fname)}', '{dob8}', '{gender}', '{E(o.Code)}', '{E(o.Name)}', '{o.DateTime}', '{E(o.Status)}', GETUTCDATE());"));
             }
 
             // Default: HL7 v2
             var sb = new StringBuilder();
             // BUG-ORM-MSH9: HL7 v2.5.1 §2.9 requires MSH-9.3 (message structure component).
-            // ORM^O01 message structure is ORM_O01; without MSH-9.3, receiving systems may
-            // fail strict conformance validation or be unable to select the correct schema.
             sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||ORM^{subType}^ORM_O01|{ctrlId}|{procId}|{hl7Version}");
-            // PID: field 4=empty, 5=name, 6=empty(mother's maiden), 7=DOB, 8=sex
             sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}||{dob8}|{gender}");
-            sb.AppendLine($"ORC|{orderStatus}|{orderId}|{fillerId}|||||||{orderDt}");
-            sb.AppendLine($"OBR|1|{orderId}|{fillerId}|{orderCode}^{orderName}|||{orderDt}");
+            for (int i = 0; i < orders.Count; i++)
+            {
+                var o = orders[i];
+                sb.AppendLine($"ORC|{o.Status}|{o.OrderId}|{o.FillerId}|||||||{o.DateTime}");
+                sb.AppendLine($"OBR|{i + 1}|{o.OrderId}|{o.FillerId}|{o.Code}^{o.Name}|||{o.DateTime}");
+            }
             return sb.ToString().TrimEnd();
         }
 
@@ -2670,30 +2726,22 @@ namespace CareConnect.Services
             var dob8   = dob.Length >= 8 ? dob[..8] : dob;
             var gender = NormalizeGender(V(doc, "DemographicEntity/Patient/Person/Gender"));
 
-            var order      = doc.Root?.Element("Order");
-            var orderId    = order?.Element("OrderId")?.Value   ?? order?.Element("PlacerOrderNumber")?.Value ?? ctrlId;
-            var fillerId   = order?.Element("FillerOrderNumber")?.Value ?? "";
-            var orderCode  = order?.Element("OrderedTest")?.Element("TestCode")?.Value ?? order?.Element("OrderCode")?.Value ?? "";
-            var orderName  = order?.Element("OrderedTest")?.Element("TestName")?.Value ?? order?.Element("OrderName")?.Value ?? "";
-            var orderDt    = order?.Element("OrderDateTime")?.Value ?? Ts();
-            orderDt = orderDt.Replace("-","").Replace("T","").Replace(":","");
-            if (orderDt.Length > 14) orderDt = orderDt[..14];
-            var priority   = order?.Element("Priority")?.Value ?? "R";  // R=Routine, S=Stat
-            var clinicalInfo = order?.Element("ClinicalInfo")?.Value ?? order?.Element("ReasonForStudy")?.Value ?? "";
-
-            // Specimen
-            var spec       = doc.Root?.Element("Specimen") ?? order?.Element("Specimen");
-            var specId     = spec?.Element("SpecimenId")?.Value ?? spec?.Element("SpecimenNumber")?.Value ?? "";
-            var specType   = spec?.Element("SpecimenType")?.Value ?? spec?.Element("SpecimenSource")?.Value ?? "";
-            var specDt     = spec?.Element("CollectionDateTime")?.Value ?? "";
-            specDt = specDt.Replace("-","").Replace("T","").Replace(":","");
-            if (specDt.Length > 14) specDt = specDt[..14];
-
-            // Ordering provider
-            var ord     = order?.Element("OrderingProvider");
-            var ordCode = ord?.Element("ProviderCode")?.Value ?? ord?.Element("ProviderId")?.Value ?? "";
-            var ordLast = ord?.Element("LastName")?.Value ?? "";
-            var ordFirst= ord?.Element("FirstName")?.Value ?? "";
+            // A message can carry several orders (one ORC + OBR + SPM group each); the first stays available as "order"/"specimen".
+            var orders     = ReadOrders(doc, ctrlId, "R");   // R=Routine, S=Stat
+            var f1         = orders[0];
+            var orderId    = f1.OrderId;
+            var fillerId   = f1.FillerId;
+            var orderCode  = f1.Code;
+            var orderName  = f1.Name;
+            var orderDt    = f1.DateTime;
+            var priority   = f1.Priority;
+            var clinicalInfo = f1.ClinicalInfo;
+            var specId     = f1.SpecimenId;
+            var specType   = f1.SpecimenType;
+            var specDt     = f1.SpecimenDateTime;
+            var ordCode    = f1.ProvCode;
+            var ordLast    = f1.ProvLast;
+            var ordFirst   = f1.ProvFirst;
 
             // ── MAPPING VALIDATION (OML) ──
             ValidateMappingFields($"OML^{subType}", outputFormat,
@@ -2703,93 +2751,105 @@ namespace CareConnect.Services
                 (orderId,   "Order ID",              "ORC-2 (Placer Order Number)"),
                 (orderCode, "Order/Test Code",       "OBR-4.1 (Universal Service Identifier)"));
 
+            var jsonOpts = new JsonSerializerOptions { WriteIndented = true };
             if (outputFormat == "FHIRR4")
             {
                 var patGuid = Guid.NewGuid().ToString();
-                var srGuid  = Guid.NewGuid().ToString();
-                var spGuid  = Guid.NewGuid().ToString();
-                // BUG-OML-PUT: Use conditional PUT for Patient and ServiceRequest so OML resends
-                // are idempotent — POST would create duplicate resources on replay.
+                // BUG-OML-PUT: conditional PUT for Patient and ServiceRequest so OML resends are idempotent.
                 var omlFacSlug = Regex.Replace(sendFac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
                 if (string.IsNullOrEmpty(omlFacSlug)) omlFacSlug = "unknown";
                 var omlPatId = $"{omlFacSlug}-{acct}";
-                var patEntry = new {
-                    resource = new {
-                        resourceType = "Patient",
-                        id = omlPatId,
-                        identifier = new[]{ new { system = $"urn:facility:{sendFac}:mrn", value = acct } },
-                        name = new[]{ new { family = lname, given = new[]{ fname } } },
-                        birthDate = dob8.Length == 8 ? $"{dob8[..4]}-{dob8[4..6]}-{dob8[6..8]}" : dob8,
-                        gender = gender == "M" ? "male" : gender == "F" ? "female" : "unknown"
-                    },
-                    request = new { method = "PUT", url = $"Patient/{omlPatId}" },
-                    fullUrl = $"urn:uuid:{patGuid}"
+                var entries = new List<object>
+                {
+                    new {
+                        resource = new {
+                            resourceType = "Patient",
+                            id = omlPatId,
+                            identifier = new[]{ new { system = $"urn:facility:{sendFac}:mrn", value = acct } },
+                            name = new[]{ new { family = lname, given = new[]{ fname } } },
+                            birthDate = dob8.Length == 8 ? $"{dob8[..4]}-{dob8[4..6]}-{dob8[6..8]}" : dob8,
+                            gender = gender == "M" ? "male" : gender == "F" ? "female" : "unknown"
+                        },
+                        request = new { method = "PUT", url = $"Patient/{omlPatId}" },
+                        fullUrl = $"urn:uuid:{patGuid}"
+                    }
                 };
                 var omlSrIdentSystem = $"urn:facility:{sendFac}:order";
-                var srEntry = new {
-                    resource = new {
-                        resourceType = "ServiceRequest",
-                        id = orderId,
-                        identifier = new[]{ new { system = omlSrIdentSystem, value = orderId } },
-                        status = "active",
-                        intent = "order",
-                        priority = priority == "S" ? "stat" : "routine",
-                        code = new { coding = new[]{ new { code = orderCode, display = orderName } }, text = orderName },
-                        subject = new { reference = $"urn:uuid:{patGuid}" },
-                        authoredOn = orderDt.Length >= 8 ? $"{orderDt[..4]}-{orderDt[4..6]}-{orderDt[6..8]}" : orderDt,
-                        note = string.IsNullOrEmpty(clinicalInfo) ? null : new[]{ new { text = clinicalInfo } }
-                    },
-                    request = new { method = "PUT", url = $"ServiceRequest?identifier={Uri.EscapeDataString(omlSrIdentSystem)}|{Uri.EscapeDataString(orderId)}" },
-                    fullUrl = $"urn:uuid:{srGuid}"
-                };
-                var entries = string.IsNullOrEmpty(specId)
-                    ? new object[]{ patEntry, srEntry }
-                    : new object[]{ patEntry, srEntry, new {
+                foreach (var o in orders)
+                {
+                    entries.Add(new {
                         resource = new {
-                            resourceType = "Specimen",
-                            id = specId,
-                            type = new { coding = new[]{ new { display = specType } }, text = specType },
+                            resourceType = "ServiceRequest",
+                            id = o.OrderId,
+                            identifier = new[]{ new { system = omlSrIdentSystem, value = o.OrderId } },
+                            status = "active",
+                            intent = "order",
+                            priority = o.Priority == "S" ? "stat" : "routine",
+                            code = new { coding = new[]{ new { code = o.Code, display = o.Name } }, text = o.Name },
                             subject = new { reference = $"urn:uuid:{patGuid}" },
-                            collection = new { collectedDateTime = specDt.Length >= 8 ? $"{specDt[..4]}-{specDt[4..6]}-{specDt[6..8]}" : specDt }
+                            authoredOn = FhirDate(o.DateTime),
+                            note = string.IsNullOrEmpty(o.ClinicalInfo) ? null : new[]{ new { text = o.ClinicalInfo } }
                         },
-                        request = new { method = "POST", url = "Specimen" },
-                        fullUrl = $"urn:uuid:{spGuid}"
-                    } };
+                        request = new { method = "PUT", url = $"ServiceRequest?identifier={Uri.EscapeDataString(omlSrIdentSystem)}|{Uri.EscapeDataString(o.OrderId)}" },
+                        fullUrl = $"urn:uuid:{Guid.NewGuid()}"
+                    });
+                    if (!string.IsNullOrEmpty(o.SpecimenId))
+                        entries.Add(new {
+                            resource = new {
+                                resourceType = "Specimen",
+                                id = o.SpecimenId,
+                                type = new { coding = new[]{ new { display = o.SpecimenType } }, text = o.SpecimenType },
+                                subject = new { reference = $"urn:uuid:{patGuid}" },
+                                collection = new { collectedDateTime = FhirDate(o.SpecimenDateTime) }
+                            },
+                            request = new { method = "POST", url = "Specimen" },
+                            fullUrl = $"urn:uuid:{Guid.NewGuid()}"
+                        });
+                }
                 // BUG-09-FIX: Bundle.timestamp required on all FHIR transaction bundles
                 var bundle = new { resourceType = "Bundle", type = "transaction", timestamp = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"), entry = entries };
-                return System.Text.Json.JsonSerializer.Serialize(bundle,
-                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
             }
             if (outputFormat == "JSON")
             {
-                return System.Text.Json.JsonSerializer.Serialize(new {
+                return JsonSerializer.Serialize(new {
                     messageType = "OML", subType, sendingFacility = sendFac, controlId = ctrlId,
                     patient  = new { account = acct, lastName = lname, firstName = fname, dob = dob8, gender },
                     order    = new { orderId, fillerId, code = orderCode, name = orderName, dateTime = orderDt, priority, clinicalInfo },
                     specimen = new { id = specId, type = specType, collectionDateTime = specDt },
-                    orderingProvider = new { code = ordCode, lastName = ordLast, firstName = ordFirst }
-                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                    orderingProvider = new { code = ordCode, lastName = ordLast, firstName = ordFirst },
+                    orders = orders.Select(o => new {
+                        orderId = o.OrderId, fillerId = o.FillerId, code = o.Code, name = o.Name, dateTime = o.DateTime,
+                        priority = o.Priority, clinicalInfo = o.ClinicalInfo,
+                        specimen = new { id = o.SpecimenId, type = o.SpecimenType, collectionDateTime = o.SpecimenDateTime },
+                        orderingProvider = new { code = o.ProvCode, lastName = o.ProvLast, firstName = o.ProvFirst }
+                    }).ToArray()
+                }, jsonOpts);
             }
             if (outputFormat == "SQL")
             {
                 string E(string v) => v.Replace("'","''");
-                return $"-- CareConnect generated SQL (OML^{subType})\r\n"
+                var head = $"-- CareConnect generated SQL (OML^{subType})\r\n"
                      + $"MERGE INTO Patients AS t USING (VALUES ('{E(acct)}')) AS s(AccountNumber) ON t.AccountNumber=s.AccountNumber\r\n"
                      + $"  WHEN MATCHED THEN UPDATE SET LastName='{E(lname)}',FirstName='{E(fname)}',UpdatedAt=GETUTCDATE()\r\n"
-                     + $"  WHEN NOT MATCHED THEN INSERT (AccountNumber,LastName,FirstName,DOB,Gender,InsertedAt) VALUES ('{E(acct)}','{E(lname)}','{E(fname)}','{dob8}','{gender}',GETUTCDATE());\r\n"
-                     + $"INSERT INTO LabOrders (OrderId,FillerOrderId,AccountNumber,OrderCode,OrderName,Priority,ClinicalInfo,SpecimenType,OrderDateTime,ReceivedAt)\r\n"
-                     + $"VALUES ('{E(orderId)}','{E(fillerId)}','{E(acct)}','{E(orderCode)}','{E(orderName)}','{E(priority)}','{E(clinicalInfo)}','{E(specType)}','{orderDt}',GETUTCDATE());";
+                     + $"  WHEN NOT MATCHED THEN INSERT (AccountNumber,LastName,FirstName,DOB,Gender,InsertedAt) VALUES ('{E(acct)}','{E(lname)}','{E(fname)}','{dob8}','{gender}',GETUTCDATE());";
+                return head + string.Concat(orders.Select(o =>
+                       "\r\nINSERT INTO LabOrders (OrderId,FillerOrderId,AccountNumber,OrderCode,OrderName,Priority,ClinicalInfo,SpecimenType,OrderDateTime,ReceivedAt)\r\n"
+                     + $"VALUES ('{E(o.OrderId)}','{E(o.FillerId)}','{E(acct)}','{E(o.Code)}','{E(o.Name)}','{E(o.Priority)}','{E(o.ClinicalInfo)}','{E(o.SpecimenType)}','{o.DateTime}',GETUTCDATE());"));
             }
 
-            // Default: HL7 v2 — MSH, PID, ORC, OBR, SPM
+            // Default: HL7 v2 — MSH, PID, then ORC, OBR (and SPM) for every order
             var sb = new StringBuilder();
             sb.AppendLine($"MSH|^~\\&|{sendApp}|{sendFac}|CareConnect|CareConnect|{Ts()}||OML^{subType}|{ctrlId}|{procId}|{hl7Ver}");
-            // PID: field 4=empty, 5=name, 6=empty(mother's maiden), 7=DOB, 8=sex
             sb.AppendLine($"PID|1||{acct}^^^{sendFac}^MR||{lname}^{fname}||{dob8}|{gender}");
-            sb.AppendLine($"ORC|NW|{orderId}|{fillerId}|||{priority}||||{orderDt}|||{ordCode}^{ordLast}^{ordFirst}");
-            sb.AppendLine($"OBR|1|{orderId}|{fillerId}|{orderCode}^{orderName}|{priority}||{specDt}|||||{clinicalInfo}||||||{ordCode}^{ordLast}^{ordFirst}");
-            if (!string.IsNullOrEmpty(specId))
-                sb.AppendLine($"SPM|1|{specId}||{specType}|||||||||||{specDt}");
+            for (int i = 0; i < orders.Count; i++)
+            {
+                var o = orders[i];
+                sb.AppendLine($"ORC|NW|{o.OrderId}|{o.FillerId}|||{o.Priority}||||{o.DateTime}|||{o.ProvCode}^{o.ProvLast}^{o.ProvFirst}");
+                sb.AppendLine($"OBR|{i + 1}|{o.OrderId}|{o.FillerId}|{o.Code}^{o.Name}|{o.Priority}||{o.SpecimenDateTime}|||||{o.ClinicalInfo}||||||{o.ProvCode}^{o.ProvLast}^{o.ProvFirst}");
+                if (!string.IsNullOrEmpty(o.SpecimenId))
+                    sb.AppendLine($"SPM|{i + 1}|{o.SpecimenId}||{o.SpecimenType}|||||||||||{o.SpecimenDateTime}");
+            }
             return sb.ToString().TrimEnd();
         }
 

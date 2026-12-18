@@ -135,6 +135,50 @@ namespace CareConnect.Tests
             Assert.Equal(new[] { "93010", "93458", "99285" }, codes);
         }
 
+        [Theory]
+        [InlineData("ORM_O01_Order", "JSON")]
+        [InlineData("ORM_O01_Order", "FHIRR4")]
+        [InlineData("ORM_O01_Order", "SQL")]
+        [InlineData("ORM_O01_Order", "HL7v2")]
+        [InlineData("OML_O21_LabOrder", "JSON")]
+        [InlineData("OML_O21_LabOrder", "FHIRR4")]
+        [InlineData("OML_O21_LabOrder", "SQL")]
+        [InlineData("OML_O21_LabOrder", "HL7v2")]
+        public void Orders_keep_every_ordered_test(string sample, string format)
+        {
+            var o = Run(sample, format);
+            // the samples carry three orders each; every one must survive every output format
+            if (sample.StartsWith("ORM")) { Assert.Contains("85025", o); Assert.Contains("80053", o); Assert.Contains("83840", o); }
+            else                          { Assert.Contains("49765-1", o); Assert.Contains("2823-3", o); Assert.Contains("6690-2", o); }
+        }
+
+        [Fact]
+        public void Oml_json_pairs_each_order_with_its_own_specimen()
+        {
+            using var d = JsonDocument.Parse(Run("OML_O21_LabOrder", "JSON"));
+            var orders = d.RootElement.GetProperty("orders").EnumerateArray().ToArray();
+            Assert.Equal(3, orders.Length);
+            Assert.Equal("SPEC100245001", orders[0].GetProperty("specimen").GetProperty("id").GetString());
+            Assert.Equal("SPEC100245003", orders[2].GetProperty("specimen").GetProperty("id").GetString());
+        }
+
+        [Fact]
+        public void Siu_json_carries_status_end_time_and_location()
+        {
+            using var d = JsonDocument.Parse(Run("SIU_S12_Schedule", "JSON"));
+            var a = d.RootElement.GetProperty("appointment");
+            Assert.Equal("BOOKED", a.GetProperty("status").GetString());
+            Assert.Equal("20241122110000", a.GetProperty("endTime").GetString());
+            Assert.Equal("RCH", a.GetProperty("facilityCode").GetString());
+        }
+
+        [Fact]
+        public void Mfn_json_has_the_phone_number()
+        {
+            using var d = JsonDocument.Parse(Run("MFN_M02_Staff", "JSON"));
+            Assert.Equal("518-5550300", d.RootElement.GetProperty("phone").GetString());
+        }
+
         [Fact]
         public void Xml_input_to_fhir_uses_the_mrn_and_has_no_nulls_or_empty_values()
         {
