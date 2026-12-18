@@ -188,6 +188,17 @@ namespace CareConnect.Services
                     }
                 }
             }
+            // ProPM-shaped demographics keep whatever the flat rows do not map (name prefix/suffix, a second phone, race...).
+            if (clientDoc.Root?.Name.LocalName == "Mainroot")
+            {
+                var srcDemo = clientDoc.Root.Element("DemographicEntity");
+                if (srcDemo != null)
+                {
+                    var dstDemo = root.Element("DemographicEntity");
+                    if (dstDemo == null) root.AddFirst(new XElement(srcDemo));
+                    else MergeMissing(srcDemo, dstDemo);
+                }
+            }
             // Results keep the fields the flat rows do not map (which order a result belongs to, its comment).
             if (clientDoc.Root?.Name.LocalName == "Mainroot")
             {
@@ -205,6 +216,23 @@ namespace CareConnect.Services
             }
             EnsureAccountNumber(root);
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
+        }
+
+        // Copy into dst every leaf that src has and dst lacks (matched by element name and position); never overwrites a value.
+        private static void MergeMissing(XElement src, XElement dst)
+        {
+            foreach (var grp in src.Elements().GroupBy(e => e.Name.LocalName))
+            {
+                var srcItems = grp.ToList();
+                var dstItems = dst.Elements(grp.Key).ToList();
+                for (int i = 0; i < srcItems.Count; i++)
+                {
+                    if (i >= dstItems.Count) { dst.Add(new XElement(srcItems[i])); continue; }
+                    if (srcItems[i].HasElements) MergeMissing(srcItems[i], dstItems[i]);
+                    else if (string.IsNullOrWhiteSpace(dstItems[i].Value) && !string.IsNullOrWhiteSpace(srcItems[i].Value))
+                        dstItems[i].Value = srcItems[i].Value;
+                }
+            }
         }
 
         // Some mapping tables (SIU, ORU...) map the MRN to Person/MedicalRecordNumber while the
@@ -3165,8 +3193,8 @@ WHEN NOT MATCHED THEN
                     // FHIR-04: build Patient resource with telecom only when present (FHIR forbids null array values)
                     BuildPatientEntry(PatientKey(srcDoc, acct), fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList,
                         srcDoc != null ? First2(V(srcDoc, "DemographicEntity/Patient/MaritalStatus"), V(srcDoc, "DemographicEntity/Patient/Person/MaritalStatus")) : "",
-                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/PersonName/Prefix") : "",
-                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/PersonName/suffix") : ""),
+                        srcDoc != null ? First2(V(srcDoc, "DemographicEntity/Patient/Person/PersonName/Prefix"), V(srcDoc, "DemographicEntity/Patient/Person/Prefix")) : "",
+                        srcDoc != null ? First2(V(srcDoc, "DemographicEntity/Patient/Person/PersonName/suffix"), V(srcDoc, "DemographicEntity/Patient/Person/suffix")) : ""),
 
                     // FHIR-05: Practitioner resource referenced by Encounter.participant
                     new { resource = new {

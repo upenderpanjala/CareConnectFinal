@@ -85,5 +85,21 @@ namespace CareConnect.Tests
             Assert.Equal("A2", obs[1].Element("OrderNumber")?.Value);
             Assert.Equal("high", obs[1].Element("Comment")?.Value);
         }
+
+        [Fact]
+        public void Propm_xml_keeps_demographic_fields_that_have_no_mapping_row()
+        {
+            const string xml = @"<Mainroot><DemographicEntity><Patient><Person><MedicalRecordNumber>M1</MedicalRecordNumber>
+  <PersonName><LastName>Fam</LastName><FirstName>Giv</FirstName><suffix>Jr</suffix><Prefix>Mr</Prefix></PersonName>
+  <PersonPhoneNumber><Number>111</Number></PersonPhoneNumber><PersonPhoneNumber><Number>222</Number></PersonPhoneNumber>
+  </Person></Patient></DemographicEntity></Mainroot>";
+            var rows = new[] { "DemographicEntity/Patient/Person/MedicalRecordNumber", "DemographicEntity/Patient/Person/PersonName/LastName",
+                               "DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number" }.ToDictionary(p => p, p => p);
+            var propm = XmlTemplateParser.RewriteClientXmlToProPM(XDocument.Parse(xml), rows);
+            var person = propm.Root!.Element("DemographicEntity")!.Element("Patient")!.Element("Person")!;
+            Assert.Equal("Jr", person.Element("PersonName")?.Element("suffix")?.Value);
+            Assert.Equal("Mr", person.Element("PersonName")?.Element("Prefix")?.Value);
+            Assert.Equal(2, person.Elements("PersonPhoneNumber").Count());
+        }
     }
 }
