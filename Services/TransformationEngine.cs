@@ -1961,12 +1961,17 @@ namespace CareConnect.Services
                                        $"<LastName>{Esc(FieldComp(ordProv, provFld, 2))}</LastName><FirstName>{Esc(FieldComp(ordProv, provFld, 3))}</FirstName></OrderingProvider>");
                         xml.AppendLine("  </Order>");
                     }
+                    int specIdx = 0;
                     foreach (var spm in root.Elements("SPM"))
                     {
+                        // collection time: SPM-17, else the matching order's OBR-7 (many senders only fill that one)
+                        var spmCollected = FieldComp(spm, 17, 1).Length > 0 ? FieldComp(spm, 17, 1) : Field(spm, 17);
+                        if (spmCollected.Length == 0 && specIdx < groups.Count) spmCollected = Field(groups[specIdx].Obr, 7);
+                        specIdx++;
                         xml.AppendLine("  <Specimen>");
                         xml.AppendLine($"    <SpecimenId>{Esc(FieldComp(spm, 2, 1).Length > 0 ? FieldComp(spm, 2, 1) : Field(spm, 2))}</SpecimenId>");
                         xml.AppendLine($"    <SpecimenType>{Esc(FieldComp(spm, 4, 1).Length > 0 ? FieldComp(spm, 4, 1) : Field(spm, 4))}</SpecimenType>");
-                        xml.AppendLine($"    <CollectionDateTime>{Esc(FieldComp(spm, 17, 1).Length > 0 ? FieldComp(spm, 17, 1) : Field(spm, 17))}</CollectionDateTime>");
+                        xml.AppendLine($"    <CollectionDateTime>{Esc(spmCollected)}</CollectionDateTime>");
                         xml.AppendLine("  </Specimen>");
                     }
                 }
