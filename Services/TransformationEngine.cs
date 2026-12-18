@@ -1012,7 +1012,7 @@ namespace CareConnect.Services
                 return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
                                     apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc, apptDescCd, mname);
             if (outputFormat == "JSON")
-                return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType);
+                return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType, apptStatus, apptDesc, outTime, locType);
             if (outputFormat == "SQL")
                 return BuildSiuSql(sendFac, acctNum, apptAcct, apptDt, duration, facCode, facName, provCode);
 
@@ -1928,6 +1928,18 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <AppointmentLocation>{Esc(schLocation)}</AppointmentLocation>");
                     xml.AppendLine($"    <AppointmentReason>{Esc(schReason)}</AppointmentReason>");
                     xml.AppendLine($"    <AppointmentDescriptionCode>{Esc(schReasonCode)}</AppointmentDescriptionCode>");
+                    xml.AppendLine($"    <OutTime>{Esc(FieldComp(sch, 11, 5))}</OutTime>");
+                    xml.AppendLine($"    <AppointmentStatus>{Esc(FieldComp(sch, 25, 1))}</AppointmentStatus>");
+                    // AIL-3 is a location (point of care ^ room ^ bed ^ facility ...): the facility is component 4, falling back to component 1.
+                    var ail0 = ails.FirstOrDefault();
+                    if (ail0 != null)
+                    {
+                        var fCode = FieldComp(ail0, 3, 4).Length > 0 ? FieldComp(ail0, 3, 4) : FieldComp(ail0, 3, 1);
+                        var fName = FieldComp(ail0, 3, 9).Length > 0 ? FieldComp(ail0, 3, 9) : FieldComp(ail0, 3, 5);
+                        xml.AppendLine($"    <FacilityCode>{Esc(fCode)}</FacilityCode>");
+                        xml.AppendLine($"    <FacilityName>{Esc(fName)}</FacilityName>");
+                        xml.AppendLine($"    <LocationType>{Esc(FieldComp(ail0, 4, 1))}</LocationType>");
+                    }
                     if (aigs.Count > 0) xml.AppendLine($"    <Provider>{Esc(FieldComp(aigs[0], 3, 1))}</Provider>");
                     xml.AppendLine("  </Appointment>");
                 }
@@ -2822,11 +2834,12 @@ WHEN NOT MATCHED THEN
 
         private static string BuildSiuJson(string fac, string acct, string lname, string fname,
             string dob, string gender, string apptAcct, string apptDt, string duration,
-            string facCode, string facName, string provCode, string provLname, string provFname, string subType)
+            string facCode, string facName, string provCode, string provLname, string provFname, string subType,
+            string status = "", string description = "", string endTime = "", string locationType = "")
         => JsonSerializer.Serialize(new{
             messageType="SIU", subType, facility=fac, patientAccount=acct,
             patient=new{lastName=lname,firstName=fname,dob,gender},
-            appointment=new{id=apptAcct,dateTime=apptDt,duration,facilityCode=facCode,facilityName=facName},
+            appointment=new{id=apptAcct,dateTime=apptDt,endTime,duration,status,description,facilityCode=facCode,facilityName=facName,locationType},
             provider=new{code=provCode,lastName=provLname,firstName=provFname},
             generatedAt=DateTime.UtcNow.ToString("O")
         }, new JsonSerializerOptions{WriteIndented=true});
