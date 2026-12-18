@@ -172,9 +172,22 @@ namespace CareConnect.Services
             }
             // Client XML that is already ProPM-shaped: carry repeating blocks that have no flat mapping rows.
             if (clientDoc.Root?.Name.LocalName == "Mainroot")
+            {
                 foreach (var blk in new[]{"IN","Gurantor","Billing"})
                     if (root.Element(blk) == null)
                         foreach (var e in clientDoc.Root.Elements(blk)) root.Add(new XElement(e));
+                // Orders and specimens (ORM / OML): the flat rows only carry the first one, so when the message has
+                // several, take them all from the source in order.
+                foreach (var blk in new[]{"Order","Specimen","BarDiagnosis","BarProcedure"})
+                {
+                    var all = clientDoc.Root.Elements(blk).ToList();
+                    if (all.Count > root.Elements(blk).Count())
+                    {
+                        root.Elements(blk).ToList().ForEach(e => e.Remove());
+                        foreach (var e in all) root.Add(new XElement(e));
+                    }
+                }
+            }
             EnsureAccountNumber(root);
             return new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         }
@@ -1065,6 +1078,8 @@ namespace CareConnect.Services
         // ─────────────────────────────────────────────────────────────────
         //  MFN M02 — Step 8: MFN - MSH and STF Segments Mapping
         // ─────────────────────────────────────────────────────────────────
+        private static string First2(string a, string b) => string.IsNullOrWhiteSpace(a) ? b : a;
+
         public static string ProcessMFN(XDocument doc, string outputFormat, string hl7Version = "2.5.1")
         {
             var sendApp = V(doc, "MessageHeader/SendingApplication");
@@ -1104,7 +1119,7 @@ namespace CareConnect.Services
             if (outputFormat == "FHIRR4")
                 return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfMname, stfStatus);
             if (outputFormat == "JSON")
-                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone, stfStatus, V(doc, "StaffMember/Specialty"));
+                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone, stfStatus, First2(V(doc, "StaffMember/Specialty"), stfSvc));
             if (outputFormat == "SQL")
                 return BuildMfnSql(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
 
