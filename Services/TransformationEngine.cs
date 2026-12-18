@@ -1104,7 +1104,7 @@ namespace CareConnect.Services
             if (outputFormat == "FHIRR4")
                 return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfMname, stfStatus);
             if (outputFormat == "JSON")
-                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
+                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone, stfStatus, V(doc, "StaffMember/Specialty"));
             if (outputFormat == "SQL")
                 return BuildMfnSql(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
 
@@ -1679,7 +1679,11 @@ namespace CareConnect.Services
                 var stfTitle     = FieldComp(stf, 8, 1);
                 var stfSpec      = FieldComp(pra, 5, 1).Length > 0 ? FieldComp(pra, 5, 1) : Field(pra, 5);
                 var stfNpi       = Field(stf, 2);
-                var stfPhone     = Field(stf, 10);
+                // STF-10 is an XTN: number in component 1, or area code (6) + local number (7). Field() would return only the empty first component.
+                var stfPhone     = FieldComp(stf, 10, 1).Length > 0 ? FieldComp(stf, 10, 1)
+                                 : (FieldComp(stf, 10, 7).Length > 0
+                                     ? (FieldComp(stf, 10, 6).Length > 0 ? FieldComp(stf, 10, 6) + "-" + FieldComp(stf, 10, 7) : FieldComp(stf, 10, 7))
+                                     : "");
                 var stfAddr1     = FieldComp(stf, 11, 1);
                 var stfCity      = FieldComp(stf, 11, 3);
                 var stfState     = FieldComp(stf, 11, 4);
@@ -2897,11 +2901,11 @@ WHEN NOT MATCHED THEN
         }
 
         private static string BuildMfnJson(string id, string lname, string fname,
-            string gender, string dob, string dept, string svc, string phone)
+            string gender, string dob, string dept, string svc, string phone, string status = "", string specialty = "")
         => JsonSerializer.Serialize(new{
             messageType="MFN", providerId=id,
             name=new{lastName=lname,firstName=fname},
-            gender, dob, department=dept, service=svc, phone,
+            gender, dob, department=dept, service=svc, phone, active=status, specialty,
             generatedAt=DateTime.UtcNow.ToString("O")
         }, new JsonSerializerOptions{WriteIndented=true});
 
