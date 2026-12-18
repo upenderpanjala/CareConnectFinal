@@ -113,5 +113,17 @@ namespace CareConnect.Tests
             }
             Assert.Equal(Stable(File.ReadAllText(file)), actual);
         }
-    }
+    
+        [Fact]
+        public void Fhir_has_no_empty_practitioner_when_pv1_has_no_provider()
+        {
+            var hl7 = "MSH|^~\\&|T|F|CC|CC|20250101120000||ADT^A04|X1|P|2.5.1\rEVN|A04|20250101120000\rPID|1||M1^^^F^MR||Fam^Giv||19700315|F\rPV1|1|O|C1\r";
+            var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+            var o = Hl7Processor.ProcessADT(doc, "A04", "FHIRR4");
+            Assert.DoesNotContain("\"Practitioner\"", o);
+            Assert.DoesNotContain("\"participant\"", o);
+            Assert.Contains("\"Patient\"", o);
+            Assert.Contains("1970-03-15", o);
+        }
+}
 }

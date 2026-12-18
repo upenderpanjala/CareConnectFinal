@@ -3040,9 +3040,26 @@ WHEN NOT MATCHED THEN
                 // Merge extra entries into the bundle
                 var allEntries = bundle.entry.Concat(extraEntries).ToArray();
                 var fullBundle = new { bundle.resourceType, bundle.type, bundle.timestamp, entry = allEntries };
-                return JsonSerializer.Serialize(fullBundle, new JsonSerializerOptions{WriteIndented=true});
+                return DropEmptyProvider(JsonSerializer.Serialize(fullBundle, new JsonSerializerOptions{WriteIndented=true}), provCode, provLname, provFname);
             }
-            return JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull});
+            return DropEmptyProvider(JsonSerializer.Serialize(bundle, new JsonSerializerOptions{WriteIndented=true, DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull}), provCode, provLname, provFname);
+        }
+
+        // When the message has no attending provider (PV1-7 empty), do not send an empty Practitioner
+        // (blank identifier, blank name) or an Encounter participant that points at it.
+        private static string DropEmptyProvider(string json, string provCode, string provLname, string provFname)
+        {
+            if (!string.IsNullOrWhiteSpace(provCode) || !string.IsNullOrWhiteSpace(provLname) || !string.IsNullOrWhiteSpace(provFname)) return json;
+            var root = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+            if (root?["entry"] is not System.Text.Json.Nodes.JsonArray entries) return json;
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                var res = entries[i]?["resource"];
+                var type = res?["resourceType"]?.GetValue<string>();
+                if (type == "Practitioner") entries.RemoveAt(i);
+                else if (type == "Encounter" && res is System.Text.Json.Nodes.JsonObject enc) enc.Remove("participant");
+            }
+            return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         }
 
         // FHIR-04: build Patient bundle entry without telecom property when list is empty
