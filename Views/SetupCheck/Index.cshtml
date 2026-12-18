@@ -1,0 +1,26 @@
+@model List<CareConnect.Controllers.SetupCheckRow>
+<div style="margin-bottom:1rem">
+  <div style="font-size:1.1rem;font-weight:700;color:var(--blue)">&#x2705; Setup check</div>
+  <div style="font-size:.8rem;color:var(--muted);margin-top:2px">
+    Checks the database, each active channel's listener port and its destination. It only opens a connection; no message is sent.
+    <a href="/SetupCheck">Run again</a>
+  </div>
+</div>
+@{ var bad = Model.Count(r => !r.Ok); }
+<div style="padding:10px 14px;border-radius:8px;margin-bottom:12px;font-size:.85rem;font-weight:600;background:@(bad==0?"#DCFCE7":"#FEE2E2");color:@(bad==0?"#166534":"#991B1B")">
+  @(bad == 0 ? "Everything checked is connected." : bad + " item(s) need attention.")
+</div>
+<table style="width:100%;border-collapse:collapse;font-size:.82rem">
+  <thead><tr style="text-align:left;color:var(--muted)"><th style="padding:6px">Area</th><th>Check</th><th>Result</th><th>Details</th></tr></thead>
+  <tbody>
+  @foreach (var r in Model)
+  {
+    <tr style="border-top:1px solid #E5E7EB">
+      <td style="padding:6px">@r.Area</td>
+      <td>@r.Name</td>
+      <td style="font-weight:700;color:@(r.Ok?"#166534":"#991B1B")">@(r.Ok ? "OK" : "Needs attention")</td>
+      <td>@r.Detail</td>
+    </tr>
+  }
+  </tbody>
+</table>

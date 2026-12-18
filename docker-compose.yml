@@ -1,0 +1,18 @@
+# Set SA_PASSWORD in your shell or an .env file first (never commit it).
+# Put TLS in front (reverse proxy) before exposing port 8080 to a network.
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+    volumes: [dbdata:/var/opt/mssql]
+  app:
+    build: .
+    depends_on: [db]
+    ports: ["8080:8080", "6661:6661"]
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=db;Database=CareConnectDB;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+      DataProtection__KeyPath: /keys
+    volumes: [keys:/keys]
+volumes: { dbdata: {}, keys: {} }

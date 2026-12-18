@@ -1,0 +1,6 @@
+**/bin
+**/obj
+.git
+*.db
+appsettings.json
+appsettings.Development.json
