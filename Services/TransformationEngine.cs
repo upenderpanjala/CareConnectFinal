@@ -1961,41 +1961,56 @@ namespace CareConnect.Services
                     xml.AppendLine("  </ReferringProvider>");
                 }
 
-                // Billing (DFT)
+                // Billing (DFT): one <Billing> block per FT1 charge line (a DFT carries one or many).
                 if (ft1 != null || dg1 != null)
                 {
-                    xml.AppendLine("  <Billing>");
-                    // Flat ProPM-shaped children read by the Claim/SQL builders.
-                    xml.AppendLine($"    <PostingDate>{Esc(ft1SvcDate)}</PostingDate>");
-                    xml.AppendLine($"    <TransactionCode>{Esc(ft1ProcCode)}</TransactionCode>");
-                    xml.AppendLine($"    <TransactionType>{Esc(ft1TransType)}</TransactionType>");
-                    xml.AppendLine($"    <TransactionDescription>{Esc(ft1ProcDesc)}</TransactionDescription>");
-                    xml.AppendLine($"    <TransactionQuantity>{Esc(ft1Units)}</TransactionQuantity>");
-                    xml.AppendLine($"    <TransactionAmount>{Esc(ft1Amount)}</TransactionAmount>");
-                    xml.AppendLine($"    <UnitCharge>{Esc(ft1UnitChg)}</UnitCharge>");
-                    xml.AppendLine($"    <ProcedureCode>{Esc(ft1ProcCode)}</ProcedureCode>");
-                    xml.AppendLine($"    <ICD10DiagnosisCodeIdentifier>{Esc(dg1Code)}</ICD10DiagnosisCodeIdentifier>");
-                    xml.AppendLine($"    <ICD10DiagnosisCodeText>{Esc(dg1Desc)}</ICD10DiagnosisCodeText>");
-                    if (ft1 != null)
+                    var ft1Lines = root.Elements("FT1").ToList();
+                    if (ft1Lines.Count == 0) ft1Lines.Add(null!);
+                    foreach (var f in ft1Lines)
                     {
-                        xml.AppendLine("    <Transaction>");
-                        xml.AppendLine($"      <ServiceDate>{Esc(ft1SvcDate)}</ServiceDate>");
-                        xml.AppendLine($"      <TransactionType>{Esc(ft1TransType)}</TransactionType>");
-                        xml.AppendLine($"      <ProcedureCode>{Esc(ft1ProcCode)}</ProcedureCode>");
-                        xml.AppendLine($"      <ProcedureDescription>{Esc(ft1ProcDesc)}</ProcedureDescription>");
-                        xml.AppendLine($"      <Units>{Esc(ft1Units)}</Units>");
-                        xml.AppendLine($"      <Amount>{Esc(ft1Amount)}</Amount>");
-                        xml.AppendLine($"      <InsuranceCode>{Esc(ft1Insurance)}</InsuranceCode>");
-                        xml.AppendLine("    </Transaction>");
+                        var lSvcDate   = Field(f, 4);
+                        var lTransType = Field(f, 6);
+                        var lProcCode  = FieldComp(f, 25, 1).Length > 0 ? FieldComp(f, 25, 1) : FieldComp(f, 7, 1);
+                        var lProcDesc  = FieldComp(f, 25, 2).Length > 0 ? FieldComp(f, 25, 2) : (FieldComp(f, 7, 2).Length > 0 ? FieldComp(f, 7, 2) : Field(f, 8));
+                        var lUnits     = Field(f, 10);
+                        var lAmount    = Field(f, 11).Length > 0 ? Field(f, 11) : Field(f, 22);
+                        var lUnitChg   = Field(f, 12).Length > 0 ? FieldComp(f, 12, 1) : Field(f, 22);
+                        var lInsurance = Field(f, 20);
+                        var lDgCode    = FieldComp(dg1, 3, 1).Length > 0 ? FieldComp(dg1, 3, 1) : FieldComp(f, 19, 1);
+                        var lDgDesc    = FieldComp(dg1, 3, 2).Length > 0 ? FieldComp(dg1, 3, 2) : FieldComp(f, 19, 2);
+                        xml.AppendLine("  <Billing>");
+                        // Flat ProPM-shaped children read by the Claim/SQL builders.
+                        xml.AppendLine($"    <PostingDate>{Esc(lSvcDate)}</PostingDate>");
+                        xml.AppendLine($"    <TransactionCode>{Esc(lProcCode)}</TransactionCode>");
+                        xml.AppendLine($"    <TransactionType>{Esc(lTransType)}</TransactionType>");
+                        xml.AppendLine($"    <TransactionDescription>{Esc(lProcDesc)}</TransactionDescription>");
+                        xml.AppendLine($"    <TransactionQuantity>{Esc(lUnits)}</TransactionQuantity>");
+                        xml.AppendLine($"    <TransactionAmount>{Esc(lAmount)}</TransactionAmount>");
+                        xml.AppendLine($"    <UnitCharge>{Esc(lUnitChg)}</UnitCharge>");
+                        xml.AppendLine($"    <ProcedureCode>{Esc(lProcCode)}</ProcedureCode>");
+                        xml.AppendLine($"    <ICD10DiagnosisCodeIdentifier>{Esc(lDgCode)}</ICD10DiagnosisCodeIdentifier>");
+                        xml.AppendLine($"    <ICD10DiagnosisCodeText>{Esc(lDgDesc)}</ICD10DiagnosisCodeText>");
+                        if (f != null)
+                        {
+                            xml.AppendLine("    <Transaction>");
+                            xml.AppendLine($"      <ServiceDate>{Esc(lSvcDate)}</ServiceDate>");
+                            xml.AppendLine($"      <TransactionType>{Esc(lTransType)}</TransactionType>");
+                            xml.AppendLine($"      <ProcedureCode>{Esc(lProcCode)}</ProcedureCode>");
+                            xml.AppendLine($"      <ProcedureDescription>{Esc(lProcDesc)}</ProcedureDescription>");
+                            xml.AppendLine($"      <Units>{Esc(lUnits)}</Units>");
+                            xml.AppendLine($"      <Amount>{Esc(lAmount)}</Amount>");
+                            xml.AppendLine($"      <InsuranceCode>{Esc(lInsurance)}</InsuranceCode>");
+                            xml.AppendLine("    </Transaction>");
+                        }
+                        if (dg1 != null)
+                        {
+                            xml.AppendLine("    <Diagnosis>");
+                            xml.AppendLine($"      <DiagnosisCode>{Esc(lDgCode)}</DiagnosisCode>");
+                            xml.AppendLine($"      <DiagnosisDescription>{Esc(lDgDesc)}</DiagnosisDescription>");
+                            xml.AppendLine("    </Diagnosis>");
+                        }
+                        xml.AppendLine("  </Billing>");
                     }
-                    if (dg1 != null)
-                    {
-                        xml.AppendLine("    <Diagnosis>");
-                        xml.AppendLine($"      <DiagnosisCode>{Esc(dg1Code)}</DiagnosisCode>");
-                        xml.AppendLine($"      <DiagnosisDescription>{Esc(dg1Desc)}</DiagnosisDescription>");
-                        xml.AppendLine("    </Diagnosis>");
-                    }
-                    xml.AppendLine("  </Billing>");
                 }
 
                 xml.AppendLine("</Mainroot>");

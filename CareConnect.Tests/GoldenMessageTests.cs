@@ -125,5 +125,14 @@ namespace CareConnect.Tests
             Assert.Contains("\"Patient\"", o);
             Assert.Contains("1970-03-15", o);
         }
+
+        [Fact]
+        public void Dft_json_keeps_every_charge_line()
+        {
+            var o = Run("DFT_P03_Charge", "JSON");
+            using var d = JsonDocument.Parse(o);
+            var codes = d.RootElement.GetProperty("charges").EnumerateArray().Select(c => c.GetProperty("transactionCode").GetString()).ToArray();
+            Assert.Equal(new[] { "93010", "93458", "99285" }, codes);
+        }
 }
 }
