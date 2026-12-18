@@ -1,0 +1,7 @@
+<LabOrder><Hdr><SendingApplication>LIS</SendingApplication><MessageControlId>OL-5</MessageControlId></Hdr>
+  <Patient><PatientId>MRN987654</PatientId><Surname>PATEL</Surname><GivenName>RAHUL</GivenName><DOB>19880315</DOB><Gender>M</Gender></Patient>
+  <Requisition><OrderId>LAB-9</OrderId><Urgency>S</Urgency><OrderDate>20261212070000</OrderDate><TestCode>85025</TestCode><TestName>CBC</TestName><Notes>fever</Notes></Requisition>
+  <Requisition><OrderId>LAB-10</OrderId><Urgency>R</Urgency><OrderDate>20261212071000</OrderDate><TestCode>80053</TestCode><TestName>CMP</TestName><Notes>routine</Notes></Requisition>
+  <Sample><SampleId>SP-1</SampleId><SampleType>BLD</SampleType><CollectedDate>20261212071500</CollectedDate></Sample>
+  <Sample><SampleId>SP-2</SampleId><SampleType>BLD</SampleType><CollectedDate>20261212072500</CollectedDate></Sample>
+</LabOrder>

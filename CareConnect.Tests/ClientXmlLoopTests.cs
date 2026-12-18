@@ -40,5 +40,31 @@ namespace CareConnect.Tests
             Assert.Equal("ORD-501", orders[1].Element("OrderId")?.Value);
             Assert.Equal("93000", orders[1].Element("OrderedTest")?.Element("TestCode")?.Value);
         }
+
+        [Fact]
+        public void Client_oml_xml_with_two_requisitions_and_samples_keeps_both()
+        {
+            var rows = new[]
+            {
+                "MessageHeader/SendingApplication", "MessageHeader/MessageControlId",
+                "DemographicEntity/Patient/Person/MedicalRecordNumber",
+                "DemographicEntity/Patient/Person/PersonName/LastName",
+                "DemographicEntity/Patient/Person/PersonName/FirstName",
+                "Order[n]/OrderId", "Order[n]/Priority", "Order[n]/OrderDateTime",
+                "Order[n]/OrderedTest/TestCode", "Order[n]/OrderedTest/TestName", "Order[n]/ClinicalInfo",
+                "Specimen[n]/SpecimenId", "Specimen[n]/SpecimenType", "Specimen[n]/CollectionDateTime"
+            }.Select(p => new ClientPathAutoMapper.Row { PropmPath = p }).ToList();
+            var sample = Sample("OML_multi.xml");
+            var map = ClientPathAutoMapper.Map(sample, rows);
+            Assert.True(map.Ok);
+            var propm = XmlTemplateParser.RewriteClientXmlToProPM(XDocument.Parse(sample), map.Paths);
+            var orders = propm.Root!.Elements("Order").ToList();
+            var specs = propm.Root.Elements("Specimen").ToList();
+            Assert.Equal(2, orders.Count);
+            Assert.Equal("LAB-10", orders[1].Element("OrderId")?.Value);
+            Assert.Equal("80053", orders[1].Element("OrderedTest")?.Element("TestCode")?.Value);
+            Assert.Equal(2, specs.Count);
+            Assert.Equal("SP-2", specs[1].Element("SpecimenId")?.Value);
+        }
     }
 }
