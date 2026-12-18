@@ -2454,7 +2454,12 @@ namespace CareConnect.Services
                     var (codeSystem, resolvedCode, resolvedName) = ResolveCodeSystem(obxTestCode, obxTestName);
                     // #24: stable unique obs ID = fillerOrderNumber + "." + OBX set ID (or position)
                     var obxSetId   = r.Element("SetId")?.Value ?? (i + 1).ToString();
-                    var stableObsId = $"{oruFillerId}.{obxSetId}";
+                    // each OBR restarts OBX numbering, so key the id on that result's own order
+                    var obxOrderNo = r.Element("OrderNumber")?.Value ?? "";
+                    var obxOrder = doc.Root?.Elements("Order").FirstOrDefault(o => (o.Element("PlacerOrderNumber")?.Value ?? "") == obxOrderNo && obxOrderNo.Length > 0);
+                    var obxFiller = obxOrder?.Element("FillerOrderNumber")?.Value;
+                    if (string.IsNullOrEmpty(obxFiller)) obxFiller = obxOrderNo.Length > 0 ? obxOrderNo : oruFillerId;
+                    var stableObsId = $"{obxFiller}.{obxSetId}";
                     // HL7 v2 abnormal flag → FHIR interpretation coding (v3-ObservationInterpretation)
                     // #2: Hl7XmlNormalize emits <AbnormalFlags> (plural) from OBX-8
                     var flagRaw  = r.Element("AbnormalFlags")?.Value ?? r.Element("AbnormalFlag")?.Value ?? "";

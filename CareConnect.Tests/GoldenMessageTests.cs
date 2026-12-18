@@ -186,6 +186,11 @@ namespace CareConnect.Tests
             Assert.Equal(2, reports.Length);
             Assert.Equal(4, reports[0].GetProperty("result").GetArrayLength());
             Assert.Equal(2, reports[1].GetProperty("result").GetArrayLength());
+            var ids = d.RootElement.GetProperty("entry").EnumerateArray()
+                .Select(e => e.GetProperty("resource"))
+                .Where(r => r.GetProperty("resourceType").GetString() == "Observation")
+                .Select(r => r.GetProperty("id").GetString()).ToArray();
+            Assert.Equal(ids.Length, ids.Distinct().Count());   // results of different orders must not share an id
         }
 
         [Fact]
