@@ -2409,8 +2409,16 @@ namespace CareConnect.Services
                 return JsonSerializer.Serialize(new {
                     messageType = "ORU", subType, ctrlId,
                     patient = new { accountNumber = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    // The ordered test (OBR): what the results below belong to.
+                    order = new {
+                        placerOrderNumber = order?.Element("PlacerOrderNumber")?.Value ?? "",
+                        fillerOrderNumber = order?.Element("FillerOrderNumber")?.Value ?? "",
+                        testCode, testName,
+                        observedAt = (order?.Element("ObservationDateTime")?.Value ?? legacyObs?.Element("ObservationDateTime")?.Value ?? "").Replace("-","").Replace("T","").Replace(":","")
+                    },
                     observations = results.Select(r => new {
                         code  = r.Element("ObservationIdentifier")?.Value ?? testCode,
+                        observedAt = (r.Element("ObservationDateTime")?.Value ?? "").Replace("-","").Replace("T","").Replace(":",""),
                         name  = r.Element("ObservationName")?.Value ?? testName,
                         value = r.Element("ObservationValue")?.Value ?? "",
                         units = r.Element("Units")?.Value ?? "",
