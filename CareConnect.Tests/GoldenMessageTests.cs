@@ -237,5 +237,21 @@ namespace CareConnect.Tests
             Assert.DoesNotContain("\"\"", o);
             Assert.DoesNotContain("\"Practitioner\"", o);
         }
+
+        [Fact]
+        public void Xml_input_to_fhir_keeps_marital_status_name_prefix_suffix_and_work_phone()
+        {
+            var xml = "<Mainroot><MessageHeader><SendingFacility>HOSP</SendingFacility><MessageType><Message>ADT</Message><SubMessage>A08</SubMessage></MessageType><MessageControlId>C1</MessageControlId></MessageHeader>" +
+                "<DemographicEntity><Patient><Person><MedicalRecordNumber>MRN1</MedicalRecordNumber><PersonName><LastName>Fam</LastName><FirstName>Giv</FirstName><suffix>Jr</suffix><Prefix>Mr</Prefix></PersonName><DateOfBirth>19780520</DateOfBirth><Gender>M</Gender>" +
+                "<PersonPhoneNumber><Number>2175558765</Number></PersonPhoneNumber><PersonPhoneNumber><Number>2175559900</Number></PersonPhoneNumber></Person>" +
+                "<MaritalStatus>M</MaritalStatus><Account><AccountNumber>ACC1</AccountNumber></Account><PatientClass>I</PatientClass></Patient></DemographicEntity></Mainroot>";
+            using var d = JsonDocument.Parse(Hl7Processor.ProcessADT(XDocument.Parse(xml), "A08", "FHIRR4"));
+            var pat = d.RootElement.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("resource"))
+                .First(r => r.GetProperty("resourceType").GetString() == "Patient");
+            Assert.Equal("M", pat.GetProperty("maritalStatus").GetProperty("coding")[0].GetProperty("code").GetString());
+            Assert.Equal("Mr", pat.GetProperty("name")[0].GetProperty("prefix")[0].GetString());
+            Assert.Equal("Jr", pat.GetProperty("name")[0].GetProperty("suffix")[0].GetString());
+            Assert.Contains(pat.GetProperty("telecom").EnumerateArray(), t => t.GetProperty("use").GetString() == "work");
+        }
 }
 }

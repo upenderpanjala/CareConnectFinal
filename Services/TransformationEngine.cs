@@ -3133,6 +3133,10 @@ WHEN NOT MATCHED THEN
             var telecomList = new List<object>();
             if (!string.IsNullOrEmpty(phone)) telecomList.Add(new{ system="phone", value=phone, use="home" });
             if (!string.IsNullOrEmpty(email)) telecomList.Add(new{ system="email", value=email });
+            // ProPM XML can carry a second phone (work); the HL7 normalizer only emits the home one
+            var extraPhones = srcDoc?.Descendants("PersonPhoneNumber").Skip(1)
+                .Select(e => e.Element("Number")?.Value?.Trim() ?? "").Where(v => v.Length > 0 && v != phone).ToList() ?? new List<string>();
+            foreach (var wp in extraPhones) telecomList.Insert(Math.Min(1, telecomList.Count), new{ system="phone", value=wp, use="work" });
             // DEF-24: generate Organization resource from MSH-4 (sending facility)
             var orgGuid = Guid.NewGuid().ToString();
             var orgId   = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-');
@@ -3160,7 +3164,9 @@ WHEN NOT MATCHED THEN
 
                     // FHIR-04: build Patient resource with telecom only when present (FHIR forbids null array values)
                     BuildPatientEntry(PatientKey(srcDoc, acct), fac, orgGuid, patGuid, lname, fname, mname, fhirG, fhirD, st1, city, state, zip, telecomList,
-                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/MaritalStatus") : ""),
+                        srcDoc != null ? First2(V(srcDoc, "DemographicEntity/Patient/MaritalStatus"), V(srcDoc, "DemographicEntity/Patient/Person/MaritalStatus")) : "",
+                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/PersonName/Prefix") : "",
+                        srcDoc != null ? V(srcDoc, "DemographicEntity/Patient/Person/PersonName/suffix") : ""),
 
                     // FHIR-05: Practitioner resource referenced by Encounter.participant
                     new { resource = new {
@@ -3356,7 +3362,7 @@ WHEN NOT MATCHED THEN
             string lname, string fname, string mname,
             string fhirG, string fhirD,
             string st1, string city, string state, string zip,
-            List<object> telecomList, string marital = "")
+            List<object> telecomList, string marital = "", string prefix = "", string suffix = "")
         {
             var identifier = new[]{ new{
                 use="usual",
@@ -3365,7 +3371,11 @@ WHEN NOT MATCHED THEN
                 value=acct,
                 assigner=new{ reference=$"urn:uuid:{orgGuid}", display=fac }
             } };
-            var name = new[]{ new{ use="official", family=lname, given=new[]{fname,mname}.Where(x=>!string.IsNullOrEmpty(x)).ToArray() } };
+            var nameObj = new Dictionary<string, object?> {
+                ["use"] = "official", ["family"] = lname, ["given"] = new[]{fname,mname}.Where(x=>!string.IsNullOrEmpty(x)).ToArray() };
+            if (!string.IsNullOrEmpty(prefix)) nameObj["prefix"] = new[]{ prefix };
+            if (!string.IsNullOrEmpty(suffix)) nameObj["suffix"] = new[]{ suffix };
+            var name = new[]{ nameObj };
             var address = string.IsNullOrEmpty(st1) ? null : new[]{ new{ line=new[]{st1}, city, state, postalCode=zip } };
             // FHIR-01: namespace patient logical id with facility code to avoid cross-facility MRN collisions
             var facSlug = Regex.Replace(fac, @"[^A-Za-z0-9\-]", "-").Trim('-').ToLowerInvariant();
