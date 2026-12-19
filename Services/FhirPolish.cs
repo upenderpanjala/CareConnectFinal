@@ -445,7 +445,7 @@ namespace CareConnect.Services
                         foreach (var kv in fo)
                         {
                             var vals = Flatten(kv.Value).ToList();
-                            if (vals.All(v => text.Contains(v.Replace("\\", "\\\\")) || text.Contains(Iso(v)))) continue;
+                            if (vals.All(v => text.Contains(v.Replace("\\", "\\\\")) || (v.Trim().Length == 8 && text.Contains(Iso(v))))) continue;
                             var x = Ext($"urn:careconnect:hl7:{name}:{kv.Key}", kv.Value?.DeepClone());
                             if (x is JsonArray xa) foreach (var y in xa.ToList()) { xa.Remove(y); ex.Add(y); } else if (x != null) ex.Add(x);
                         }
