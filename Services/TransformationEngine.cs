@@ -3203,7 +3203,7 @@ namespace CareConnect.Services
                                 address = new { st1, city, state, zip }, phone, workPhone, email, ssn },
                 provider = new { code = provCode, lastName = provLname, firstName = provFname },
                 visit = new {   // PV1 / PV2
-                    patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), admissionType = X(v, "AdmissionType"),
+                    patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), assignedLocationParts = LocParts(X(v, "AssignedLocation")), admissionType = X(v, "AdmissionType"),
                     attendingDoctor = new { code = X(attending, "Code"), lastName = X(attending, "LastName"), firstName = X(attending, "FirstName") },
                     referringDoctor = new { code = X(referring, "Code"), lastName = X(referring, "LastName"), firstName = X(referring, "FirstName") },
                     hospitalService = X(v, "HospitalService"), admitSource = X(v, "AdmitSource"), visitNumber = X(v, "VisitNumber"),
@@ -3322,13 +3322,21 @@ WHEN NOT MATCHED THEN
             };
         }
 
+        // "CARD^C201^A^RCH" -> { pointOfCare, room, bed, facility, ... } so a location is never left as a caret string
+        public static object LocParts(string s)
+        {
+            var c = (s ?? "").Split('^');
+            string G(int i) => i < c.Length ? c[i].Trim() : "";
+            return new { pointOfCare = G(0), room = G(1), bed = G(2), facility = G(3), status = G(4), type = G(5), building = G(6), floor = G(7), description = G(8) };
+        }
+
         private static object VisitJson(XDocument doc)
         {
             var v = doc.Root?.Element("Visit");
             string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
             var a = v?.Element("AttendingDoctor"); var r = v?.Element("ReferringDoctor");
             return new {
-                patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), admissionType = X(v, "AdmissionType"),
+                patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), assignedLocationParts = LocParts(X(v, "AssignedLocation")), admissionType = X(v, "AdmissionType"),
                 attendingDoctor = new { code = X(a, "Code"), lastName = X(a, "LastName"), firstName = X(a, "FirstName") },
                 referringDoctor = new { code = X(r, "Code"), lastName = X(r, "LastName"), firstName = X(r, "FirstName") },
                 hospitalService = X(v, "HospitalService"), admitSource = X(v, "AdmitSource"), visitNumber = X(v, "VisitNumber"),
@@ -3361,7 +3369,7 @@ WHEN NOT MATCHED THEN
                 postingDate=b.Element("PostingDate")?.Value??"",
                 endDate=b.Element("EndDate")?.Value??"",
                 departmentCode=b.Element("DepartmentCode")?.Value??"",
-                location=b.Element("LocationText")?.Value??"",
+                location=b.Element("LocationText")?.Value??"", locationParts=LocParts(b.Element("LocationText")?.Value??""),
                 insuranceCode=b.Element("InsuranceCode")?.Value??"",
                 diagnosisCode=b.Element("ICD10DiagnosisCodeIdentifier")?.Value??"",
                 diagnosisText=b.Element("ICD10DiagnosisCodeText")?.Value??"",
@@ -3576,7 +3584,7 @@ WHEN NOT MATCHED THEN
                 var segExt = (root.Element("SourceMessage")?.Elements() ?? Enumerable.Empty<XElement>()).Select(s => new { url = "urn:careconnect:hl7-segment", valueString = s.ToString(SaveOptions.DisableFormatting) }).ToArray();
                 if (segExt.Length > 0)
                     Add(new { resourceType = "Basic", code = new { text = "HL7 v2 source segments" }, subject = patRef.Length > 0 ? new { reference = patRef } : null, extension = segExt });
-                return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }
             catch { return json; }
         }
@@ -3588,11 +3596,20 @@ WHEN NOT MATCHED THEN
             (raw ?? "").Split('|').Select(f => f.Contains('^') ? (object)f.Split('^').Select(c => c.Trim()).ToArray() : f).ToArray();
 
         // XML element -> {name, value, children}: lossless, so no field/repetition/component can be dropped.
-        public static object SourceTree(XElement e) => new {
-            name = e.Name.LocalName,
-            value = e.HasElements ? null : e.Value.Trim(),
-            children = e.HasElements ? e.Elements().Select(SourceTree).ToArray() : null
-        };
+        public static object SourceTree(XElement e)
+        {
+            var name = e.Name.LocalName;
+            if (!e.HasElements && name != "MSH.2" && e.Value.Contains('^'))   // a field stored as "a^b^c" text -> its components, so nothing is a caret string
+            {
+                var comps = e.Value.Trim().Split('^').Select((c, i) => (object)new { name = $"{name}.{i + 1}", value = c.Trim(), children = (object?)null }).ToArray();
+                return new { name, value = (string?)null, children = comps };
+            }
+            return new {
+                name,
+                value = e.HasElements ? null : e.Value.Trim(),
+                children = e.HasElements ? e.Elements().Select(SourceTree).ToArray() : null
+            };
+        }
 
         // SSN privacy: when a channel does not send SSN, PID-19 is blanked in every raw copy of the message (and, for XML output, the typed SSN too).
         public static void MaskSsn(XDocument doc, bool includeTyped)
@@ -3676,12 +3693,24 @@ WHEN NOT MATCHED THEN
                     foreach (var v in SegFields(s.Value)) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
                     arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
                 }
+                // no value is left as a caret string: "CARD^C201^A^RCH" -> ["CARD","C201","A","RCH"] in every message type
+                static System.Text.Json.Nodes.JsonNode? Split(System.Text.Json.Nodes.JsonNode? n)
+                {
+                    if (n is System.Text.Json.Nodes.JsonObject ob)
+                    { foreach (var k in ob.Select(kv => kv.Key).ToList()) { var cur = ob[k]; var nw = Split(cur); if (!ReferenceEquals(cur, nw)) ob[k] = nw; } return ob; }
+                    if (n is System.Text.Json.Nodes.JsonArray ar)
+                    { for (int i = 0; i < ar.Count; i++) { var cur = ar[i]; var nw = Split(cur); if (!ReferenceEquals(cur, nw)) ar[i] = nw; } return ar; }
+                    if (n is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<string>(out var s) && s.Contains('^'))
+                    { var parts = new System.Text.Json.Nodes.JsonArray(); foreach (var c in s.Split('^')) parts.Add(c.Trim()); return parts; }
+                    return n;
+                }
+                foreach (var k in o.Select(kv => kv.Key).ToList()) { var cur = o[k]; var nw = Split(cur); if (!ReferenceEquals(cur, nw)) o[k] = nw; }
                 var sm = doc.Root.Element("SourceMessage");
                 if (sm != null)
-                    o["source"] = System.Text.Json.JsonSerializer.SerializeToNode(sm.Elements().Select(SourceTree).ToArray(),
-                        new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });   // full HL7 tree
+                    o["source"] = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(sm.Elements().Select(SourceTree).ToArray(),
+                        new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));   // full HL7 tree
                 if (arr.Count > 0) o["sourceSegments"] = arr;   // every HL7 segment and field, in source order
-                return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }
             catch { return json; }
         }
