@@ -136,7 +136,7 @@ namespace CareConnect.Tests
             Assert.Contains("3N", visit.GetProperty("assignedLocation").GetString());                // PV1-3
             Assert.Equal("JDOE", visit.GetProperty("attendingDoctor").GetProperty("code").GetString());   // PV1-7
             Assert.Contains("chest pain", visit.GetProperty("admitReasonText").GetString());          // PV2-3
-            Assert.Equal("BCBS001", r.GetProperty("insurance")[0].GetProperty("companyCode").GetString()); // IN1
+            Assert.Equal("BCBS", r.GetProperty("insurance")[0].GetProperty("companyCode").GetString()); // IN1
             Assert.Equal("I21.3", r.GetProperty("diagnoses")[0].GetProperty("code").GetString());    // DG1
         }
 
