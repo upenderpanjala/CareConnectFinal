@@ -237,6 +237,46 @@ namespace CareConnect.Services
             return arr;
         }
 
+
+        // ── keyed layout: { "segmentOrder": ["MSH","PID",...], "segments": { "MSH": {...}, "PID": {...}, "IN1": [ {...}, {...} ] } } ──
+        // Segments that can repeat are always a list (even with one entry) so a reader never has to guess the type.
+        private static readonly HashSet<string> Repeating = new(StringComparer.OrdinalIgnoreCase)
+            { "IN1", "IN2", "DG1", "OBX", "OBR", "ORC", "NTE", "FT1", "AL1", "NK1", "GT1", "PR1", "SPM", "AIS", "AIG", "AIL", "AIP", "RGS", "TQ1", "MFE", "ROL", "LAN", "EDU", "CER", "STF", "PRA", "ORG", "PD1", "SCH" };
+
+        public static (JsonObject segments, JsonArray order) ToKeyed(JsonArray list)
+        {
+            var segs = new JsonObject(); var order = new JsonArray();
+            foreach (var e in list.OfType<JsonObject>())
+            {
+                var name = (string?)e["segment"] ?? ""; if (name.Length == 0) continue;
+                order.Add(name);
+                var obj = (e["fields"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject();
+                if (e["positions"] is JsonObject pos) obj["_positions"] = pos.DeepClone();
+                if (segs[name] is JsonArray arr) arr.Add(obj);
+                else if (segs[name] is JsonObject first) { var a = new JsonArray(); segs.Remove(name); a.Add(first); a.Add(obj); segs[name] = a; }
+                else if (Repeating.Contains(name)) segs[name] = new JsonArray(obj);
+                else segs[name] = obj;
+            }
+            return (segs, order);
+        }
+
+        public static JsonArray FromKeyed(JsonObject segments, JsonArray order)
+        {
+            var list = new JsonArray(); var used = new Dictionary<string, int>();
+            foreach (var n in order)
+            {
+                var name = n?.ToString() ?? ""; var node = segments[name]; if (node == null) continue;
+                used.TryGetValue(name, out var i); used[name] = i + 1;
+                var item = node is JsonArray a ? (i < a.Count ? a[i] as JsonObject : null) : (i == 0 ? node as JsonObject : null);
+                if (item == null) continue;
+                var fields = (JsonObject)item.DeepClone(); var pos = fields["_positions"]; fields.Remove("_positions");
+                var entry = new JsonObject { ["segment"] = name, ["fields"] = fields };
+                if (pos != null) entry["positions"] = pos.DeepClone();
+                list.Add(entry);
+            }
+            return list;
+        }
+
         // ── names back to positions (JSON as input) ──
         private static int FieldIndex(string seg, string key)
         {

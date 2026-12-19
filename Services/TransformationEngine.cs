@@ -3634,7 +3634,11 @@ WHEN NOT MATCHED THEN
             er7 = "";
             try
             {
-                if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject o || o["segments"] is not System.Text.Json.Nodes.JsonArray segs) return false;
+                if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject o) return false;
+                System.Text.Json.Nodes.JsonArray? segs = null;
+                if (o["segments"] is System.Text.Json.Nodes.JsonArray list) segs = list;                                   // ordered list layout
+                else if (o["segments"] is System.Text.Json.Nodes.JsonObject keyed && o["segmentOrder"] is System.Text.Json.Nodes.JsonArray ord) segs = Hl7Names.FromKeyed(keyed, ord);   // keyed layout
+                if (segs == null) return false;
                 er7 = Hl7Names.ToEr7(segs);
                 return er7.StartsWith("MSH|");
             }
@@ -3703,7 +3707,9 @@ WHEN NOT MATCHED THEN
                     o["facility"] = H("sendingFacility", "namespaceId");
                     o["controlId"] = H("messageControlId");
                     o["generatedAt"] = gen;
-                    o["segments"] = named;
+                    var (keyed, order) = Hl7Names.ToKeyed(named);
+                    o["segmentOrder"] = order;
+                    o["segments"] = keyed;
                 }
                 return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }

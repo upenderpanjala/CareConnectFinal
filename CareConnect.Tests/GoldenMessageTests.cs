@@ -192,7 +192,7 @@ namespace CareConnect.Tests
                 var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
                 var expected = hl7.Split('\r', '\n').Where(l => l.Length > 3).Select(l => l[..3]).ToList();
                 using var j = JsonDocument.Parse(Hl7Processor.EnrichJson(Run(sample, "JSON"), doc));
-                var got = j.RootElement.GetProperty("segments").EnumerateArray().Select(s => s.GetProperty("segment").GetString()).ToList();
+                var got = j.RootElement.GetProperty("segmentOrder").EnumerateArray().Select(s => s.GetString()).ToList();
                 Assert.Equal(expected, got);   // same segments, same count, same order
                 Assert.Contains("MessageSegments", Hl7Processor.EnrichSql(Run(sample, "SQL"), doc, sample[..3]));
             }
@@ -215,10 +215,10 @@ namespace CareConnect.Tests
             var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", "DFT_P03_Charge.hl7"));
             var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
             using var j = JsonDocument.Parse(Hl7Processor.EnrichJson(Run("DFT_P03_Charge", "JSON"), doc));
-            var segs = j.RootElement.GetProperty("segments").EnumerateArray().ToList();
-            Assert.Equal("BILLING", segs[0].GetProperty("fields").GetProperty("sendingApplication").GetProperty("namespaceId").GetString());   // MSH-3
-            var pid = segs.First(s => s.GetProperty("segment").GetString() == "PID").GetProperty("fields");
-            Assert.Equal("Smith", pid.GetProperty("patientName").GetProperty("familyName").GetString());                                  // PID-5.1
+            var segs = j.RootElement.GetProperty("segments");
+            Assert.Equal("BILLING", segs.GetProperty("MSH").GetProperty("sendingApplication").GetProperty("namespaceId").GetString());     // MSH-3
+            Assert.Equal("Smith", segs.GetProperty("PID").GetProperty("patientName").GetProperty("familyName").GetString());               // PID-5.1
+            Assert.Equal(JsonValueKind.Array, segs.GetProperty("FT1").ValueKind);                                                         // repeating segment: always a list
             Assert.False(j.RootElement.TryGetProperty("source", out _));
             Assert.False(j.RootElement.TryGetProperty("sourceSegments", out _));
             Assert.False(j.RootElement.TryGetProperty("patient", out _));   // one representation: header + segments, no second copy
