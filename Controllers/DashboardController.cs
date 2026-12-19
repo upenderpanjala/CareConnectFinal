@@ -25,7 +25,7 @@ namespace CareConnect.Controllers
             ViewData["Title"] = "Dashboard";
             var user     = await _users.GetUserAsync(User);
             var clientId = user?.ClientId;
-            var since    = DateTime.UtcNow.Date;
+            var since    = CareConnect.Services.EasternTime.TodayStartUtc();
 
             var clientName = clientId.HasValue
                 ? (await _db.Clients.FindAsync(clientId.Value))?.Name ?? "All Clients"
@@ -108,7 +108,7 @@ namespace CareConnect.Controllers
                 // DEF-04 fix: non-SuperAdmin with no assigned client sees nothing
                 q = q.Where(m => false);
             }
-            var since = DateTime.UtcNow.Date;
+            var since = CareConnect.Services.EasternTime.TodayStartUtc();
             var logs = await q.Where(m => m.ReceivedAt >= since).ToListAsync();
             return Json(new
             {
