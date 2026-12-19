@@ -3685,7 +3685,26 @@ WHEN NOT MATCHED THEN
                 foreach (var k in o.Select(kv => kv.Key).ToList()) if (Empty(o[k])) o.Remove(k);
                 o.Remove("source"); o.Remove("sourceSegments");
                 var named = Hl7Names.Build(doc.Root.Element("SourceMessage"));
-                if (named.Count > 0) o["segments"] = named;   // every segment and field of the message, in order, with HL7 names
+                if (named.Count > 0)
+                {
+                    // one representation only: the message header plus every segment and field, in order, with HL7 names.
+                    // (The typed blocks repeated the same values a second time, so they are not written.)
+                    var mf = (named[0] as System.Text.Json.Nodes.JsonObject)?["fields"] as System.Text.Json.Nodes.JsonObject;
+                    string H(params string[] path)
+                    {
+                        System.Text.Json.Nodes.JsonNode? n = mf;
+                        foreach (var k in path) n = (n as System.Text.Json.Nodes.JsonObject)?[k];
+                        return n?.ToString() ?? "";
+                    }
+                    var gen = o["generatedAt"]?.ToString() ?? DateTime.UtcNow.ToString("o");
+                    foreach (var k in o.Select(kv => kv.Key).ToList()) o.Remove(k);
+                    o["messageType"] = H("messageType", "messageCode");
+                    o["subType"] = H("messageType", "triggerEvent");
+                    o["facility"] = H("sendingFacility", "namespaceId");
+                    o["controlId"] = H("messageControlId");
+                    o["generatedAt"] = gen;
+                    o["segments"] = named;
+                }
                 return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }
             catch { return json; }

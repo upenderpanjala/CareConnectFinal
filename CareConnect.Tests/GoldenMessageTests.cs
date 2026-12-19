@@ -221,6 +221,9 @@ namespace CareConnect.Tests
             Assert.Equal("Smith", pid.GetProperty("patientName").GetProperty("familyName").GetString());                                  // PID-5.1
             Assert.False(j.RootElement.TryGetProperty("source", out _));
             Assert.False(j.RootElement.TryGetProperty("sourceSegments", out _));
+            Assert.False(j.RootElement.TryGetProperty("patient", out _));   // one representation: header + segments, no second copy
+            Assert.Equal("DFT", j.RootElement.GetProperty("messageType").GetString());
+            Assert.Equal("MSG100245010", j.RootElement.GetProperty("controlId").GetString());
             Assert.True(Hl7Processor.TryJsonToEr7(Hl7Processor.EnrichJson(Run("DFT_P03_Charge", "JSON"), doc), out var back));            // JSON as input
             Assert.StartsWith("MSH|^~\\&|BILLING|RCH|CareConnect|RCH|20241115143022||DFT^P03^DFT_P03|MSG100245010", back);
         }
