@@ -17,7 +17,7 @@ namespace CareConnect.Services
             "7d"  => DateTime.UtcNow.AddDays(-7),
             "30d" => DateTime.UtcNow.AddDays(-30),
             "all" => new DateTime(2000, 1, 1),
-            _     => DateTime.UtcNow.Date
+            _     => EasternTime.TodayStartUtc()
         };
 
         public static string Label(string range) => range switch

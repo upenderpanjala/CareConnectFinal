@@ -82,7 +82,7 @@
         {
           <tr>
             @* #21: append EST label so dashboard times are unambiguous *@
-            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@{ var et = CareConnect.Services.EasternTime.FromUtc(m.ReceivedAt); }@(et.Date == CareConnect.Services.EasternTime.FromUtc(DateTime.UtcNow).Date ? "" : et.ToString("MMM d") + " ")@et.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">@CareConnect.Services.EasternTime.Label(m.ReceivedAt)</span></td>
+            <td class="mono" title="@CareConnect.Services.EasternTime.Format(m.ReceivedAt)">@{ var et = CareConnect.Services.EasternTime.FromUtc(m.ReceivedAt); }@(et.Date == CareConnect.Services.EasternTime.FromUtc(DateTime.UtcNow).Date ? "" : et.ToString("MMM d") + " ")@et.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">@CareConnect.Services.EasternTime.Label(m.ReceivedAt)</span></td>
             <td><span class="mono">@m.MessageType^@m.TriggerEvent</span></td>
             <td>@m.SendingFacility</td>
             <td class="mono">@(string.IsNullOrWhiteSpace(m.PatientMRN) ? "—" : m.PatientMRN.Split('^')[0])</td>

@@ -93,7 +93,7 @@
     <div class="table-wrap" style="max-height:600px">
       <table class="data-table data-table-sm" id="mon-log-table">
         <thead>
-          <tr><th>Time (UTC)</th><th>Type</th><th>Facility</th><th>MRN</th><th>Channel</th><th>Client</th><th>Retry</th><th>Status</th><th>Lat ms</th></tr>
+          <tr><th>Time (Eastern)</th><th>Type</th><th>Facility</th><th>MRN</th><th>Channel</th><th>Client</th><th>Retry</th><th>Status</th><th>Lat ms</th></tr>
         </thead>
         <tbody id="mon-log-tbody">
         @if (!Model.RecentLogs.Any())
@@ -110,8 +110,8 @@
           @* DEF-10: rows are clickable — open message detail modal *@
           <tr class="@(m.Status==MessageStatus.Failed||m.Status==MessageStatus.DeadLetter?"row-error":m.Status==MessageStatus.Retrying?"row-warn":"")"
               style="cursor:pointer" onclick="showMsgDetail(@m.Id)" title="Click to view message detail">
-            @* UAT-09: append UTC label so times are unambiguous *@
-            <td class="mono" title="@m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") UTC">@m.ReceivedAt.ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">UTC</span></td>
+            
+            <td class="mono" title="@CareConnect.Services.EasternTime.Format(m.ReceivedAt)">@CareConnect.Services.EasternTime.FromUtc(m.ReceivedAt).ToString("HH:mm:ss") <span style="font-size:.7em;color:var(--muted)">@CareConnect.Services.EasternTime.Label(m.ReceivedAt)</span></td>
             <td class="mono">@m.MessageType^@m.TriggerEvent</td>
             <td>@m.SendingFacility</td>
             <td class="mono" title="@m.PatientMRN">@(string.IsNullOrWhiteSpace(m.PatientMRN) ? "—" : m.PatientMRN.Split('^')[0])</td>
@@ -265,8 +265,8 @@ function showMsgDetail(id) {
                 row('Message ID',      d.messageId,       true)
               + row('Type / Event',    d.messageType + ' ^ ' + d.triggerEvent, true)
               + row('Status',          '<span style="color:'+statusColor+';font-weight:700">'+escHtml(d.status)+'</span>', false, true)
-              + row('Received (UTC)',   d.receivedAt,      true)
-              + row('Delivered (UTC)', d.deliveredAt,     true)
+              + row('Received',   d.receivedAt,      true)
+              + row('Delivered', d.deliveredAt,     true)
               + row('Latency',         d.latencyMs + ' ms', true)
               + row('Retry Count',     d.retryCount > 0 ? d.retryCount : null, true)
               + row('Channel',         d.channelName,     false)

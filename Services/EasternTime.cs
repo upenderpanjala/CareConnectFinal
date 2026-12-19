@@ -24,6 +24,9 @@ namespace CareConnect.Services
         /// <summary>"EST" or "EDT" for that moment.</summary>
         public static string Label(DateTime utc) => Zone.IsDaylightSavingTime(FromUtc(utc)) ? "EDT" : "EST";
 
+        /// <summary>"2024-11-15 08:30:45 EST" for a stored UTC time.</summary>
+        public static string Format(DateTime utc) => FromUtc(utc).ToString("yyyy-MM-dd HH:mm:ss") + " " + Label(utc);
+
         /// <summary>The UTC moment at which the current Eastern day began (midnight Eastern).</summary>
         public static DateTime TodayStartUtc()
         {

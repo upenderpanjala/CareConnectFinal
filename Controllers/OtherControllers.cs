@@ -208,11 +208,11 @@ namespace CareConnect.Controllers
                 return "\"" + v.Replace("\"", "\"\"") + "\"";
             }
             var csv = new System.Text.StringBuilder();
-            csv.AppendLine("Received (UTC),Message ID,Type,Event,Facility,MRN,Channel,Client,Status,Retries,Latency ms");
+            csv.AppendLine("Received (Eastern),Message ID,Type,Event,Facility,MRN,Channel,Client,Status,Retries,Latency ms");
             foreach (var l in logs)
                 csv.AppendLine(string.Join(",", new[]
                 {
-                    Cell(l.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss")), Cell(l.MessageId), Cell(l.MessageType),
+                    Cell(EasternTime.Format(l.ReceivedAt)), Cell(l.MessageId), Cell(l.MessageType),
                     Cell(l.TriggerEvent), Cell(l.SendingFacility), Cell(l.PatientMRN), Cell(l.Channel), Cell(l.Client),
                     Cell(l.Status.ToString()), l.RetryCount.ToString(), l.LatencyMs.ToString()
                 }));
@@ -307,8 +307,8 @@ namespace CareConnect.Controllers
                 latencyMs      = m.LatencyMs,
                 retryCount     = m.RetryCount,
                 errorMessage   = m.ErrorMessage,
-                receivedAt     = m.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") + " UTC",
-                deliveredAt    = m.DeliveredAt.HasValue ? m.DeliveredAt.Value.ToString("yyyy-MM-dd HH:mm:ss") + " UTC" : null,
+                receivedAt     = EasternTime.Format(m.ReceivedAt),
+                deliveredAt    = m.DeliveredAt.HasValue ? EasternTime.Format(m.DeliveredAt.Value) : null,
                 channelName    = m.Channel?.Name ?? "",
                 clientName     = m.Client?.Name ?? "",
                 rawMessage     = m.RawMessage
@@ -462,7 +462,7 @@ namespace CareConnect.Controllers
                 var lastAuditEntry = await _db.TransformationAuditLogs
                     .Where(a => a.ChannelId == ch.Id).OrderByDescending(a => a.Timestamp).FirstOrDefaultAsync();
                 ViewBag.LastAudit = lastAuditEntry != null
-                    ? lastAuditEntry.Timestamp.ToString("yyyy-MM-dd HH:mm") + " UTC"
+                    ? EasternTime.Format(lastAuditEntry.Timestamp)
                     : "(no events yet)";
             }
             catch { /* tables may not exist on first run */ }
@@ -582,7 +582,7 @@ namespace CareConnect.Controllers
                         .Where(a => a.ChannelId == ch.Id).OrderByDescending(a => a.Timestamp).FirstOrDefaultAsync();
                     // CMP-03: expose last audit timestamp as a readable string
                     ViewBag.LastAudit  = lastAuditEntry != null
-                        ? lastAuditEntry.Timestamp.ToString("yyyy-MM-dd HH:mm") + " UTC"
+                        ? EasternTime.Format(lastAuditEntry.Timestamp)
                         : null;
                 }
                 catch { /* Tables may not exist yet on first run */ }
@@ -2428,8 +2428,8 @@ namespace CareConnect.Controllers
                 latencyMs      = log.LatencyMs,
                 retryCount     = log.RetryCount,
                 errorMessage   = log.ErrorMessage,
-                receivedAt     = log.ReceivedAt.ToString("yyyy-MM-dd HH:mm:ss") + " UTC",
-                deliveredAt    = log.DeliveredAt?.ToString("yyyy-MM-dd HH:mm:ss") + " UTC"
+                receivedAt     = EasternTime.Format(log.ReceivedAt),
+                deliveredAt    = log.DeliveredAt.HasValue ? EasternTime.Format(log.DeliveredAt.Value) : null
             });
         }
     }
