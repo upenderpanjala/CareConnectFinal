@@ -1068,7 +1068,7 @@ namespace CareConnect.Services
                 return BuildSiuFhir(sendFac, acctNum, lname, fname, dob, gender,
                                     apptAcct, apptDt, facCode, facName, provCode, provLname, provFname, subType, duration, encNum, apptDesc, apptDescCd, mname);
             if (outputFormat == "JSON")
-                return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType, apptStatus, apptDesc, outTime, locType);
+                return BuildSiuJson(sendFac, acctNum, lname, fname, dob, gender, apptAcct, apptDt, duration, facCode, facName, provCode, provLname, provFname, subType, apptStatus, apptDesc, outTime, locType, doc);
             if (outputFormat == "SQL")
                 return BuildSiuSql(sendFac, acctNum, apptAcct, apptDt, duration, facCode, facName, provCode);
 
@@ -2096,7 +2096,31 @@ namespace CareConnect.Services
                         xml.AppendLine($"    <LocationType>{Esc(FieldComp(ail0, 4, 1))}</LocationType>");
                     }
                     if (aigs.Count > 0) xml.AppendLine($"    <Provider>{Esc(FieldComp(aigs[0], 3, 1))}</Provider>");
+                    xml.AppendLine($"    <AppointmentType>{Esc(FieldComp(sch, 8, 1))}</AppointmentType>");
+                    xml.AppendLine($"    <AppointmentTypeText>{Esc(FieldComp(sch, 8, 2))}</AppointmentTypeText>");
+                    xml.AppendLine($"    <EndDateTime>{Esc(FieldComp(sch, 11, 5))}</EndDateTime>");
+                    xml.AppendLine($"    <FillerStatus>{Esc(FieldComp(sch, 25, 1))}</FillerStatus>");
                     xml.AppendLine("  </Appointment>");
+                    // SIU: visit (PV1) and every resource segment (AIS services, AIG general resources, AIL locations, AIP personnel)
+                    if (pv1 != null)
+                    {
+                        xml.AppendLine("  <SiuVisit>");
+                        xml.AppendLine($"    <PatientClass>{Esc(Field(pv1, 2))}</PatientClass>");
+                        xml.AppendLine($"    <AssignedLocation>{Esc(string.Join("^", new[]{FieldComp(pv1,3,1),FieldComp(pv1,3,2),FieldComp(pv1,3,3),FieldComp(pv1,3,4)}).TrimEnd('^'))}</AssignedLocation>");
+                        xml.AppendLine($"    <AttendingDoctor><Code>{Esc(FieldComp(pv1,7,1))}</Code><LastName>{Esc(FieldComp(pv1,7,2))}</LastName><FirstName>{Esc(FieldComp(pv1,7,3))}</FirstName></AttendingDoctor>");
+                        xml.AppendLine($"    <HospitalService>{Esc(Field(pv1, 10))}</HospitalService>");
+                        xml.AppendLine($"    <VisitNumber>{Esc(visitNum)}</VisitNumber>");
+                        xml.AppendLine("  </SiuVisit>");
+                    }
+                    static string Dur(XElement sg) => Field(sg, 7).Length > 0 ? Field(sg, 7) : Field(sg, 8);
+                    foreach (var sg in aiss)
+                        xml.AppendLine($"  <SiuService><SetId>{Esc(Field(sg,1))}</SetId><Action>{Esc(Field(sg,2))}</Action><Code>{Esc(FieldComp(sg,3,1))}</Code><Name>{Esc(FieldComp(sg,3,2))}</Name><StartDateTime>{Esc(Field(sg,4))}</StartDateTime><Duration>{Esc(Dur(sg))}</Duration></SiuService>");
+                    foreach (var sg in aigs)
+                        xml.AppendLine($"  <SiuResource><SetId>{Esc(Field(sg,1))}</SetId><Action>{Esc(Field(sg,2))}</Action><Code>{Esc(FieldComp(sg,3,1))}</Code><Name>{Esc(FieldComp(sg,3,2))}</Name><Type>{Esc(FieldComp(sg,4,1))}</Type><Group>{Esc(Field(sg,5))}</Group><StartDateTime>{Esc(Field(sg,8))}</StartDateTime></SiuResource>");
+                    foreach (var sg in ails)
+                        xml.AppendLine($"  <SiuLocation><SetId>{Esc(Field(sg,1))}</SetId><Action>{Esc(Field(sg,2))}</Action><PointOfCare>{Esc(FieldComp(sg,3,1))}</PointOfCare><Room>{Esc(FieldComp(sg,3,2))}</Room><Bed>{Esc(FieldComp(sg,3,3))}</Bed><Facility>{Esc(FieldComp(sg,3,4))}</Facility><Description>{Esc(FieldComp(sg,3,5))}</Description><Type>{Esc(FieldComp(sg,4,1))}</Type><StartDateTime>{Esc(Field(sg,6))}</StartDateTime><Duration>{Esc(Dur(sg))}</Duration></SiuLocation>");
+                    foreach (var sg in aips)
+                        xml.AppendLine($"  <SiuPersonnel><SetId>{Esc(Field(sg,1))}</SetId><Action>{Esc(Field(sg,2))}</Action><Code>{Esc(FieldComp(sg,3,1))}</Code><LastName>{Esc(FieldComp(sg,3,2))}</LastName><FirstName>{Esc(FieldComp(sg,3,3))}</FirstName><Role>{Esc(FieldComp(sg,4,2).Length > 0 ? FieldComp(sg,4,2) : FieldComp(sg,4,1))}</Role><StartDateTime>{Esc(Field(sg,6))}</StartDateTime><Duration>{Esc(Dur(sg))}</Duration></SiuPersonnel>");
                 }
 
                 // Provider / staff info (MFN)
@@ -3126,14 +3150,36 @@ WHEN NOT MATCHED THEN
         private static string BuildSiuJson(string fac, string acct, string lname, string fname,
             string dob, string gender, string apptAcct, string apptDt, string duration,
             string facCode, string facName, string provCode, string provLname, string provFname, string subType,
-            string status = "", string description = "", string endTime = "", string locationType = "")
-        => JsonSerializer.Serialize(new{
-            messageType="SIU", subType, facility=fac, patientAccount=acct,
-            patient=new{lastName=lname,firstName=fname,dob,gender},
-            appointment=new{id=apptAcct,dateTime=apptDt,endTime,duration,status,description,facilityCode=facCode,facilityName=facName,locationType},
-            provider=new{code=provCode,lastName=provLname,firstName=provFname},
-            generatedAt=DateTime.UtcNow.ToString("O")
-        }, new JsonSerializerOptions{WriteIndented=true});
+            string status = "", string description = "", string endTime = "", string locationType = "", XDocument? doc = null)
+        {
+            string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
+            string P(string path) => doc == null ? "" : V(doc, path);
+            var root = doc?.Root;
+            var ap = root?.Element("Appointment"); var visit = root?.Element("SiuVisit");
+            var att = visit?.Element("AttendingDoctor");
+            IEnumerable<XElement> All(string n) => root?.Elements(n) ?? Enumerable.Empty<XElement>();
+            return JsonSerializer.Serialize(new {
+                messageType = "SIU", subType, facility = fac, patientAccount = acct,
+                patient = new { lastName = lname, firstName = fname, middleName = P("DemographicEntity/Patient/Person/PersonName/MiddleName"), dob, gender,
+                                maritalStatus = P("DemographicEntity/Patient/MaritalStatus"),
+                                address = new { st1 = P("DemographicEntity/Patient/Person/PersonAddress/StreetAddress1"), city = P("DemographicEntity/Patient/Person/PersonAddress/City"),
+                                                state = P("DemographicEntity/Patient/Person/PersonAddress/State"), zip = P("DemographicEntity/Patient/Person/PersonAddress/PostalCode") },
+                                phone = P("DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number") },
+                appointment = new { id = apptAcct, placerId = X(ap, "PlacerAppointmentId"), fillerId = X(ap, "FillerAppointmentId"),
+                                    dateTime = apptDt, endTime = X(ap, "EndDateTime").Length > 0 ? X(ap, "EndDateTime") : endTime, duration, status, description,
+                                    type = X(ap, "AppointmentType"), typeText = X(ap, "AppointmentTypeText"), reason = X(ap, "AppointmentReason"),
+                                    facilityCode = facCode, facilityName = facName, locationType },          // SCH
+                provider = new { code = provCode, lastName = provLname, firstName = provFname },
+                visit = new { patientClass = X(visit, "PatientClass"), assignedLocation = X(visit, "AssignedLocation"),
+                              attendingDoctor = new { code = X(att, "Code"), lastName = X(att, "LastName"), firstName = X(att, "FirstName") },
+                              hospitalService = X(visit, "HospitalService"), visitNumber = X(visit, "VisitNumber") },   // PV1
+                services = All("SiuService").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIS
+                resources = All("SiuResource").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), type = X(s, "Type"), group = X(s, "Group"), startDateTime = X(s, "StartDateTime") }).ToList(),   // AIG
+                locations = All("SiuLocation").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), pointOfCare = X(s, "PointOfCare"), room = X(s, "Room"), bed = X(s, "Bed"), facility = X(s, "Facility"), description = X(s, "Description"), type = X(s, "Type"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIL
+                personnel = All("SiuPersonnel").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), lastName = X(s, "LastName"), firstName = X(s, "FirstName"), role = X(s, "Role"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIP
+                generatedAt = DateTime.UtcNow.ToString("O")
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
 
         private static string BuildSiuSql(string fac, string acct, string apptAcct,
             string apptDt, string duration, string facCode, string facName, string provCode)

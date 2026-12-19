@@ -141,6 +141,17 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Siu_json_keeps_visit_and_resources()
+        {
+            using var d = JsonDocument.Parse(Run("SIU_S12_Schedule", "JSON"));
+            var r = d.RootElement;
+            Assert.Equal("O", r.GetProperty("visit").GetProperty("patientClass").GetString());                 // PV1-2
+            Assert.Contains("Cardiology Follow-up", r.GetProperty("services")[0].GetProperty("name").GetString()); // AIS
+            Assert.Equal("CARD", r.GetProperty("locations")[0].GetProperty("pointOfCare").GetString());         // AIL
+            Assert.Equal("JDOE", r.GetProperty("personnel")[0].GetProperty("code").GetString());                // AIP
+        }
+
+        [Fact]
         public void Dft_json_keeps_every_charge_line()
         {
             var o = Run("DFT_P03_Charge", "JSON");
