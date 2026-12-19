@@ -15,8 +15,9 @@ namespace CareConnect.Services
         private readonly ILogger<HttpPollTransportWorker> _log;
         private readonly IConfiguration _cfg;
         private readonly IHttpClientFactory _http;
-        private readonly Dictionary<int, DateTime> _next = new();
-        private readonly Dictionary<int, string> _lastHash = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DateTime> _next = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task> _running = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> _lastHash = new();
 
         public HttpPollTransportWorker(IServiceScopeFactory scopes, ILogger<HttpPollTransportWorker> log,
             IConfiguration cfg, IHttpClientFactory http)
@@ -48,8 +49,21 @@ namespace CareConnect.Services
             {
                 if (ct.IsCancellationRequested) break;
                 if (_next.TryGetValue(ch.Id, out var due) && DateTime.UtcNow < due) continue;
+                if (_running.TryGetValue(ch.Id, out var prev) && !prev.IsCompleted) continue;
                 _next[ch.Id] = DateTime.UtcNow.AddSeconds(Math.Max(1, ch.FolderPollIntervalSeconds));
-                await PollOneAsync(ch, secrets, engine, ct);
+                // Each HTTP-poll channel runs independently and in parallel, on its own scope.
+                var one = ch;
+                _running[one.Id] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using var s = _scopes.CreateScope();
+                        await PollOneAsync(one, s.ServiceProvider.GetRequiredService<SecretProtector>(),
+                                           s.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>(), ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    { _log.LogError(ex, "HttpPoll: channel {Id} failed.", one.Id); }
+                }, ct);
             }
         }
 

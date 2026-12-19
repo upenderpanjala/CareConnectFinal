@@ -97,14 +97,23 @@ namespace CareConnect.Services
             foreach (var channel in channels)
             {
                 if (ct.IsCancellationRequested) break;
-                await ProcessSftpChannelAsync(channel, ct);
+                // Each SFTP channel polls independently and in parallel; a slow or unreachable server must not delay the others.
+                if (_running.TryGetValue(channel.Id, out var prev) && !prev.IsCompleted) continue;
+                var ch = channel;
+                _running[ch.Id] = Task.Run(async () =>
+                {
+                    try { await ProcessSftpChannelAsync(ch, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    { _log.LogError(ex, "SFTP channel {Id}: poll failed.", ch.Id); }
+                }, ct);
             }
         }
 
         // ── Per-channel SFTP poll ─────────────────────────────────────────────
 
-        private readonly Dictionary<int, DateTime> _nextPoll = new();
-        private readonly Dictionary<int, int>      _connFails = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DateTime> _nextPoll = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, int>      _connFails = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task>     _running = new();
 
         private static int BackoffSeconds(HL7Channel c, int attempt)
         {
@@ -210,7 +219,7 @@ namespace CareConnect.Services
                 client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(15);
                 client.Connect();
 
-                if (_connFails.Remove(channel.Id))
+                if (_connFails.TryRemove(channel.Id, out _))
                     await AuditAsync(channel, "SFTP_RECONNECTED", $"Connected to {host}:{port} after earlier failures.", true);
 
                 EnsureRemoteDir(client, procPath);
