@@ -1949,6 +1949,9 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <ResultsReportedAt>{Esc(Field(obr, 22))}</ResultsReportedAt>");
                     xml.AppendLine("  </OruContext>");
                 }
+                // Completeness guarantee: every source segment, every field, in order, whatever the typed blocks above cover.
+                foreach (var sg in root.Elements().Where(e => e.Name.LocalName.Length == 3 && e.Name.LocalName == e.Name.LocalName.ToUpperInvariant()))
+                    xml.AppendLine($"  <SourceSegment name=\"{sg.Name.LocalName}\">{Esc(RawSeg(sg))}</SourceSegment>");
                 if (msgType == "SIU")
                 {
                     foreach (var sg in root.Elements().Where(e => new[] { "TQ1", "RGS", "NTE", "AIS", "AIG", "AIL", "AIP" }.Contains(e.Name.LocalName)))
@@ -3529,6 +3532,94 @@ WHEN NOT MATCHED THEN
             catch { return json; }
         }
 
+        // ── SQL enrichment: appends typed tables for everything the per-type SQL leaves out (visit, insurance, diagnoses, charges,
+        // order context, staff/schedule segments) plus MessageSegments, one row per HL7 field. Tables are created if missing.
+        public static string EnrichJson(string json, XDocument doc)
+        {
+            try
+            {
+                var o = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+                if (o == null || doc.Root == null) return json;
+                var arr = new System.Text.Json.Nodes.JsonArray();
+                foreach (var s in doc.Root.Elements("SourceSegment"))
+                {
+                    var f = new System.Text.Json.Nodes.JsonArray();
+                    foreach (var v in s.Value.Split('|')) f.Add(v);
+                    arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
+                }
+                if (arr.Count > 0) o["sourceSegments"] = arr;   // every HL7 segment and field, in source order
+                return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            }
+            catch { return json; }
+        }
+
+        public static string EnrichSql(string sql, XDocument doc, string msgType)
+        {
+            try
+            {
+                var root = doc.Root; if (root == null) return sql;
+                string Q(string v) => "'" + (v ?? "").Replace("'", "''") + "'";
+                string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
+                var acct = V(doc, "DemographicEntity/Patient/Account/AccountNumber");
+                var ctrl = V(doc, "MessageHeader/MessageControlId");
+                var sb = new StringBuilder(sql.TrimEnd()).AppendLine().AppendLine();
+                void Create(string name, string cols) => sb.AppendLine($"IF OBJECT_ID('{name}','U') IS NULL CREATE TABLE {name} ({cols});");
+                var visit = root.Element("Visit");
+                if (visit != null)
+                {
+                    Create("PatientVisits", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), PatientClass NVARCHAR(16), AssignedLocation NVARCHAR(200), AdmissionType NVARCHAR(32), AttendingDoctor NVARCHAR(200), ReferringDoctor NVARCHAR(200), HospitalService NVARCHAR(64), AdmitSource NVARCHAR(64), VisitNumber NVARCHAR(64), DischargeDisposition NVARCHAR(64), AdmitDateTime NVARCHAR(32), DischargeDateTime NVARCHAR(32), AdmitReason NVARCHAR(400), VisitDescription NVARCHAR(400)");
+                    var a = visit.Element("AttendingDoctor"); var r = visit.Element("ReferringDoctor");
+                    sb.AppendLine($"INSERT INTO PatientVisits VALUES ({Q(acct)},{Q(ctrl)},{Q(X(visit,"PatientClass"))},{Q(X(visit,"AssignedLocation"))},{Q(X(visit,"AdmissionType"))},{Q($"{X(a,"Code")}^{X(a,"LastName")}^{X(a,"FirstName")}")},{Q($"{X(r,"Code")}^{X(r,"LastName")}^{X(r,"FirstName")}")},{Q(X(visit,"HospitalService"))},{Q(X(visit,"AdmitSource"))},{Q(X(visit,"VisitNumber"))},{Q(X(visit,"DischargeDisposition"))},{Q(X(visit,"AdmitDateTime"))},{Q(X(visit,"DischargeDateTime"))},{Q(X(visit,"AdmitReasonCode") + " " + X(visit,"AdmitReasonText"))},{Q(X(visit,"VisitDescription"))});");
+                }
+                var dgs = root.Elements("AdtDiagnosis").ToList();
+                if (dgs.Count > 0)
+                {
+                    Create("PatientDiagnoses", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), SetId NVARCHAR(16), Code NVARCHAR(32), Description NVARCHAR(400), CodingSystem NVARCHAR(32), DiagnosedAt NVARCHAR(32), DiagnosisType NVARCHAR(16)");
+                    foreach (var d in dgs) sb.AppendLine($"INSERT INTO PatientDiagnoses VALUES ({Q(acct)},{Q(ctrl)},{Q(X(d,"SetId"))},{Q(X(d,"Code"))},{Q(X(d,"Description"))},{Q(X(d,"CodingSystem"))},{Q(X(d,"DateTime"))},{Q(X(d,"Type"))});");
+                }
+                var ins = XmlTemplateParser.GetAll(doc, "IN", "Insurance");
+                if (ins.Count > 0)
+                {
+                    Create("PatientInsurance", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), CompanyCode NVARCHAR(64), CompanyName NVARCHAR(200), GroupNumber NVARCHAR(64), GroupName NVARCHAR(200), PlanType NVARCHAR(32), PolicyNumber NVARCHAR(64), RelationshipToPatient NVARCHAR(32), InsuredName NVARCHAR(200)");
+                    foreach (var i in ins) sb.AppendLine($"INSERT INTO PatientInsurance VALUES ({Q(acct)},{Q(ctrl)},{Q(X(i,"InsuranceCompanyCode"))},{Q(X(i,"InsuranceCompanyName"))},{Q(X(i,"GroupNumber"))},{Q(X(i,"GroupName"))},{Q(X(i,"PlanType"))},{Q(X(i,"PolicyNumber"))},{Q(X(i,"RelationshiptoPatient"))},{Q((i.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value ?? "") + ", " + (i.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value ?? ""))});");
+                }
+                var gt = root.Element("Gurantor");
+                if (gt != null)
+                {
+                    Create("PatientGuarantors", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), Relationship NVARCHAR(32), LastName NVARCHAR(100), FirstName NVARCHAR(100)");
+                    sb.AppendLine($"INSERT INTO PatientGuarantors VALUES ({Q(acct)},{Q(ctrl)},{Q(X(gt,"GuarantorRelationship"))},{Q(gt.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value ?? "")},{Q(gt.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value ?? "")});");
+                }
+                var bills = root.Elements("Billing").ToList();
+                if (bills.Count > 0)
+                {
+                    Create("Charges", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), TransactionId NVARCHAR(64), ProcedureCode NVARCHAR(32), Description NVARCHAR(400), TransactionType NVARCHAR(16), Quantity NVARCHAR(16), UnitCharge NVARCHAR(32), Amount NVARCHAR(32), PostingDate NVARCHAR(32), Department NVARCHAR(64), Location NVARCHAR(200), InsuranceCode NVARCHAR(64), DiagnosisCode NVARCHAR(32), AllFt1Fields NVARCHAR(MAX)");
+                    foreach (var b in bills) sb.AppendLine($"INSERT INTO Charges VALUES ({Q(acct)},{Q(ctrl)},{Q(X(b,"TransactionId"))},{Q(X(b,"TransactionCode"))},{Q(X(b,"TransactionDescription"))},{Q(X(b,"TransactionType"))},{Q(X(b,"TransactionQuantity"))},{Q(X(b,"UnitCharge"))},{Q(X(b,"TransactionAmount"))},{Q(X(b,"PostingDate"))},{Q(X(b,"DepartmentCode"))},{Q(X(b,"LocationText"))},{Q(X(b,"InsuranceCode"))},{Q(X(b,"ICD10DiagnosisCodeIdentifier"))},{Q(X(b,"RawFields"))});");
+                }
+                var ctx = root.Element("OruContext");
+                if (ctx != null)
+                {
+                    Create("ResultOrders", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), OrderControl NVARCHAR(16), OrderingProvider NVARCHAR(200), OrderDateTime NVARCHAR(32), ResultStatus NVARCHAR(16), ResultsReportedAt NVARCHAR(32)");
+                    var op = ctx.Element("OrderingProvider");
+                    sb.AppendLine($"INSERT INTO ResultOrders VALUES ({Q(acct)},{Q(ctrl)},{Q(X(ctx,"OrderControl"))},{Q($"{X(op,"Code")}^{X(op,"LastName")}^{X(op,"FirstName")}")},{Q(X(ctx,"OrderDateTime"))},{Q(X(ctx,"ResultStatus"))},{Q(X(ctx,"ResultsReportedAt"))});");
+                }
+                // one row per field for the segments with no typed table (MFN master-file, SIU resources)
+                var raw = root.Elements().Where(e => e.Name.LocalName is "SourceSegment" or "MfnSegment" or "SiuRaw" or "SiuService" or "SiuResource" or "SiuLocation" or "SiuPersonnel").ToList();
+                if (raw.Count > 0)
+                {
+                    Create("MessageSegments", "MessageControlId NVARCHAR(64), SegmentName NVARCHAR(16), FieldNumber INT, FieldValue NVARCHAR(MAX)");
+                    foreach (var s in raw)
+                    {
+                        var name = (string?)s.Attribute("name") ?? s.Name.LocalName;
+                        var vals = s.HasElements ? s.Elements().Select(c => c.Value.Trim()).ToArray() : s.Value.Split('|');
+                        for (int n = 0; n < vals.Length; n++) if (vals[n].Length > 0)
+                            sb.AppendLine($"INSERT INTO MessageSegments VALUES ({Q(ctrl)},{Q(name)},{n + 1},{Q(vals[n])});");
+                    }
+                }
+                return sb.ToString().TrimEnd();
+            }
+            catch { return sql; }
+        }
+
         private static string BuildAdtFhir(string fac, string acct, string visitAcct, string lname, string fname, string mname,
             string dob, string gender, string st1, string city, string state, string zip,
             string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType,
@@ -4392,8 +4483,8 @@ WHEN NOT MATCHED THEN
                 // OML (Lab Order Message)          → mapped through ORM processor (order data)
                 // Previously these returned AR; they now process and return AA.
 
-                // Dispatch to correct processor
-                result.Output = (msgType, subType) switch
+                // Dispatch to correct processor (XML output = the complete normalized message: every segment captured above)
+                result.Output = outputFormat == "XML" ? doc.ToString() : (msgType, subType) switch
                 {
                     ("ADT", _) => Hl7Processor.ProcessADT(doc, subType, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-09
                     ("DFT", _) => Hl7Processor.ProcessDFT(doc, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-10/TRF-15/TRF-09
@@ -4411,6 +4502,10 @@ WHEN NOT MATCHED THEN
 
                 if (outputFormat == "FHIRR4")
                     result.Output = Hl7Processor.EnrichFhir(result.Output ?? "", doc, msgType);
+                if (outputFormat == "JSON")
+                    result.Output = Hl7Processor.EnrichJson(result.Output ?? "", doc);
+                if (outputFormat == "SQL")
+                    result.Output = Hl7Processor.EnrichSql(result.Output ?? "", doc, msgType);
 
                 // Field mappings saved in the Transformation designer: applied to JSON and FHIR R4 output.
                 // A mapping that cannot be applied is reported in MappingNotes and never stops the message.

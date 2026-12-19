@@ -183,6 +183,21 @@ namespace CareConnect.Tests
             foreach (var s in new[] { "MFI", "MFE", "STF", "PRA", "LAN", "EDU", "CER" }) Assert.Contains(s, names);
         }
 
+        [Fact]
+        public void Json_and_sql_keep_every_source_segment()
+        {
+            foreach (var sample in new[] { "ADT_A01_Admit", "DFT_P03_Charge", "ORU_R01_Results", "MFN_M02_Staff", "SIU_S12_Schedule" })
+            {
+                var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", sample + ".hl7"));
+                var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+                var expected = hl7.Split('\r', '\n').Where(l => l.Length > 3).Select(l => l[..3]).ToList();
+                using var j = JsonDocument.Parse(Hl7Processor.EnrichJson(Run(sample, "JSON"), doc));
+                var got = j.RootElement.GetProperty("sourceSegments").EnumerateArray().Select(s => s.GetProperty("segment").GetString()).ToList();
+                Assert.Equal(expected, got);   // same segments, same count, same order
+                Assert.Contains("MessageSegments", Hl7Processor.EnrichSql(Run(sample, "SQL"), doc, sample[..3]));
+            }
+        }
+
         private static JsonDocument RunFhir(string sample)
         {
             var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", sample + ".hl7"));
