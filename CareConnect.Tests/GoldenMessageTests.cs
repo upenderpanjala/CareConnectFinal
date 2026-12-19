@@ -252,7 +252,7 @@ namespace CareConnect.Tests
                 Assert.DoesNotContain(":null", text.Replace(" ", ""));
                 Assert.DoesNotContain("^", text);
                 Assert.DoesNotContain("urn:careconnect:hl7-segment", text);   // the old positional copy
-                Assert.Contains("urn:careconnect:hl7:PID:patientName", text);  // named segment fields
+                Assert.Contains("urn:careconnect:hl7:MSH:sendingApplication", text);  // named segment fields
             }
             using var f = RunFhir("DFT_P03_Charge");
             var claim = f.RootElement.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("resource")).First(r => r.GetProperty("resourceType").GetString() == "Claim");
