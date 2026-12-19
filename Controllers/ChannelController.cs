@@ -355,11 +355,12 @@ namespace CareConnect.Controllers
             if (ch == null) return NotFound();
 
             // #6: Port-clash check on reactivate — another active channel may already hold this port
-            if (status == "Active" && ch.SourcePort > 0)
+            if (status == "Active" && ch.SourcePort > 0 && (ch.SourceProtocol == TransportProtocol.MLLP || ch.SourceProtocol == TransportProtocol.HttpPost))
             {
                 var portConflict = await _db.Channels.AnyAsync(c =>
                     c.Id != id &&
                     c.SourcePort == ch.SourcePort &&
+                    (c.SourceProtocol == TransportProtocol.MLLP || c.SourceProtocol == TransportProtocol.HttpPost) &&
                     c.Status == ChannelStatus.Active);
                 if (portConflict)
                 {
