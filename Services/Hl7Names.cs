@@ -169,6 +169,40 @@ namespace CareConnect.Services
             return Rep(kids, type);   // components directly under the field
         }
 
+        // ── senders that put a value one or two places away from the HL7 standard position ──
+        // The value is named for what it IS (judged from its shape), the position it came from is kept so nothing moves on the way back.
+        private static string RawText(XElement f)
+        {
+            if (!f.HasElements) return f.Value.Trim();
+            var first = f.Elements().Any(IsRep) ? f.Elements().First(IsRep) : f;
+            return string.Join("^", first.Elements().Select(c => c.HasElements ? string.Join("&", c.Elements().Select(x => x.Value.Trim())) : c.Value.Trim()));
+        }
+        private static int Comps(string r) => r.Length == 0 ? 0 : r.Split('^').Count(x => x.Length > 0);
+        private static bool Digits(string r) => r.Length > 0 && r.All(char.IsDigit);
+        private static bool PersonLike(string r) { var c = r.Split('^'); return c.Length >= 4 && c[1].Length > 0 && c[2].Length > 0 && !Digits(c[0]) || (c.Length >= 3 && c[1].Length > 0 && c[2].Length > 0 && c[0].Length > 0 && !Digits(c[1])); }
+        private static bool TimingLike(string r) => System.Text.RegularExpressions.Regex.IsMatch(r, @"^\^\^\^\d{8,14}\^\^");
+
+        private static readonly (string seg, int pos, Func<string, bool> fits, string name, string? type)[] Realign =
+        {
+            ("PV1", 15, r => PersonLike(r), "admittingDoctor", "XCN"),
+            ("PV1", 17, r => r.Contains('^') && Comps(r) == 2, "financialClass", "CE"),
+            ("IN1", 18, r => r.Contains('^') && !Digits(r.Split('^')[0]), "nameOfInsured", "XPN"),
+            ("IN1", 19, r => r.Length > 0 && r.Length <= 12 && !r.Contains('^') && r.All(char.IsLetter), "insuredsRelationshipToPatient", "CE"),
+            ("IN1", 39, r => r.Length > 0 && !Digits(r), "memberId", null),
+            ("IN1", 50, r => r == "Y" || r == "N", "primaryInsuranceFlag", null),
+            ("ORC", 6, r => TimingLike(r), "quantityTiming", "TQ"),
+            ("OBR", 26, r => TimingLike(r), "quantityTiming", "TQ"),
+            ("OBR", 15, r => PersonLike(r), "orderingProvider", "XCN"),
+            ("FT1", 14, r => PersonLike(r), "performedByCode", "XCN"),
+            ("FT1", 15, r => r.Length > 0 && !r.Contains('^') && r.All(char.IsLetter), "departmentCode", null),
+            ("FT1", 18, r => r.Length >= 5 && !r.Contains('^'), "procedureCode", null),
+            ("FT1", 20, r => r.Length > 0 && !r.Contains('^') && !Digits(r), "insurancePlanId", null),
+            ("PR1", 10, r => PersonLike(r), "surgeon", "XCN"),
+            ("MFE", 6, r => r.Length > 0 && r.Length <= 5 && !r.Contains('^') && r.All(char.IsLetter), "primaryKeyValueType", null),
+            ("SPM", 10, r => Digits(r) && r.Length >= 8, "specimenCollectionDateTime", null),
+            ("SPM", 11, r => Digits(r) && r.Length >= 8, "specimenReceivedDateTime", null),
+        };
+
         /// <summary>The whole message as an ordered list of segments, each with named fields.</summary>
         public static JsonArray Build(XElement? sourceMessage)
         {
@@ -177,19 +211,25 @@ namespace CareConnect.Services
             foreach (var seg in sourceMessage.Elements())
             {
                 var sn = seg.Name.LocalName;
-                var fields = new JsonObject(); int auto = 0;
+                var fields = new JsonObject(); int auto = 0; var realigned = new Dictionary<string, int>();
                 foreach (var f in seg.Elements())
                 {
                     var n = LastNum(f.Name.LocalName); if (n == 0) n = ++auto; else auto = n;
                     var (name, type) = FieldSpec(sn, n);
                     bool literal = sn == "MSH" && n <= 2;
+                    var raw = literal ? "" : RawText(f);
+                    foreach (var r in Realign)
+                        if (r.seg == sn && r.pos == n && raw.Length > 0 && r.fits(raw))
+                        { name = r.name; type = r.type; realigned[name] = n; break; }
                     var v = Field(f, type, literal);
                     if (v == null) continue;
                     var key = name; int dup = 2;
                     while (fields.ContainsKey(key)) key = name + dup++;
                     fields[key] = v;
                 }
-                arr.Add(new JsonObject { ["segment"] = sn, ["fields"] = fields });
+                var entry = new JsonObject { ["segment"] = sn, ["fields"] = fields };
+                if (realigned.Count > 0) { var ro = new JsonObject(); foreach (var kv in realigned) ro[kv.Key] = kv.Value; entry["positions"] = ro; }
+                arr.Add(entry);
             }
             return arr;
         }
@@ -250,10 +290,11 @@ namespace CareConnect.Services
                 var seg = sj["segment"]?.GetValue<string>() ?? ""; if (seg.Length == 0) continue;
                 if (sj["fields"] is not JsonObject fo) continue;
                 var d = new SortedDictionary<int, string>();
+                var pos = sj["positions"] as JsonObject;
                 foreach (var p in fo)
                 {
-                    var n = FieldIndex(seg, p.Key); if (n <= 0) continue;
-                    var type = FieldSpec(seg, n).type;
+                    var n = pos != null && pos[p.Key] != null ? pos[p.Key]!.GetValue<int>() : FieldIndex(seg, p.Key); if (n <= 0) continue;
+                    var type = pos != null && pos[p.Key] != null ? Realign.First(r => r.seg == seg && r.pos == n && r.name == p.Key).type : FieldSpec(seg, n).type;
                     string text;
                     if (p.Value is JsonArray reps) text = string.Join("~", reps.Select(r => Join(r, k => CompIndex(type, k), '^')));
                     else text = Join(p.Value, k => CompIndex(type, k), '^');
