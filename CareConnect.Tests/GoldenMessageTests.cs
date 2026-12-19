@@ -198,6 +198,17 @@ namespace CareConnect.Tests
             }
         }
 
+        [Fact]
+        public void Json_source_tree_keeps_every_in1_field()
+        {
+            var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", "ADT_A01_Admit.hl7"));
+            var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+            var j = Hl7Processor.EnrichJson(Run("ADT_A01_Admit", "JSON"), doc);
+            foreach (var v in new[] { "PO Box 100", "(800)555-0100", "20240101", "20241231", "MBR100245" })   // IN1-5, 7, 13, 14, 39
+                Assert.Contains(v, j);
+            Assert.Contains("MBR100245", Hl7Processor.EnrichSql(Run("ADT_A01_Admit", "SQL"), doc, "ADT"));
+        }
+
         private static JsonDocument RunFhir(string sample)
         {
             var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", sample + ".hl7"));

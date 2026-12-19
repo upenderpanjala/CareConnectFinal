@@ -2292,6 +2292,10 @@ namespace CareConnect.Services
                     }
                 }
 
+                // Lossless copy of the source message: every segment, field, repetition, component and sub-component exactly as received.
+                xml.AppendLine("  <SourceMessage>");
+                foreach (var sgm in root.Elements()) xml.AppendLine("    " + sgm.ToString(SaveOptions.DisableFormatting));
+                xml.AppendLine("  </SourceMessage>");
                 xml.AppendLine("</Mainroot>");
                 // BUG-01-FIX2: Strip XML 1.0 invalid control characters before parsing.
                 // HL7 field values may contain chars like \x00-\x08, \x0B, \x0C, \x0E-\x1F
@@ -3559,7 +3563,7 @@ WHEN NOT MATCHED THEN
                         Add(new { resourceType = "Basic", code = new { text = (string?)s.Attribute("name") }, extension = new[] { new { url = "urn:careconnect:hl7-segment", valueString = s.Value } } });
                 }
                 // nothing skipped: one Basic resource holding every source segment and field, in order
-                var segExt = root.Elements("SourceSegment").Select(s => new { url = "urn:careconnect:hl7-segment", valueString = $"{(string?)s.Attribute("name")}|{s.Value}" }).ToArray();
+                var segExt = (root.Element("SourceMessage")?.Elements() ?? Enumerable.Empty<XElement>()).Select(s => new { url = "urn:careconnect:hl7-segment", valueString = s.ToString(SaveOptions.DisableFormatting) }).ToArray();
                 if (segExt.Length > 0 && msgType != "MFN")
                     Add(new { resourceType = "Basic", code = new { text = "HL7 v2 source segments" }, subject = patRef.Length > 0 ? new { reference = patRef } : null, extension = segExt });
                 return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
@@ -3572,6 +3576,13 @@ WHEN NOT MATCHED THEN
         // "a^b|c" -> [ ["a","b"], "c" ]: a field with components becomes an array of its components (empty trailing ones dropped)
         public static object[] SegFields(string raw) =>
             (raw ?? "").Split('|').Select(f => f.Contains('^') ? (object)f.Split('^').Select(c => c.Trim()).ToArray() : f).ToArray();
+
+        // XML element -> {name, value, children}: lossless, so no field/repetition/component can be dropped.
+        public static object SourceTree(XElement e) => new {
+            name = e.Name.LocalName,
+            value = e.HasElements ? null : e.Value.Trim(),
+            children = e.HasElements ? e.Elements().Select(SourceTree).ToArray() : null
+        };
 
         public static string EnrichJson(string json, XDocument doc)
         {
@@ -3586,6 +3597,10 @@ WHEN NOT MATCHED THEN
                     foreach (var v in SegFields(s.Value)) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
                     arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
                 }
+                var sm = doc.Root.Element("SourceMessage");
+                if (sm != null)
+                    o["source"] = System.Text.Json.JsonSerializer.SerializeToNode(sm.Elements().Select(SourceTree).ToArray(),
+                        new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });   // full HL7 tree
                 if (arr.Count > 0) o["sourceSegments"] = arr;   // every HL7 segment and field, in source order
                 return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
             }
@@ -3640,6 +3655,18 @@ WHEN NOT MATCHED THEN
                     Create("ResultOrders", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), OrderControl NVARCHAR(16), OrderingProvider NVARCHAR(200), OrderDateTime NVARCHAR(32), ResultStatus NVARCHAR(16), ResultsReportedAt NVARCHAR(32)");
                     var op = ctx.Element("OrderingProvider");
                     sb.AppendLine($"INSERT INTO ResultOrders VALUES ({Q(acct)},{Q(ctrl)},{Q(X(ctx,"OrderControl"))},{Q($"{X(op,"Code")}^{X(op,"LastName")}^{X(op,"FirstName")}")},{Q(X(ctx,"OrderDateTime"))},{Q(X(ctx,"ResultStatus"))},{Q(X(ctx,"ResultsReportedAt"))});");
+                }
+                var srcMsg = root.Element("SourceMessage");
+                if (srcMsg != null)
+                {
+                    Create("MessageFields", "MessageControlId NVARCHAR(64), SegmentIndex INT, SegmentName NVARCHAR(16), FieldPath NVARCHAR(200), FieldValue NVARCHAR(MAX)");
+                    int si = 0;
+                    foreach (var seg in srcMsg.Elements())
+                    {
+                        si++;
+                        foreach (var leaf in seg.DescendantsAndSelf().Where(x => !x.HasElements && x.Value.Trim().Length > 0))
+                            sb.AppendLine($"INSERT INTO MessageFields VALUES ({Q(ctrl)},{si},{Q(seg.Name.LocalName)},{Q(string.Join("/", leaf.AncestorsAndSelf().TakeWhile(a => a != seg.Parent).Reverse().Select(a => a.Name.LocalName)))},{Q(leaf.Value.Trim())});");
+                    }
                 }
                 // one row per field for the segments with no typed table (MFN master-file, SIU resources)
                 var raw = root.Elements().Where(e => e.Name.LocalName is "SourceSegment" or "MfnSegment" or "SiuRaw" or "SiuService" or "SiuResource" or "SiuLocation" or "SiuPersonnel").ToList();
