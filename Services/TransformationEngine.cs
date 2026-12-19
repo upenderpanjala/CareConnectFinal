@@ -2001,8 +2001,11 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <AttendingDoctor><Code>{Esc(FieldComp(pv1,7,1))}</Code><LastName>{Esc(FieldComp(pv1,7,2))}</LastName><FirstName>{Esc(FieldComp(pv1,7,3))}</FirstName></AttendingDoctor>");
                     xml.AppendLine($"    <ReferringDoctor><Code>{Esc(FieldComp(pv1,8,1))}</Code><LastName>{Esc(FieldComp(pv1,8,2))}</LastName><FirstName>{Esc(FieldComp(pv1,8,3))}</FirstName></ReferringDoctor>");
                     xml.AppendLine($"    <HospitalService>{Esc(Field(pv1, 10))}</HospitalService>");
-                    xml.AppendLine($"    <AdmittingDoctor><Code>{Esc(FieldComp(pv1,17,1))}</Code><LastName>{Esc(FieldComp(pv1,17,2))}</LastName><FirstName>{Esc(FieldComp(pv1,17,3))}</FirstName></AdmittingDoctor>");
-                    xml.AppendLine($"    <FinancialClass>{Esc(Field(pv1, 20))}</FinancialClass>");
+                    // some senders put the admitting doctor at PV1-15 and the financial class at PV1-17 (two places early): pick by what the value is
+                    bool Person(int n) => FieldComp(pv1, n, 1).Length > 0 && FieldComp(pv1, n, 2).Length > 0 && FieldComp(pv1, n, 3).Length > 0;
+                    int adm = Person(17) ? 17 : Person(15) ? 15 : 17;
+                    xml.AppendLine($"    <AdmittingDoctor><Code>{Esc(FieldComp(pv1,adm,1))}</Code><LastName>{Esc(FieldComp(pv1,adm,2))}</LastName><FirstName>{Esc(FieldComp(pv1,adm,3))}</FirstName></AdmittingDoctor>");
+                    xml.AppendLine($"    <FinancialClass>{Esc(Field(pv1, 20).Length > 0 ? Field(pv1, 20) : (adm == 15 ? (FieldComp(pv1, 17, 1) + (FieldComp(pv1, 17, 2).Length > 0 ? "^" + FieldComp(pv1, 17, 2) : "")) : ""))}</FinancialClass>");
                     xml.AppendLine($"    <RawFields>{Esc(RawSeg(pv1))}</RawFields>");
                     xml.AppendLine($"    <AdmitSource>{Esc(Field(pv1, 14))}</AdmitSource>");
                     xml.AppendLine($"    <VisitNumber>{Esc(visitNum)}</VisitNumber>");
@@ -3671,6 +3674,15 @@ WHEN NOT MATCHED THEN
                     else if (n is System.Text.Json.Nodes.JsonArray ar) foreach (var x in ar) Strip(x);
                 }
                 Strip(o);
+                // empty values carry nothing: drop them from the typed blocks (the named segments list keeps every real value)
+                static bool Empty(System.Text.Json.Nodes.JsonNode? n)
+                {
+                    if (n == null) return true;
+                    if (n is System.Text.Json.Nodes.JsonObject ob) { foreach (var k in ob.Select(kv => kv.Key).ToList()) if (Empty(ob[k])) ob.Remove(k); return ob.Count == 0; }
+                    if (n is System.Text.Json.Nodes.JsonArray ar) { for (int i = ar.Count - 1; i >= 0; i--) if (Empty(ar[i])) ar.RemoveAt(i); return ar.Count == 0; }
+                    return n is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<string>(out var s) && s.Trim().Length == 0;
+                }
+                foreach (var k in o.Select(kv => kv.Key).ToList()) if (Empty(o[k])) o.Remove(k);
                 o.Remove("source"); o.Remove("sourceSegments");
                 var named = Hl7Names.Build(doc.Root.Element("SourceMessage"));
                 if (named.Count > 0) o["segments"] = named;   // every segment and field of the message, in order, with HL7 names
