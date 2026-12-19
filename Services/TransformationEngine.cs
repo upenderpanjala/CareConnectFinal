@@ -3527,6 +3527,10 @@ WHEN NOT MATCHED THEN
                     foreach (var s in segs.Where(s => (string?)s.Attribute("name") is "MFI" or "MFE" or "STF"))
                         Add(new { resourceType = "Basic", code = new { text = (string?)s.Attribute("name") }, extension = new[] { new { url = "urn:careconnect:hl7-segment", valueString = s.Value } } });
                 }
+                // nothing skipped: one Basic resource holding every source segment and field, in order
+                var segExt = root.Elements("SourceSegment").Select(s => new { url = "urn:careconnect:hl7-segment", valueString = $"{(string?)s.Attribute("name")}|{s.Value}" }).ToArray();
+                if (segExt.Length > 0 && msgType != "MFN")
+                    Add(new { resourceType = "Basic", code = new { text = "HL7 v2 source segments" }, subject = patRef.Length > 0 ? new { reference = patRef } : null, extension = segExt });
                 return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
             }
             catch { return json; }
