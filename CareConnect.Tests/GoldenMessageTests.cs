@@ -152,6 +152,55 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Dft_json_keeps_visit_diagnosis_and_charge_detail()
+        {
+            using var d = JsonDocument.Parse(Run("DFT_P03_Charge", "JSON"));
+            var r = d.RootElement;
+            Assert.Equal("I", r.GetProperty("visit").GetProperty("patientClass").GetString());                  // PV1-2
+            Assert.Equal("I21.3", r.GetProperty("diagnoses")[0].GetProperty("code").GetString());               // DG1-3
+            var c = r.GetProperty("charges")[0];
+            Assert.Contains("Electrocardiogram", c.GetProperty("description").GetString());                     // FT1-7.2
+            Assert.Equal("1", c.GetProperty("quantity").GetString());                                           // FT1-10
+            Assert.True(c.GetProperty("fields").GetArrayLength() >= 20);                                        // every FT1 field kept
+        }
+
+        [Fact]
+        public void Oru_json_keeps_visit_order_context_and_patient_address()
+        {
+            using var d = JsonDocument.Parse(Run("ORU_R01_Results", "JSON"));
+            var r = d.RootElement;
+            Assert.Equal("I", r.GetProperty("visit").GetProperty("patientClass").GetString());                  // PV1-2
+            Assert.Equal("RE", r.GetProperty("context").GetProperty("orderControl").GetString());               // ORC-1
+            Assert.Equal("JDOE", r.GetProperty("context").GetProperty("orderingProvider").GetProperty("code").GetString()); // ORC-12
+            Assert.Equal("Albany", r.GetProperty("patient").GetProperty("detail").GetProperty("address").GetProperty("city").GetString()); // PID-11
+        }
+
+        [Fact]
+        public void Mfn_json_keeps_every_staff_master_segment()
+        {
+            using var d = JsonDocument.Parse(Run("MFN_M02_Staff", "JSON"));
+            var names = d.RootElement.GetProperty("segments").EnumerateArray().Select(s => s.GetProperty("segment").GetString()).ToList();
+            foreach (var s in new[] { "MFI", "MFE", "STF", "PRA", "LAN", "EDU", "CER" }) Assert.Contains(s, names);
+        }
+
+        private static JsonDocument RunFhir(string sample)
+        {
+            var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", sample + ".hl7"));
+            var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+            return JsonDocument.Parse(Hl7Processor.EnrichFhir(Run(sample, "FHIRR4"), doc, hl7.Split('\r', '\n').First(l => l.StartsWith("MSH")).Split('|')[8].Split('^')[0]));
+        }
+        private static int Count(JsonDocument d, string rt) =>
+            d.RootElement.GetProperty("entry").EnumerateArray().Count(e => e.GetProperty("resource").GetProperty("resourceType").GetString() == rt);
+
+        [Fact]
+        public void Fhir_bundles_carry_insurance_diagnosis_charges_and_staff_segments()
+        {
+            using (var a = RunFhir("ADT_A01_Admit")) { Assert.True(Count(a, "Coverage") >= 1); Assert.True(Count(a, "Condition") >= 1); }
+            using (var f = RunFhir("DFT_P03_Charge")) { Assert.Equal(3, Count(f, "ChargeItem")); Assert.True(Count(f, "Condition") >= 1); }
+            using (var m = RunFhir("MFN_M02_Staff"))  { Assert.True(Count(m, "Basic") >= 2); }
+        }
+
+        [Fact]
         public void Dft_json_keeps_every_charge_line()
         {
             var o = Run("DFT_P03_Charge", "JSON");

@@ -1162,7 +1162,7 @@ namespace CareConnect.Services
             if (outputFormat == "FHIRR4")
                 return BuildMfnFhir(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfMname, stfStatus);
             if (outputFormat == "JSON")
-                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone, stfStatus, First2(V(doc, "StaffMember/Specialty"), stfSvc));
+                return BuildMfnJson(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone, stfStatus, First2(V(doc, "StaffMember/Specialty"), stfSvc), doc);
             if (outputFormat == "SQL")
                 return BuildMfnSql(refProvCode, stfLname, stfFname, stfGender, stfDob, stfDept, stfSvc, stfPhone);
 
@@ -1911,7 +1911,55 @@ namespace CareConnect.Services
                     xml.AppendLine("  </Gurantor>");
                 }
                 // ADT: the visit (PV1 / PV2) and every diagnosis (DG1), so JSON and other outputs keep them
-                if (msgType == "ADT")
+                static string RawField(XElement seg, int n)
+                {
+                    var el = seg.Element($"{seg.Name.LocalName}.{n}");
+                    if (el == null) return "";
+                    if (!el.HasElements) return el.Value.Trim();
+                    var scope = el.Elements().FirstOrDefault(e => e.Name.LocalName.Contains("rep1")) ?? el;
+                    var comps = new SortedDictionary<int, string>();
+                    foreach (var c in scope.Elements())
+                    {
+                        var ln = c.Name.LocalName; var di = ln.LastIndexOf('.');
+                        if (di >= 0 && int.TryParse(ln[(di + 1)..], out var ci)) comps[ci] = c.Value.Trim();
+                    }
+                    if (comps.Count == 0) return el.Value.Trim();
+                    return string.Join("^", Enumerable.Range(1, comps.Keys.Max()).Select(ci => comps.TryGetValue(ci, out var cv) ? cv : ""));
+                }
+                // every field of a segment in order, pipe-separated (nothing is dropped, whatever the field layout)
+                static string RawSeg(XElement? seg)
+                {
+                    if (seg == null) return "";
+                    var max = 0;
+                    foreach (var c in seg.Elements())
+                    {
+                        var ln = c.Name.LocalName; var di = ln.LastIndexOf('.');
+                        if (di >= 0 && int.TryParse(ln[(di + 1)..], out var fn) && fn > max) max = fn;
+                    }
+                    return string.Join("|", Enumerable.Range(1, max).Select(n => RawField(seg, n)));
+                }
+                if (msgType == "ORU")
+                {
+                    var orc0 = root.Element("ORC");
+                    xml.AppendLine("  <OruContext>");
+                    xml.AppendLine($"    <OrderControl>{Esc(Field(orc0, 1))}</OrderControl>");
+                    xml.AppendLine($"    <OrderingProvider><Code>{Esc(FieldComp(orc0,12,1))}</Code><LastName>{Esc(FieldComp(orc0,12,2))}</LastName><FirstName>{Esc(FieldComp(orc0,12,3))}</FirstName></OrderingProvider>");
+                    xml.AppendLine($"    <OrderDateTime>{Esc(Field(orc0, 9))}</OrderDateTime>");
+                    xml.AppendLine($"    <ResultStatus>{Esc(Field(obr, 25))}</ResultStatus>");
+                    xml.AppendLine($"    <ResultsReportedAt>{Esc(Field(obr, 22))}</ResultsReportedAt>");
+                    xml.AppendLine("  </OruContext>");
+                }
+                if (msgType == "SIU")
+                {
+                    foreach (var sg in root.Elements().Where(e => new[] { "TQ1", "RGS", "NTE", "AIS", "AIG", "AIL", "AIP" }.Contains(e.Name.LocalName)))
+                        xml.AppendLine($"  <SiuRaw name=\"{sg.Name.LocalName}\">{Esc(RawSeg(sg))}</SiuRaw>");
+                }
+                if (msgType == "MFN")
+                {
+                    foreach (var sg in root.Elements().Where(e => new[] { "MFI", "MFE", "STF", "PRA", "LAN", "EDU", "CER", "ORG", "NTE" }.Contains(e.Name.LocalName)))
+                        xml.AppendLine($"  <MfnSegment name=\"{sg.Name.LocalName}\">{Esc(RawSeg(sg))}</MfnSegment>");
+                }
+                if (msgType == "ADT" || msgType == "DFT" || msgType == "ORU")
                 {
                     var pv2 = root.Element("PV2");
                     string Loc() => string.Join("^", new[]{FieldComp(pv1,3,1),FieldComp(pv1,3,2),FieldComp(pv1,3,3),FieldComp(pv1,3,4)}).TrimEnd('^');
@@ -2181,6 +2229,15 @@ namespace CareConnect.Services
                         xml.AppendLine($"    <ProcedureCode>{Esc(lProcCode)}</ProcedureCode>");
                         xml.AppendLine($"    <ICD10DiagnosisCodeIdentifier>{Esc(lDgCode)}</ICD10DiagnosisCodeIdentifier>");
                         xml.AppendLine($"    <ICD10DiagnosisCodeText>{Esc(lDgDesc)}</ICD10DiagnosisCodeText>");
+                        if (f != null)
+                        {
+                            xml.AppendLine($"    <TransactionId>{Esc(Field(f, 2).Length > 0 ? Field(f, 2) : Field(f, 3))}</TransactionId>");
+                            xml.AppendLine($"    <EndDate>{Esc(Field(f, 5))}</EndDate>");
+                            xml.AppendLine($"    <DepartmentCode>{Esc(FieldComp(f, 13, 1).Length > 0 ? FieldComp(f, 13, 1) : Field(f, 15))}</DepartmentCode>");
+                            xml.AppendLine($"    <LocationText>{Esc(string.Join("^", new[]{FieldComp(f,16,1),FieldComp(f,16,2),FieldComp(f,16,3),FieldComp(f,16,4)}).TrimEnd('^'))}</LocationText>");
+                            xml.AppendLine($"    <InsuranceCode>{Esc(lInsurance)}</InsuranceCode>");
+                            xml.AppendLine($"    <RawFields>{Esc(RawSeg(f))}</RawFields>");
+                        }
                         if (f != null)
                         {
                             xml.AppendLine("    <Transaction>");
@@ -2684,7 +2741,15 @@ namespace CareConnect.Services
             if (outputFormat == "JSON")
                 return JsonSerializer.Serialize(new {
                     messageType = "ORU", subType, ctrlId,
-                    patient = new { accountNumber = acct, lastName = lname, firstName = fname, dob = dob8, gender },
+                    patient = new { accountNumber = acct, lastName = lname, firstName = fname, dob = dob8, gender, detail = PatientDetail(doc) },
+                    visit = VisitJson(doc),   // PV1
+                    context = new {           // ORC / OBR
+                        orderControl = doc.Root?.Element("OruContext")?.Element("OrderControl")?.Value ?? "",
+                        orderingProvider = new { code = doc.Root?.Element("OruContext")?.Element("OrderingProvider")?.Element("Code")?.Value ?? "", lastName = doc.Root?.Element("OruContext")?.Element("OrderingProvider")?.Element("LastName")?.Value ?? "", firstName = doc.Root?.Element("OruContext")?.Element("OrderingProvider")?.Element("FirstName")?.Value ?? "" },
+                        orderDateTime = doc.Root?.Element("OruContext")?.Element("OrderDateTime")?.Value ?? "",
+                        resultStatus = doc.Root?.Element("OruContext")?.Element("ResultStatus")?.Value ?? "",
+                        resultsReportedAt = doc.Root?.Element("OruContext")?.Element("ResultsReportedAt")?.Value ?? ""
+                    },
                     // The ordered test (OBR): what the results below belong to.
                     order = new {
                         placerOrderNumber = order?.Element("PlacerOrderNumber")?.Value ?? "",
@@ -3173,6 +3238,7 @@ WHEN NOT MATCHED THEN
                 visit = new { patientClass = X(visit, "PatientClass"), assignedLocation = X(visit, "AssignedLocation"),
                               attendingDoctor = new { code = X(att, "Code"), lastName = X(att, "LastName"), firstName = X(att, "FirstName") },
                               hospitalService = X(visit, "HospitalService"), visitNumber = X(visit, "VisitNumber") },   // PV1
+                otherSegments = All("SiuRaw").Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = s.Value.Split('|') }).ToArray(),   // TQ1, RGS, NTE and full AIS/AIG/AIL/AIP fields
                 services = All("SiuService").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIS
                 resources = All("SiuResource").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), type = X(s, "Type"), group = X(s, "Group"), startDateTime = X(s, "StartDateTime") }).ToList(),   // AIG
                 locations = All("SiuLocation").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), pointOfCare = X(s, "PointOfCare"), room = X(s, "Room"), bed = X(s, "Bed"), facility = X(s, "Facility"), description = X(s, "Description"), type = X(s, "Type"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIL
@@ -3196,19 +3262,69 @@ WHEN NOT MATCHED THEN
   VALUES ('{Esc(apptAcct)}','{Esc(acct)}','{Esc(apptDt)}','{Esc(duration)}','{Esc(facCode)}','{Esc(facName)}','{Esc(provCode)}','{Esc(fac)}',GETUTCDATE());";
         }
 
+        private static object PatientDetail(XDocument doc)
+        {
+            string P(string path) => V(doc, path);
+            return new {
+                middleName = P("DemographicEntity/Patient/Person/PersonName/MiddleName"),
+                maritalStatus = P("DemographicEntity/Patient/MaritalStatus"),
+                address = new { st1 = P("DemographicEntity/Patient/Person/PersonAddress/StreetAddress1"), city = P("DemographicEntity/Patient/Person/PersonAddress/City"),
+                                state = P("DemographicEntity/Patient/Person/PersonAddress/State"), zip = P("DemographicEntity/Patient/Person/PersonAddress/PostalCode") },
+                phone = P("DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number"),
+                workPhone = P("DemographicEntity/Patient/Person/PersonPhoneNumber[2]/Number"),
+                email = P("DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress")
+            };
+        }
+
+        private static object VisitJson(XDocument doc)
+        {
+            var v = doc.Root?.Element("Visit");
+            string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
+            var a = v?.Element("AttendingDoctor"); var r = v?.Element("ReferringDoctor");
+            return new {
+                patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), admissionType = X(v, "AdmissionType"),
+                attendingDoctor = new { code = X(a, "Code"), lastName = X(a, "LastName"), firstName = X(a, "FirstName") },
+                referringDoctor = new { code = X(r, "Code"), lastName = X(r, "LastName"), firstName = X(r, "FirstName") },
+                hospitalService = X(v, "HospitalService"), admitSource = X(v, "AdmitSource"), visitNumber = X(v, "VisitNumber"),
+                dischargeDisposition = X(v, "DischargeDisposition"), admitDateTime = X(v, "AdmitDateTime"), dischargeDateTime = X(v, "DischargeDateTime"),
+                admitReasonCode = X(v, "AdmitReasonCode"), admitReasonText = X(v, "AdmitReasonText"), visitDescription = X(v, "VisitDescription")
+            };
+        }
+
+        private static object[] DiagnosesJson(XDocument doc)
+        {
+            string X(XElement e, string n) => e.Element(n)?.Value.Trim() ?? "";
+            return (doc.Root?.Elements("AdtDiagnosis") ?? Enumerable.Empty<XElement>())
+                .Select(d => (object)new { setId = X(d, "SetId"), code = X(d, "Code"), description = X(d, "Description"),
+                                           codingSystem = X(d, "CodingSystem"), dateTime = X(d, "DateTime"), type = X(d, "Type") }).ToArray();
+        }
+
         private static string BuildDftJson(string fac, string acct, string lname, string fname,
             string dob8, string gender, string ssn, string provCode, string provLname, string provFname, XDocument doc)
         {
             var billings = doc.Root?.Elements("Billing").Select(b=>new{
+                transactionId=b.Element("TransactionId")?.Value??"",
                 transactionCode=b.Element("TransactionCode")?.Value??"",
                 transactionType=b.Element("TransactionType")?.Value??"",
+                description=b.Element("TransactionDescription")?.Value??"",
+                quantity=b.Element("TransactionQuantity")?.Value??"",
+                unitCharge=b.Element("UnitCharge")?.Value??"",
                 amount=b.Element("TransactionAmount")?.Value??"",
-                postingDate=b.Element("PostingDate")?.Value??""
+                postingDate=b.Element("PostingDate")?.Value??"",
+                endDate=b.Element("EndDate")?.Value??"",
+                departmentCode=b.Element("DepartmentCode")?.Value??"",
+                location=b.Element("LocationText")?.Value??"",
+                insuranceCode=b.Element("InsuranceCode")?.Value??"",
+                diagnosisCode=b.Element("ICD10DiagnosisCodeIdentifier")?.Value??"",
+                diagnosisText=b.Element("ICD10DiagnosisCodeText")?.Value??"",
+                fields=(b.Element("RawFields")?.Value??"").Split('|')   // every FT1 field, in order
             }).ToArray() ?? Array.Empty<object>();
             return JsonSerializer.Serialize(new{
                 messageType="DFT", facility=fac, accountNumber=acct,
-                patient=new{lastName=lname,firstName=fname,dob=dob8,gender,ssn},
+                patient=new{lastName=lname,firstName=fname,dob=dob8,gender,ssn,detail=PatientDetail(doc)},
                 provider=new{code=provCode,lastName=provLname,firstName=provFname},
+                visit=VisitJson(doc),                 // PV1
+                diagnoses=DiagnosesJson(doc),         // DG1
                 charges=billings, generatedAt=DateTime.UtcNow.ToString("O")
             }, new JsonSerializerOptions{WriteIndented=true});
         }
@@ -3234,11 +3350,20 @@ WHEN NOT MATCHED THEN
         }
 
         private static string BuildMfnJson(string id, string lname, string fname,
-            string gender, string dob, string dept, string svc, string phone, string status = "", string specialty = "")
+            string gender, string dob, string dept, string svc, string phone, string status = "", string specialty = "", XDocument? doc = null)
         => JsonSerializer.Serialize(new{
             messageType="MFN", providerId=id,
             name=new{lastName=lname,firstName=fname},
             gender, dob, department=dept, service=svc, phone, active=status, specialty,
+            staff = new {
+                npi = doc?.Root?.Element("StaffMember")?.Element("NPI")?.Value.Trim() ?? "",
+                title = doc?.Root?.Element("StaffMember")?.Element("Title")?.Value.Trim() ?? "",
+                address = new { st1 = doc?.Root?.Element("StaffMember")?.Element("Address1")?.Value.Trim() ?? "", city = doc?.Root?.Element("StaffMember")?.Element("City")?.Value.Trim() ?? "",
+                                state = doc?.Root?.Element("StaffMember")?.Element("State")?.Value.Trim() ?? "", zip = doc?.Root?.Element("StaffMember")?.Element("ZipCode")?.Value.Trim() ?? "" }
+            },
+            // every field of MFI, MFE, STF, PRA, LAN, EDU, CER, in order ("fields" = HL7 field 1..n)
+            segments = (doc?.Root?.Elements("MfnSegment") ?? Enumerable.Empty<XElement>())
+                .Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = s.Value.Split('|') }).ToArray(),
             generatedAt=DateTime.UtcNow.ToString("O")
         }, new JsonSerializerOptions{WriteIndented=true});
 
@@ -3257,6 +3382,153 @@ WHEN NOT MATCHED THEN
         }
 
         // ── FHIR R4 builders ─────────────────────────────────────────────
+        // ── FHIR enrichment: adds the resources/fields the per-type builders leave out (PV1/PV2, IN1, GT1, DG1, ORC, STF…).
+        // Works on the finished bundle so the existing builders and golden files stay untouched; any failure returns the bundle unchanged.
+        public static string EnrichFhir(string json, XDocument doc, string msgType)
+        {
+            try
+            {
+                var bundle = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
+                var entries = bundle?["entry"] as System.Text.Json.Nodes.JsonArray;
+                if (bundle == null || entries == null) return json;
+                var root = doc.Root; if (root == null) return json;
+                string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
+                System.Text.Json.Nodes.JsonObject? Find(string rt) => entries.Select(e => e?["resource"] as System.Text.Json.Nodes.JsonObject).FirstOrDefault(r => r?["resourceType"]?.GetValue<string>() == rt);
+                string Ref(string rt) { var f = entries.FirstOrDefault(e => e?["resource"]?["resourceType"]?.GetValue<string>() == rt); return f?["fullUrl"]?.GetValue<string>() ?? ""; }
+                System.Text.Json.Nodes.JsonNode? N(object o) => System.Text.Json.JsonSerializer.SerializeToNode(o);
+                void Add(object resource) { var rn = N(resource); entries.Add(N(new { fullUrl = $"urn:uuid:{Guid.NewGuid()}", resource = rn, request = new { method = "POST", url = rn?["resourceType"]?.GetValue<string>() ?? "" } })); }
+                string Iso(string v) { v = v.Trim(); return v.Length >= 8 ? IsoDt(v) : v; }
+                var patRef = Ref("Patient");
+                var visit = root.Element("Visit");
+                var dgs = root.Elements("AdtDiagnosis").ToList();
+
+                // Encounter detail from PV1/PV2
+                var enc = Find("Encounter");
+                if (enc != null && visit != null)
+                {
+                    if (X(visit, "AssignedLocation").Length > 0 && enc["location"] == null) enc["location"] = N(new[] { new { location = new { display = X(visit, "AssignedLocation") } } });
+                    if (X(visit, "AdmitReasonText").Length + X(visit, "AdmitReasonCode").Length > 0 && enc["reasonCode"] == null)
+                        enc["reasonCode"] = N(new[] { new { coding = X(visit, "AdmitReasonCode").Length > 0 ? new[] { new { code = X(visit, "AdmitReasonCode") } } : null, text = X(visit, "AdmitReasonText") } });
+                    if (X(visit, "AdmitDateTime").Length > 0 && enc["period"] == null)
+                        enc["period"] = N(new { start = Iso(X(visit, "AdmitDateTime")), end = X(visit, "DischargeDateTime").Length > 0 ? Iso(X(visit, "DischargeDateTime")) : null });
+                    if (X(visit, "HospitalService").Length > 0 && enc["serviceType"] == null) enc["serviceType"] = N(new { text = X(visit, "HospitalService") });
+                    if (X(visit, "AdmissionType").Length > 0 && enc["priority"] == null) enc["priority"] = N(new { text = X(visit, "AdmissionType") });
+                    if ((X(visit, "AdmitSource").Length + X(visit, "DischargeDisposition").Length > 0) && enc["hospitalization"] == null)
+                        enc["hospitalization"] = N(new { admitSource = X(visit, "AdmitSource").Length > 0 ? new { text = X(visit, "AdmitSource") } : null,
+                                                         dischargeDisposition = X(visit, "DischargeDisposition").Length > 0 ? new { text = X(visit, "DischargeDisposition") } : null });
+                    var rd = visit.Element("ReferringDoctor");
+                    if (rd != null && X(rd, "Code").Length > 0 && enc["participant"] is System.Text.Json.Nodes.JsonArray pa)
+                        pa.Add(N(new { type = new[] { new { coding = new[] { new { system = "http://terminology.hl7.org/CodeSystem/v3-ParticipationType", code = "REF", display = "referrer" } } } },
+                                       individual = new { display = $"{X(rd, "LastName")}, {X(rd, "FirstName")} ({X(rd, "Code")})" } }));
+                }
+                var encRef = Ref("Encounter");
+
+                if (msgType == "ADT" || msgType == "DFT" || msgType == "ORU")
+                {
+                    foreach (var d in dgs)
+                        Add(new { resourceType = "Condition", subject = new { reference = patRef }, encounter = encRef.Length > 0 ? new { reference = encRef } : null,
+                                  clinicalStatus = new { coding = new[] { new { system = "http://terminology.hl7.org/CodeSystem/condition-clinical", code = "active" } } },
+                                  code = new { coding = new[] { new { system = X(d, "CodingSystem").Contains("I10", StringComparison.OrdinalIgnoreCase) ? "http://hl7.org/fhir/sid/icd-10-cm" : (X(d, "CodingSystem").Length > 0 ? X(d, "CodingSystem") : "urn:careconnect:diagnosis"), code = X(d, "Code"), display = X(d, "Description") } }, text = X(d, "Description") },
+                                  recordedDate = X(d, "DateTime").Length > 0 ? Iso(X(d, "DateTime")) : null });
+                }
+                if (msgType == "ADT")
+                {
+                    foreach (var i in XmlTemplateParser.GetAll(doc, "IN", "Insurance"))
+                        Add(new { resourceType = "Coverage", status = "active", beneficiary = new { reference = patRef },
+                                  subscriberId = X(i, "PolicyNumber"),
+                                  payor = new[] { new { display = X(i, "InsuranceCompanyName").Length > 0 ? X(i, "InsuranceCompanyName") : X(i, "InsuranceCompanyCode"), identifier = new { value = X(i, "InsuranceCompanyCode") } } },
+                                  relationship = X(i, "RelationshiptoPatient").Length > 0 ? new { text = X(i, "RelationshiptoPatient") } : null,
+                                  @class = new[] { new { type = new { coding = new[] { new { code = "group" } } }, value = X(i, "GroupNumber"), name = X(i, "GroupName") } },
+                                  type = X(i, "PlanType").Length > 0 ? new { text = X(i, "PlanType") } : null });
+                    var gt = root.Element("Gurantor");
+                    if (gt != null)
+                        Add(new { resourceType = "RelatedPerson", patient = new { reference = patRef },
+                                  relationship = new[] { new { text = X(gt, "GuarantorRelationship") } },
+                                  name = new[] { new { family = gt.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value.Trim() ?? "", given = new[] { gt.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value.Trim() ?? "" } } } });
+                }
+                if (msgType == "DFT")
+                {
+                    foreach (var b in root.Elements("Billing"))
+                        Add(new { resourceType = "ChargeItem", status = "billable", subject = new { reference = patRef }, context = encRef.Length > 0 ? new { reference = encRef } : null,
+                                  code = new { coding = new[] { new { code = X(b, "TransactionCode"), display = X(b, "TransactionDescription") } }, text = X(b, "TransactionDescription") },
+                                  quantity = decimal.TryParse(X(b, "TransactionQuantity"), out var q) ? new { value = q } : null,
+                                  occurrenceDateTime = X(b, "PostingDate").Length > 0 ? Iso(X(b, "PostingDate")) : null,
+                                  performingOrganization = X(b, "DepartmentCode").Length > 0 ? new { display = X(b, "DepartmentCode") } : null,
+                                  note = new[] { new { text = $"type={X(b, "TransactionType")}; amount={X(b, "TransactionAmount")}; unit={X(b, "UnitCharge")}; location={X(b, "LocationText")}; insurance={X(b, "InsuranceCode")}; FT1={X(b, "RawFields")}" } } });
+                    if (enc == null && visit != null)
+                        Add(new { resourceType = "Encounter", status = "finished", subject = new { reference = patRef },
+                                  @class = new { system = "http://terminology.hl7.org/CodeSystem/v3-ActCode", code = X(visit, "PatientClass") == "I" ? "IMP" : "AMB" },
+                                  location = X(visit, "AssignedLocation").Length > 0 ? new[] { new { location = new { display = X(visit, "AssignedLocation") } } } : null,
+                                  participant = X(visit, "AttendingDoctor").Length + (visit.Element("AttendingDoctor")?.Element("Code")?.Value.Length ?? 0) > 0
+                                      ? new[] { new { individual = new { display = $"{visit.Element("AttendingDoctor")?.Element("LastName")?.Value}, {visit.Element("AttendingDoctor")?.Element("FirstName")?.Value} ({visit.Element("AttendingDoctor")?.Element("Code")?.Value})" } } } : null });
+                }
+                if (msgType == "ORU")
+                {
+                    var ctx = root.Element("OruContext");
+                    var op = ctx?.Element("OrderingProvider");
+                    if (op != null && X(op, "Code").Length + X(op, "LastName").Length > 0)
+                        Add(new { resourceType = "Practitioner", identifier = new[] { new { value = X(op, "Code") } },
+                                  name = new[] { new { family = X(op, "LastName"), given = new[] { X(op, "FirstName") } } }, text = new { status = "generated", div = "<div>ordering provider (ORC-12)</div>" } });
+                    var dr = Find("DiagnosticReport");
+                    if (dr != null)
+                    {
+                        if (encRef.Length > 0 && dr["encounter"] == null) dr["encounter"] = N(new { reference = encRef });
+                        if (X(ctx, "ResultsReportedAt").Length > 0 && dr["issued"] == null) dr["issued"] = Iso(X(ctx, "ResultsReportedAt"));
+                        if (X(ctx, "OrderControl").Length > 0) dr["extension"] = N(new[] { new { url = "urn:careconnect:order-control", valueString = X(ctx, "OrderControl") } });
+                    }
+                    var pat = Find("Patient");
+                    if (pat != null)
+                    {
+                        string P(string p) => V(doc, p);
+                        if (pat["address"] == null && P("DemographicEntity/Patient/Person/PersonAddress/StreetAddress1").Length > 0)
+                            pat["address"] = N(new[] { new { line = new[] { P("DemographicEntity/Patient/Person/PersonAddress/StreetAddress1") }, city = P("DemographicEntity/Patient/Person/PersonAddress/City"), state = P("DemographicEntity/Patient/Person/PersonAddress/State"), postalCode = P("DemographicEntity/Patient/Person/PersonAddress/PostalCode") } });
+                        if (pat["telecom"] == null && P("DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number").Length > 0)
+                            pat["telecom"] = N(new[] { new { system = "phone", value = P("DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number") } });
+                    }
+                }
+                if (msgType == "SIU")
+                {
+                    var app = Find("Appointment");
+                    if (app != null)
+                    {
+                        var parts = new System.Text.Json.Nodes.JsonArray();
+                        if (app["participant"] is System.Text.Json.Nodes.JsonArray ex) foreach (var p in ex) parts.Add(p?.DeepClone());
+                        foreach (var l in root.Elements("SiuLocation")) parts.Add(N(new { type = new[] { new { text = "location" } }, actor = new { display = l.Value.Trim() }, status = "accepted" }));
+                        foreach (var p in root.Elements("SiuPersonnel")) parts.Add(N(new { type = new[] { new { text = "personnel" } }, actor = new { display = p.Value.Trim() }, status = "accepted" }));
+                        foreach (var r in root.Elements("SiuResource")) parts.Add(N(new { type = new[] { new { text = "resource" } }, actor = new { display = r.Value.Trim() }, status = "accepted" }));
+                        if (parts.Count > 0) app["participant"] = parts;
+                        var svc = root.Elements("SiuService").Select(s => s.Value.Trim()).Where(s => s.Length > 0).ToList();
+                        if (svc.Count > 0 && app["serviceType"] == null) app["serviceType"] = N(svc.Select(s => new { text = s }).ToArray());
+                    }
+                }
+                if (msgType == "MFN")
+                {
+                    var pr = Find("Practitioner");
+                    var sm = root.Element("StaffMember");
+                    if (pr != null && sm != null)
+                    {
+                        if (X(sm, "Phone").Length > 0) pr["telecom"] = N(new[] { new { system = "phone", value = X(sm, "Phone") } });
+                        if (X(sm, "Address1").Length > 0) pr["address"] = N(new[] { new { line = new[] { X(sm, "Address1") }, city = X(sm, "City"), state = X(sm, "State"), postalCode = X(sm, "ZipCode") } });
+                    }
+                    var segs = root.Elements("MfnSegment").ToList();
+                    if (pr != null)
+                    {
+                        var qual = new System.Text.Json.Nodes.JsonArray();
+                        if (pr["qualification"] is System.Text.Json.Nodes.JsonArray q0) foreach (var q in q0) qual.Add(q?.DeepClone());
+                        foreach (var s in segs.Where(s => (string?)s.Attribute("name") is "PRA" or "EDU" or "CER"))
+                            qual.Add(N(new { code = new { text = $"{(string?)s.Attribute("name")}|{s.Value}" } }));
+                        if (qual.Count > 0) pr["qualification"] = qual;
+                        var langs = segs.Where(s => (string?)s.Attribute("name") == "LAN").Select(s => s.Value.Split('|').ElementAtOrDefault(1) ?? "").Where(v => v.Length > 0).ToList();
+                        if (langs.Count > 0) pr["communication"] = N(langs.Select(l => new { text = l }).ToArray());
+                    }
+                    foreach (var s in segs.Where(s => (string?)s.Attribute("name") is "MFI" or "MFE" or "STF"))
+                        Add(new { resourceType = "Basic", code = new { text = (string?)s.Attribute("name") }, extension = new[] { new { url = "urn:careconnect:hl7-segment", valueString = s.Value } } });
+                }
+                return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            }
+            catch { return json; }
+        }
+
         private static string BuildAdtFhir(string fac, string acct, string visitAcct, string lname, string fname, string mname,
             string dob, string gender, string st1, string city, string state, string zip,
             string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType,
@@ -4136,6 +4408,9 @@ WHEN NOT MATCHED THEN
 
                 result.Success     = true;
                 result.OutputFormat= outputFormat;
+
+                if (outputFormat == "FHIRR4")
+                    result.Output = Hl7Processor.EnrichFhir(result.Output ?? "", doc, msgType);
 
                 // Field mappings saved in the Transformation designer: applied to JSON and FHIR R4 output.
                 // A mapping that cannot be applied is reported in MappingNotes and never stops the message.
