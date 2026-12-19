@@ -243,6 +243,25 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Fhir_has_no_nulls_no_caret_text_no_repeated_diagnosis_and_named_segments()
+        {
+            foreach (var s in new[] { "ADT_A01_Admit", "DFT_P03_Charge", "ORU_R01_Results", "SIU_S12_Schedule", "MFN_M02_Staff" })
+            {
+                using var d = RunFhir(s);
+                var text = d.RootElement.GetRawText();
+                Assert.DoesNotContain(":null", text.Replace(" ", ""));
+                Assert.DoesNotContain("^", text);
+                Assert.DoesNotContain("urn:careconnect:hl7-segment", text);   // the old positional copy
+                Assert.Contains("urn:careconnect:hl7:PID:patientName", text);  // named segment fields
+            }
+            using var f = RunFhir("DFT_P03_Charge");
+            var claim = f.RootElement.GetProperty("entry").EnumerateArray().Select(e => e.GetProperty("resource")).First(r => r.GetProperty("resourceType").GetString() == "Claim");
+            Assert.Equal(1, claim.GetProperty("diagnosis").GetArrayLength());
+            using var a = RunFhir("ADT_A01_Admit");
+            Assert.Equal(1, Count(a, "Coverage"));
+        }
+
+        [Fact]
         public void Dft_json_keeps_every_charge_line()
         {
             var o = Run("DFT_P03_Charge", "JSON");

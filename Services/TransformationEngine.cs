@@ -3584,6 +3584,7 @@ WHEN NOT MATCHED THEN
                 var segExt = (root.Element("SourceMessage")?.Elements() ?? Enumerable.Empty<XElement>()).Select(s => new { url = "urn:careconnect:hl7-segment", valueString = s.ToString(SaveOptions.DisableFormatting) }).ToArray();
                 if (segExt.Length > 0)
                     Add(new { resourceType = "Basic", code = new { text = "HL7 v2 source segments" }, subject = patRef.Length > 0 ? new { reference = patRef } : null, extension = segExt });
+                FhirPolish.Apply(bundle, doc, msgType);   // fills mapped resources from the named segments, one named Basic per segment, no nulls / empty values / caret text
                 return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }
             catch { return json; }
