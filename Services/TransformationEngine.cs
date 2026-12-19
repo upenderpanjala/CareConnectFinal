@@ -605,7 +605,7 @@ namespace CareConnect.Services
             var county = V(doc, "DemographicEntity/Patient/Person/PersonAddress/County");
             // Phone — PersonPhoneNumber[0]=home(1), [1]=work(2)
             var homePhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number");
-            var workPhone = V(doc, "DemographicEntity/Patient/Person/PersonPhoneNumber[2]/Number");
+            var workPhone = PhoneAt(doc, 1);   // [2] indexing returned the home phone when no work phone exists
             var email     = V(doc, "DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress");
 
             // ── PV1 — Provider ────────────────────────────────────────────
@@ -3300,16 +3300,21 @@ WHEN NOT MATCHED THEN
   VALUES ('{Esc(apptAcct)}','{Esc(acct)}','{Esc(apptDt)}','{Esc(duration)}','{Esc(facCode)}','{Esc(facName)}','{Esc(provCode)}','{Esc(fac)}',GETUTCDATE());";
         }
 
+        private static string PhoneAt(XDocument doc, int i) =>
+            doc.Root?.Element("DemographicEntity")?.Element("Patient")?.Element("Person")?.Elements("PersonPhoneNumber")
+               .Select(e => e.Element("Number")?.Value.Trim() ?? "").Where(v => v.Length > 0).ElementAtOrDefault(i) ?? "";
+
         private static object PatientDetail(XDocument doc)
         {
             string P(string path) => V(doc, path);
             return new {
                 middleName = P("DemographicEntity/Patient/Person/PersonName/MiddleName"),
-                maritalStatus = P("DemographicEntity/Patient/MaritalStatus"),
+                maritalStatus = First2(P("DemographicEntity/Patient/MaritalStatus"), P("DemographicEntity/Patient/Person/MaritalStatus")),
                 address = new { st1 = P("DemographicEntity/Patient/Person/PersonAddress/StreetAddress1"), city = P("DemographicEntity/Patient/Person/PersonAddress/City"),
                                 state = P("DemographicEntity/Patient/Person/PersonAddress/State"), zip = P("DemographicEntity/Patient/Person/PersonAddress/PostalCode") },
-                phone = P("DemographicEntity/Patient/Person/PersonPhoneNumber[1]/Number"),
-                workPhone = P("DemographicEntity/Patient/Person/PersonPhoneNumber[2]/Number"),
+                // GetValue has no [n] indexing, so read the phone elements directly (a missing work phone must stay empty)
+                phone = PhoneAt(doc, 0),
+                workPhone = PhoneAt(doc, 1),
                 email = P("DemographicEntity/Patient/Person/PersonEmailAddress/EmailAddress")
             };
         }
