@@ -422,8 +422,43 @@ namespace CareConnect.Services
             foreach (var e in entries.OfType<JsonObject>().ToList())
                 if (e["resource"] is JsonObject r && (string?)r["resourceType"] == "Basic" && r["extension"] is JsonArray ra && ra.OfType<JsonObject>().Any(x => (string?)x["url"] == "urn:careconnect:hl7-segment"))
                     entries.Remove(e);
-            foreach (var b in SegmentResources(segs, patRef.Length > 0 ? patRef : null))
-                entries.Add(new JsonObject { ["fullUrl"] = $"urn:uuid:{Guid.NewGuid()}", ["resource"] = b, ["request"] = new JsonObject { ["method"] = "POST", ["url"] = "Basic" } });
+            // Segments that became a real FHIR resource are not repeated as a raw copy: only the values the resource does not already carry
+            // are added to it, as named extensions. Segments with no FHIR resource (message header, event, ...) stay as one named Basic each.
+            var mapped = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            { ["PID"] = "Patient", ["PV1"] = "Encounter", ["PV2"] = "Encounter", ["DG1"] = "Condition", ["IN1"] = "Coverage", ["FT1"] = "ChargeItem", ["OBX"] = "Observation", ["SCH"] = "Appointment", ["SPM"] = "Specimen", ["STF"] = "Practitioner" };
+            var segSeen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int seq = 0;
+            foreach (var seg in segs.OfType<JsonObject>())
+            {
+                seq++;
+                var name = (string?)seg["segment"] ?? "";
+                segSeen.TryGetValue(name, out var idx); segSeen[name] = idx + 1;
+                var fo = seg["fields"] as JsonObject; if (fo == null) continue;
+                if (mapped.TryGetValue(name, out var rt))
+                {
+                    var res = AllRes(entries, rt);
+                    var target = name is "PID" or "PV1" or "PV2" or "SCH" or "STF" ? res.FirstOrDefault() : (idx < res.Count ? res[idx] : null);
+                    if (target != null)
+                    {
+                        var text = target.ToJsonString();
+                        var ex = target["extension"] as JsonArray ?? new JsonArray();
+                        foreach (var kv in fo)
+                        {
+                            var vals = Flatten(kv.Value).ToList();
+                            if (vals.All(v => text.Contains(v.Replace("\\", "\\\\")) || text.Contains(Iso(v)))) continue;
+                            var x = Ext($"urn:careconnect:hl7:{name}:{kv.Key}", kv.Value?.DeepClone());
+                            if (x is JsonArray xa) foreach (var y in xa.ToList()) { xa.Remove(y); ex.Add(y); } else if (x != null) ex.Add(x);
+                        }
+                        if (ex.Count > 0) target["extension"] = ex;
+                        continue;
+                    }
+                }
+                foreach (var b in SegmentResources(new JsonArray((JsonNode)seg.DeepClone()), patRef.Length > 0 ? patRef : null))
+                {
+                    b["identifier"] = new JsonArray(new JsonObject { ["system"] = "urn:careconnect:hl7:segment-order", ["value"] = $"{seq}-{name}" });
+                    entries.Add(new JsonObject { ["fullUrl"] = $"urn:uuid:{Guid.NewGuid()}", ["resource"] = b, ["request"] = new JsonObject { ["method"] = "POST", ["url"] = "Basic" } });
+                }
+            }
 
             Clean(bundle, out _);
         }

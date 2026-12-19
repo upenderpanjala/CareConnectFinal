@@ -238,6 +238,38 @@ namespace CareConnect.Services
         }
 
 
+
+        /// <summary>The message as clean XML: header, then every segment in message order, fields as elements named by HL7 name.</summary>
+        public static string ToXml(JsonArray named, DateTime generatedAtUtc)
+        {
+            static string San(string n) { var s = new string(n.Where(c => char.IsLetterOrDigit(c) || c == '_').ToArray()); return s.Length == 0 || char.IsDigit(s[0]) ? "f" + s : s; }
+            static void Fill(XElement parent, string name, JsonNode? v)
+            {
+                if (v is JsonArray a) { foreach (var x in a) Fill(parent, name, x); return; }
+                if (v is JsonObject o) { var el = new XElement(San(name)); foreach (var kv in o) Fill(el, kv.Key, kv.Value); if (el.HasElements) parent.Add(el); return; }
+                var s = v?.ToString() ?? ""; if (s.Length > 0) parent.Add(new XElement(San(name), s));
+            }
+            string G(params string[] path)
+            {
+                JsonNode? n = (named.FirstOrDefault() as JsonObject)?["fields"];
+                foreach (var k in path) n = (n as JsonObject)?[k];
+                return n?.ToString() ?? "";
+            }
+            var root = new XElement("Message",
+                new XElement("messageType", G("messageType", "messageCode")), new XElement("subType", G("messageType", "triggerEvent")),
+                new XElement("facility", G("sendingFacility", "namespaceId")), new XElement("controlId", G("messageControlId")),
+                new XElement("generatedAt", generatedAtUtc.ToString("o")));
+            var segs = new XElement("segments");
+            foreach (var e in named.OfType<JsonObject>())
+            {
+                var el = new XElement(San((string?)e["segment"] ?? "Segment"));
+                if (e["fields"] is JsonObject f) foreach (var kv in f) Fill(el, kv.Key, kv.Value);
+                if (el.HasElements) segs.Add(el);
+            }
+            root.Add(segs);
+            return new XDocument(new XDeclaration("1.0", "utf-8", null), root).ToString();
+        }
+
         // ── keyed layout: { "segmentOrder": ["MSH","PID",...], "segments": { "MSH": {...}, "PID": {...}, "IN1": [ {...}, {...} ] } } ──
         // Segments that can repeat are always a list (even with one entry) so a reader never has to guess the type.
         private static readonly HashSet<string> Repeating = new(StringComparer.OrdinalIgnoreCase)

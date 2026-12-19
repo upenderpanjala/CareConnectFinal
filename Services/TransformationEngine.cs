@@ -4667,7 +4667,7 @@ WHEN NOT MATCHED THEN
 
                 // Dispatch to correct processor (XML output = the complete normalized message: every segment captured above)
                 if (!channel.SendSsn) Hl7Processor.MaskSsn(doc, outputFormat == "XML");
-                result.Output = outputFormat == "XML" ? doc.ToString() : (msgType, subType) switch
+                result.Output = outputFormat == "XML" ? (doc.Root?.Element("SourceMessage") != null ? Hl7Names.ToXml(Hl7Names.Build(doc.Root.Element("SourceMessage")), DateTime.UtcNow) : doc.ToString()) : (msgType, subType) switch
                 {
                     ("ADT", _) => Hl7Processor.ProcessADT(doc, subType, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-09
                     ("DFT", _) => Hl7Processor.ProcessDFT(doc, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-10/TRF-15/TRF-09
