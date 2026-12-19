@@ -652,7 +652,7 @@ namespace CareConnect.Services
                                     st1, city, state, zip, homePhone, email, ssn,
                                     provCode, provLname, provFname, subType, patCls, doc);
             if (outputFormat == "JSON")
-                return BuildAdtJson(sendFac, acct, lname, fname, dob, gender, st1, city, state, zip, homePhone, email, ssn, provCode, provLname, provFname, subType);
+                return BuildAdtJson(sendFac, acct, lname, fname, dob, gender, st1, city, state, zip, homePhone, email, ssn, provCode, provLname, provFname, subType, doc, mname, workPhone, marital);
             if (outputFormat == "SQL")
                 return BuildAdtSql(acct, lname, fname, dob, gender, st1, city, state, zip, homePhone, email, ssn, sendFac);
 
@@ -1910,6 +1910,32 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <Person><PersonName><LastName>{Esc(gt1LName)}</LastName><FirstName>{Esc(gt1FName)}</FirstName></PersonName></Person>");
                     xml.AppendLine("  </Gurantor>");
                 }
+                // ADT: the visit (PV1 / PV2) and every diagnosis (DG1), so JSON and other outputs keep them
+                if (msgType == "ADT")
+                {
+                    var pv2 = root.Element("PV2");
+                    string Loc() => string.Join("^", new[]{FieldComp(pv1,3,1),FieldComp(pv1,3,2),FieldComp(pv1,3,3),FieldComp(pv1,3,4)}).TrimEnd('^');
+                    xml.AppendLine("  <Visit>");
+                    xml.AppendLine($"    <PatientClass>{Esc(Field(pv1, 2))}</PatientClass>");
+                    xml.AppendLine($"    <AssignedLocation>{Esc(Loc())}</AssignedLocation>");
+                    xml.AppendLine($"    <AdmissionType>{Esc(Field(pv1, 4))}</AdmissionType>");
+                    xml.AppendLine($"    <AttendingDoctor><Code>{Esc(FieldComp(pv1,7,1))}</Code><LastName>{Esc(FieldComp(pv1,7,2))}</LastName><FirstName>{Esc(FieldComp(pv1,7,3))}</FirstName></AttendingDoctor>");
+                    xml.AppendLine($"    <ReferringDoctor><Code>{Esc(FieldComp(pv1,8,1))}</Code><LastName>{Esc(FieldComp(pv1,8,2))}</LastName><FirstName>{Esc(FieldComp(pv1,8,3))}</FirstName></ReferringDoctor>");
+                    xml.AppendLine($"    <HospitalService>{Esc(Field(pv1, 10))}</HospitalService>");
+                    xml.AppendLine($"    <AdmitSource>{Esc(Field(pv1, 14))}</AdmitSource>");
+                    xml.AppendLine($"    <VisitNumber>{Esc(visitNum)}</VisitNumber>");
+                    xml.AppendLine($"    <DischargeDisposition>{Esc(Field(pv1, 36))}</DischargeDisposition>");
+                    xml.AppendLine($"    <AdmitDateTime>{Esc(admitDt)}</AdmitDateTime>");
+                    xml.AppendLine($"    <DischargeDateTime>{Esc(dischDt)}</DischargeDateTime>");
+                    xml.AppendLine($"    <AdmitReasonCode>{Esc(FieldComp(pv2,3,1))}</AdmitReasonCode>");
+                    xml.AppendLine($"    <AdmitReasonText>{Esc(FieldComp(pv2,3,2))}</AdmitReasonText>");
+                    xml.AppendLine($"    <ExpectedAdmitDateTime>{Esc(Field(pv2, 8))}</ExpectedAdmitDateTime>");
+                    xml.AppendLine($"    <ExpectedDischargeDateTime>{Esc(Field(pv2, 9))}</ExpectedDischargeDateTime>");
+                    xml.AppendLine($"    <VisitDescription>{Esc(Field(pv2, 12))}</VisitDescription>");
+                    xml.AppendLine("  </Visit>");
+                    foreach (var dg in root.Elements("DG1"))
+                        xml.AppendLine($"  <AdtDiagnosis><SetId>{Esc(Field(dg,1))}</SetId><Code>{Esc(FieldComp(dg,3,1))}</Code><Description>{Esc(FieldComp(dg,3,2))}</Description><CodingSystem>{Esc(FieldComp(dg,3,3))}</CodingSystem><DateTime>{Esc(Field(dg,5))}</DateTime><Type>{Esc(Field(dg,6))}</Type></AdtDiagnosis>");
+                }
                 // BAR: every diagnosis (DG1) and procedure (PR1) on the account, in message order
                 if (msgType == "BAR")
                 {
@@ -3023,13 +3049,47 @@ namespace CareConnect.Services
         // ── JSON helpers (H-NEW1) ────────────────────────────────────────────
         private static string BuildAdtJson(string fac, string acct, string lname, string fname,
             string dob, string gender, string st1, string city, string state, string zip,
-            string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType)
-        => JsonSerializer.Serialize(new{
-            messageType="ADT", subType, facility=fac, accountNumber=acct,
-            patient=new{lastName=lname,firstName=fname,dob,gender,address=new{st1,city,state,zip},phone,email,ssn},
-            provider=new{code=provCode,lastName=provLname,firstName=provFname},
-            generatedAt=DateTime.UtcNow.ToString("O")
-        }, new JsonSerializerOptions{WriteIndented=true});
+            string phone, string email, string ssn, string provCode, string provLname, string provFname, string subType,
+            XDocument doc, string mname, string workPhone, string marital)
+        {
+            string X(XElement? e, string n) => e?.Element(n)?.Value.Trim() ?? "";
+            var v = doc.Root?.Element("Visit");
+            var attending = v?.Element("AttendingDoctor"); var referring = v?.Element("ReferringDoctor");
+            var insurance = XmlTemplateParser.GetAll(doc, "IN", "Insurance").Select(i => new {
+                companyCode = X(i, "InsuranceCompanyCode"), companyName = X(i, "InsuranceCompanyName"),
+                groupNumber = X(i, "GroupNumber"), groupName = X(i, "GroupName"), planType = X(i, "PlanType"),
+                policyNumber = X(i, "PolicyNumber"), relationshipToPatient = X(i, "RelationshiptoPatient"),
+                insured = new { lastName = i.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value.Trim() ?? "",
+                                firstName = i.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value.Trim() ?? "" }
+            }).ToList();
+            var gt = doc.Root?.Element("Gurantor");
+            var diagnoses = (doc.Root?.Elements("AdtDiagnosis") ?? Enumerable.Empty<XElement>()).Select(d => new {
+                setId = X(d, "SetId"), code = X(d, "Code"), description = X(d, "Description"),
+                codingSystem = X(d, "CodingSystem"), dateTime = X(d, "DateTime"), type = X(d, "Type")
+            }).ToList();
+            return JsonSerializer.Serialize(new {
+                messageType = "ADT", subType, facility = fac, accountNumber = acct,
+                patient = new { lastName = lname, firstName = fname, middleName = mname, dob, gender, maritalStatus = marital,
+                                address = new { st1, city, state, zip }, phone, workPhone, email, ssn },
+                provider = new { code = provCode, lastName = provLname, firstName = provFname },
+                visit = new {   // PV1 / PV2
+                    patientClass = X(v, "PatientClass"), assignedLocation = X(v, "AssignedLocation"), admissionType = X(v, "AdmissionType"),
+                    attendingDoctor = new { code = X(attending, "Code"), lastName = X(attending, "LastName"), firstName = X(attending, "FirstName") },
+                    referringDoctor = new { code = X(referring, "Code"), lastName = X(referring, "LastName"), firstName = X(referring, "FirstName") },
+                    hospitalService = X(v, "HospitalService"), admitSource = X(v, "AdmitSource"), visitNumber = X(v, "VisitNumber"),
+                    dischargeDisposition = X(v, "DischargeDisposition"), admitDateTime = X(v, "AdmitDateTime"), dischargeDateTime = X(v, "DischargeDateTime"),
+                    admitReasonCode = X(v, "AdmitReasonCode"), admitReasonText = X(v, "AdmitReasonText"),
+                    expectedAdmitDateTime = X(v, "ExpectedAdmitDateTime"), expectedDischargeDateTime = X(v, "ExpectedDischargeDateTime"),
+                    visitDescription = X(v, "VisitDescription")
+                },
+                insurance,                                    // IN1
+                guarantor = new { relationship = X(gt, "GuarantorRelationship"),
+                                  lastName = gt?.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value.Trim() ?? "",
+                                  firstName = gt?.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value.Trim() ?? "" },   // GT1
+                diagnoses,                                    // DG1
+                generatedAt = DateTime.UtcNow.ToString("O")
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
 
         private static string BuildAdtSql(string acct, string lname, string fname, string dob,
             string gender, string st1, string city, string state, string zip, string phone, string email, string ssn, string fac)

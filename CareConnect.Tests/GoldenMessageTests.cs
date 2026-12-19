@@ -127,6 +127,20 @@ namespace CareConnect.Tests
         }
 
         [Fact]
+        public void Adt_json_keeps_visit_insurance_and_diagnosis()
+        {
+            using var d = JsonDocument.Parse(Run("ADT_A01_Admit", "JSON"));
+            var r = d.RootElement;
+            var visit = r.GetProperty("visit");
+            Assert.Equal("I", visit.GetProperty("patientClass").GetString());                       // PV1-2
+            Assert.Contains("3N", visit.GetProperty("assignedLocation").GetString());                // PV1-3
+            Assert.Equal("JDOE", visit.GetProperty("attendingDoctor").GetProperty("code").GetString());   // PV1-7
+            Assert.Contains("chest pain", visit.GetProperty("admitReasonText").GetString());          // PV2-3
+            Assert.Equal("BCBS001", r.GetProperty("insurance")[0].GetProperty("companyCode").GetString()); // IN1
+            Assert.Equal("I21.3", r.GetProperty("diagnoses")[0].GetProperty("code").GetString());    // DG1
+        }
+
+        [Fact]
         public void Dft_json_keeps_every_charge_line()
         {
             var o = Run("DFT_P03_Charge", "JSON");
