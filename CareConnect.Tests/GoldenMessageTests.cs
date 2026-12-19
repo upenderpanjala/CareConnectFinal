@@ -192,7 +192,7 @@ namespace CareConnect.Tests
                 var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
                 var expected = hl7.Split('\r', '\n').Where(l => l.Length > 3).Select(l => l[..3]).ToList();
                 using var j = JsonDocument.Parse(Hl7Processor.EnrichJson(Run(sample, "JSON"), doc));
-                var got = j.RootElement.GetProperty("sourceSegments").EnumerateArray().Select(s => s.GetProperty("segment").GetString()).ToList();
+                var got = j.RootElement.GetProperty("segments").EnumerateArray().Select(s => s.GetProperty("segment").GetString()).ToList();
                 Assert.Equal(expected, got);   // same segments, same count, same order
                 Assert.Contains("MessageSegments", Hl7Processor.EnrichSql(Run(sample, "SQL"), doc, sample[..3]));
             }
@@ -207,6 +207,22 @@ namespace CareConnect.Tests
             foreach (var v in new[] { "PO Box 100", "(800)555-0100", "20240101", "20241231", "MBR100245" })   // IN1-5, 7, 13, 14, 39
                 Assert.Contains(v, j);
             Assert.Contains("MBR100245", Hl7Processor.EnrichSql(Run("ADT_A01_Admit", "SQL"), doc, "ADT"));
+        }
+
+        [Fact]
+        public void Json_segments_use_hl7_names_not_positions()
+        {
+            var hl7 = File.ReadAllText(Path.Combine(Root(), "Samples", "HL7", "DFT_P03_Charge.hl7"));
+            var doc = Hl7Processor.Hl7XmlNormalize(XDocument.Parse(Hl7Processor.Hl7v2ToXml(hl7)));
+            using var j = JsonDocument.Parse(Hl7Processor.EnrichJson(Run("DFT_P03_Charge", "JSON"), doc));
+            var segs = j.RootElement.GetProperty("segments").EnumerateArray().ToList();
+            Assert.Equal("BILLING", segs[0].GetProperty("fields").GetProperty("sendingApplication").GetProperty("namespaceId").GetString());   // MSH-3
+            var pid = segs.First(s => s.GetProperty("segment").GetString() == "PID").GetProperty("fields");
+            Assert.Equal("Smith", pid.GetProperty("patientName").GetProperty("familyName").GetString());                                  // PID-5.1
+            Assert.False(j.RootElement.TryGetProperty("source", out _));
+            Assert.False(j.RootElement.TryGetProperty("sourceSegments", out _));
+            Assert.True(Hl7Processor.TryJsonToEr7(Hl7Processor.EnrichJson(Run("DFT_P03_Charge", "JSON"), doc), out var back));            // JSON as input
+            Assert.StartsWith("MSH|^~\\&|BILLING|RCH|CareConnect|RCH|20241115143022||DFT^P03^DFT_P03|MSG100245010", back);
         }
 
         private static JsonDocument RunFhir(string sample)

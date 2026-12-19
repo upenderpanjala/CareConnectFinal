@@ -3624,58 +3624,15 @@ WHEN NOT MATCHED THEN
             if (includeTyped) foreach (var e in doc.Root.Descendants().Where(x => x.Name.LocalName == "SSN").ToList()) e.Value = "";
         }
 
-        // JSON input: a JSON message in CareConnect's own JSON layout (it carries the "source" tree) is turned back into pipe HL7 v2 and then follows the normal path.
+        // JSON input: a JSON message in CareConnect's own JSON layout (it carries the "segments" list) is turned back into pipe HL7 v2 and then follows the normal path.
         public static bool TryJsonToEr7(string json, out string er7)
         {
             er7 = "";
             try
             {
-                using var d = JsonDocument.Parse(json);
-                if (d.RootElement.ValueKind != JsonValueKind.Object || !d.RootElement.TryGetProperty("source", out var src) || src.ValueKind != JsonValueKind.Array) return false;
-                int Idx(string n) { var i = n.LastIndexOf('.'); return i >= 0 && int.TryParse(n[(i + 1)..], out var k) ? k : 0; }
-                string Node(JsonElement n)
-                {   // component or sub-component level
-                    if (!n.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
-                        return n.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-                    var parts = new SortedDictionary<int, string>(); int auto = 0;
-                    foreach (var c in ch.EnumerateArray()) { var k = Idx(c.GetProperty("name").GetString() ?? ""); if (k == 0) k = ++auto; parts[k] = Node(c); }
-                    return parts.Count == 0 ? "" : string.Join("&", Enumerable.Range(1, parts.Keys.Max()).Select(k => parts.TryGetValue(k, out var s) ? s : ""));
-                }
-                string Comp(JsonElement n)
-                {
-                    if (!n.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
-                        return n.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-                    var comps = new SortedDictionary<int, string>(); int auto = 0;
-                    foreach (var c in ch.EnumerateArray())
-                    {
-                        var k = Idx(c.GetProperty("name").GetString() ?? ""); if (k == 0) k = ++auto;
-                        comps[k] = c.TryGetProperty("children", out var cc) && cc.ValueKind == JsonValueKind.Array && cc.EnumerateArray().Any(x => x.GetProperty("name").GetString()!.Contains("rep") == false && x.TryGetProperty("children", out _))
-                                   ? Node(c) : Node(c);
-                    }
-                    return comps.Count == 0 ? "" : string.Join("^", Enumerable.Range(1, comps.Keys.Max()).Select(k => comps.TryGetValue(k, out var s) ? s : ""));
-                }
-                string Field(JsonElement f)
-                {
-                    if (!f.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
-                        return f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-                    var reps = ch.EnumerateArray().Where(c => (c.GetProperty("name").GetString() ?? "").Contains("rep")).ToList();
-                    return reps.Count > 0 ? string.Join("~", reps.Select(Comp)) : Comp(f);
-                }
-                var lines = new List<string>();
-                foreach (var seg in src.EnumerateArray())
-                {
-                    var name = seg.GetProperty("name").GetString() ?? "";
-                    var fields = new SortedDictionary<int, string>();
-                    if (seg.TryGetProperty("children", out var fc) && fc.ValueKind == JsonValueKind.Array)
-                        foreach (var f in fc.EnumerateArray()) { var k = Idx(f.GetProperty("name").GetString() ?? ""); if (k > 0) fields[k] = Field(f); }
-                    var max = fields.Count == 0 ? 0 : fields.Keys.Max();
-                    var start = name == "MSH" ? 2 : 1;
-                    var vals = Enumerable.Range(start, Math.Max(0, max - start + 1)).Select(k => fields.TryGetValue(k, out var s) ? s : "");
-                    lines.Add(name == "MSH" ? "MSH|^~\\&|" + string.Join("|", Enumerable.Range(3, Math.Max(0, max - 2)).Select(k => fields.TryGetValue(k, out var s) ? s : ""))
-                                            : name + "|" + string.Join("|", vals));
-                }
-                er7 = string.Join("\r", lines);
-                return er7.StartsWith("MSH");
+                if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject o || o["segments"] is not System.Text.Json.Nodes.JsonArray segs) return false;
+                er7 = Hl7Names.ToEr7(segs);
+                return er7.StartsWith("MSH|");
             }
             catch { return false; }
         }
@@ -3686,20 +3643,6 @@ WHEN NOT MATCHED THEN
             {
                 var o = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject;
                 if (o == null || doc.Root == null) return json;
-                var arr = new System.Text.Json.Nodes.JsonArray();
-                foreach (var s in doc.Root.Elements("SourceSegment"))
-                {
-                    var f = new System.Text.Json.Nodes.JsonArray();
-                    if ((string?)s.Attribute("name") == "MSH")
-                    {   // MSH-1 is the field separator itself and MSH-2 the encoding characters: neither may be split
-                        var mp = s.Value.Split('|');   // "", "", "^~\\&", MSH-3 ...
-                        f.Add("|"); f.Add(mp.Length > 2 ? mp[2] : "");
-                        foreach (var v in SegFields(string.Join("|", mp.Skip(3)))) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
-                    }
-                    else
-                    foreach (var v in SegFields(s.Value)) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
-                    arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
-                }
                 // no value is left as a caret string: "CARD^C201^A^RCH" -> ["CARD","C201","A","RCH"] in every message type
                 static System.Text.Json.Nodes.JsonNode? Split(System.Text.Json.Nodes.JsonNode? n)
                 {
@@ -3712,11 +3655,24 @@ WHEN NOT MATCHED THEN
                     return n;
                 }
                 foreach (var k in o.Select(kv => kv.Key).ToList()) { var cur = o[k]; var nw = Split(cur); if (!ReferenceEquals(cur, nw)) o[k] = nw; }
-                var sm = doc.Root.Element("SourceMessage");
-                if (sm != null)
-                    o["source"] = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(sm.Elements().Select(SourceTree).ToArray(),
-                        new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));   // full HL7 tree
-                if (arr.Count > 0) o["sourceSegments"] = arr;   // every HL7 segment and field, in source order
+                // positional "fields" arrays inside the typed blocks are dropped: the named segments below carry every value
+                static void Strip(System.Text.Json.Nodes.JsonNode? n)
+                {
+                    if (n is System.Text.Json.Nodes.JsonObject ob)
+                    {
+                        if (ob["fields"] is System.Text.Json.Nodes.JsonArray) ob.Remove("fields");
+                        foreach (var k in ob.Select(kv => kv.Key).ToList())
+                        {
+                            if (ob[k] is System.Text.Json.Nodes.JsonArray ar && ar.Count > 0 && ar.All(x => x is System.Text.Json.Nodes.JsonObject xo && xo.Count <= 1 && xo.ContainsKey("segment"))) { ob.Remove(k); continue; }
+                            Strip(ob[k]);
+                        }
+                    }
+                    else if (n is System.Text.Json.Nodes.JsonArray ar) foreach (var x in ar) Strip(x);
+                }
+                Strip(o);
+                o.Remove("source"); o.Remove("sourceSegments");
+                var named = Hl7Names.Build(doc.Root.Element("SourceMessage"));
+                if (named.Count > 0) o["segments"] = named;   // every segment and field of the message, in order, with HL7 names
                 return o.ToJsonString(new JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() });
             }
             catch { return json; }
@@ -4460,7 +4416,7 @@ WHEN NOT MATCHED THEN
                     trimmedRaw = er7FromXml;
                 }
 
-                // JSON in CareConnect's own layout (has the "source" tree) -> pipe HL7 v2, same path as MLLP / .hl7 / XML input
+                // JSON in CareConnect's own layout (has the "segments" list) -> pipe HL7 v2, same path as MLLP / .hl7 / XML input
                 if (trimmedRaw.StartsWith("{") && Hl7Processor.TryJsonToEr7(trimmedRaw, out var er7FromJson))
                 {
                     rawXml     = er7FromJson;
