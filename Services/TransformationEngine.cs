@@ -3241,7 +3241,7 @@ WHEN NOT MATCHED THEN
                 visit = new { patientClass = X(visit, "PatientClass"), assignedLocation = X(visit, "AssignedLocation"),
                               attendingDoctor = new { code = X(att, "Code"), lastName = X(att, "LastName"), firstName = X(att, "FirstName") },
                               hospitalService = X(visit, "HospitalService"), visitNumber = X(visit, "VisitNumber") },   // PV1
-                otherSegments = All("SiuRaw").Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = s.Value.Split('|') }).ToArray(),   // TQ1, RGS, NTE and full AIS/AIG/AIL/AIP fields
+                otherSegments = All("SiuRaw").Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = SegFields(s.Value) }).ToArray(),   // TQ1, RGS, NTE and full AIS/AIG/AIL/AIP fields
                 services = All("SiuService").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIS
                 resources = All("SiuResource").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), code = X(s, "Code"), name = X(s, "Name"), type = X(s, "Type"), group = X(s, "Group"), startDateTime = X(s, "StartDateTime") }).ToList(),   // AIG
                 locations = All("SiuLocation").Select(s => new { setId = X(s, "SetId"), action = X(s, "Action"), pointOfCare = X(s, "PointOfCare"), room = X(s, "Room"), bed = X(s, "Bed"), facility = X(s, "Facility"), description = X(s, "Description"), type = X(s, "Type"), startDateTime = X(s, "StartDateTime"), duration = X(s, "Duration") }).ToList(),   // AIL
@@ -3320,7 +3320,7 @@ WHEN NOT MATCHED THEN
                 insuranceCode=b.Element("InsuranceCode")?.Value??"",
                 diagnosisCode=b.Element("ICD10DiagnosisCodeIdentifier")?.Value??"",
                 diagnosisText=b.Element("ICD10DiagnosisCodeText")?.Value??"",
-                fields=(b.Element("RawFields")?.Value??"").Split('|')   // every FT1 field, in order
+                fields=SegFields(b.Element("RawFields")?.Value??"")   // every FT1 field, in order
             }).ToArray() ?? Array.Empty<object>();
             return JsonSerializer.Serialize(new{
                 messageType="DFT", facility=fac, accountNumber=acct,
@@ -3366,7 +3366,7 @@ WHEN NOT MATCHED THEN
             },
             // every field of MFI, MFE, STF, PRA, LAN, EDU, CER, in order ("fields" = HL7 field 1..n)
             segments = (doc?.Root?.Elements("MfnSegment") ?? Enumerable.Empty<XElement>())
-                .Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = s.Value.Split('|') }).ToArray(),
+                .Select(s => new { segment = (string?)s.Attribute("name") ?? "", fields = SegFields(s.Value) }).ToArray(),
             generatedAt=DateTime.UtcNow.ToString("O")
         }, new JsonSerializerOptions{WriteIndented=true});
 
@@ -3538,6 +3538,10 @@ WHEN NOT MATCHED THEN
 
         // ── SQL enrichment: appends typed tables for everything the per-type SQL leaves out (visit, insurance, diagnoses, charges,
         // order context, staff/schedule segments) plus MessageSegments, one row per HL7 field. Tables are created if missing.
+        // "a^b|c" -> [ ["a","b"], "c" ]: a field with components becomes an array of its components (empty trailing ones dropped)
+        public static object[] SegFields(string raw) =>
+            (raw ?? "").Split('|').Select(f => f.Contains('^') ? (object)f.Split('^').Select(c => c.Trim()).ToArray() : f).ToArray();
+
         public static string EnrichJson(string json, XDocument doc)
         {
             try
@@ -3548,7 +3552,7 @@ WHEN NOT MATCHED THEN
                 foreach (var s in doc.Root.Elements("SourceSegment"))
                 {
                     var f = new System.Text.Json.Nodes.JsonArray();
-                    foreach (var v in s.Value.Split('|')) f.Add(v);
+                    foreach (var v in SegFields(s.Value)) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
                     arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
                 }
                 if (arr.Count > 0) o["sourceSegments"] = arr;   // every HL7 segment and field, in source order
