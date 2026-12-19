@@ -213,6 +213,9 @@ namespace CareConnect.Services
                     success   = false;
                 }
 
+                // A duplicate (same MSH-10) will never succeed on retry, so do not wait through the backoff and block the other files/channels
+                if (!success && lastError != null && lastError.StartsWith("Duplicate message", StringComparison.OrdinalIgnoreCase)) break;
+
                 if (!success && attempt < maxAttempts)
                 {
                     int baseDelay = Math.Max(1, channel.RetryDelaySeconds);
