@@ -73,6 +73,7 @@ namespace CareConnect.Services
         }
 
         private readonly System.Collections.Concurrent.ConcurrentDictionary<int, DateTime> _nextPoll = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task> _running = new();
 
         // ── Main sweep ───────────────────────────────────────────────────────
 
@@ -96,8 +97,27 @@ namespace CareConnect.Services
                 if (ct.IsCancellationRequested) break;
                 // Each channel runs on its own interval (client-configurable on the channel form).
                 if (_nextPoll.TryGetValue(channel.Id, out var due) && DateTime.UtcNow < due) continue;
+                // Every channel works independently and in parallel: one slow or failing channel (retries, big backlog)
+                // must never hold up the folders of the others. A channel is not started again while its previous run is still going.
+                if (_running.TryGetValue(channel.Id, out var prev) && !prev.IsCompleted) continue;
                 _nextPoll[channel.Id] = DateTime.UtcNow.AddSeconds(Math.Max(1, channel.FolderPollIntervalSeconds));
-                await ProcessChannelFolderAsync(channel, engine, db, ct);
+                var chId = channel.Id;
+                _running[chId] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using var chScope = _scopeFactory.CreateScope();   // own DbContext per channel (not thread-safe)
+                        var chDb     = chScope.ServiceProvider.GetRequiredService<AppDbContext>();
+                        var chEngine = chScope.ServiceProvider.GetRequiredService<RealTimeTransformationEngine>();
+                        var ch = await chDb.Channels.Include(c => c.Client).FirstOrDefaultAsync(c => c.Id == chId, ct);
+                        if (ch != null && ch.Status == ChannelStatus.Active)
+                            await ProcessChannelFolderAsync(ch, chEngine, chDb, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _log.LogError(ex, "Channel {Id}: folder processing failed.", chId);
+                    }
+                }, ct);
             }
         }
 
