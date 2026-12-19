@@ -1251,7 +1251,11 @@ namespace CareConnect.Controllers
                         catch { /* MessageLogs may not exist yet */ }
                     }
 
-                    var xmlOut = CareConnect.Services.Hl7Processor.Hl7v2ToXml(rawInputStripped);
+                    bool maskSsnX = false;
+                    try { if (vm!.ChannelId > 0) { var chX = await _db.Channels.FindAsync(vm.ChannelId); maskSsnX = chX != null && !chX.SendSsn; } } catch { }
+                    string xmlOut;
+                    try { xmlOut = CareConnect.Services.Hl7Processor.Hl7ToCleanXml(rawInputStripped, maskSsnX); }
+                    catch { xmlOut = CareConnect.Services.Hl7Processor.Hl7v2ToXml(rawInputStripped); }
                     sw2.Stop();
 
                     // DEF-21: Audit HL7 v2 inbound (hl72xml) runs — previously not logged

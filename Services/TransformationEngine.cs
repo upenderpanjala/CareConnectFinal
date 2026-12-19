@@ -1387,6 +1387,15 @@ namespace CareConnect.Services
             "GP1","GP2","BPO","BTX","PSH",
         };
 
+        /// <summary>HL7 v2 message as clean named-segment XML (same layout the engine writes for XML output).</summary>
+        public static string Hl7ToCleanXml(string hl7, bool maskSsn)
+        {
+            var doc = Hl7XmlNormalize(XDocument.Parse(Hl7v2ToXml(hl7)));
+            if (maskSsn) MaskSsn(doc, true);
+            var src = doc.Root?.Element("SourceMessage");
+            return src == null ? doc.ToString() : Hl7Names.ToXml(Hl7Names.Build(src), DateTime.UtcNow);
+        }
+
         internal static string Hl7v2ToXml(string hl7)
         {
             // DEF-30: Strip MLLP framing bytes (0x0B start-block, 0x1C end-block, 0x0D carriage-return)
