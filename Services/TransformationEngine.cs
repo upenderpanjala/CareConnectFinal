@@ -3690,6 +3690,13 @@ WHEN NOT MATCHED THEN
                 foreach (var s in doc.Root.Elements("SourceSegment"))
                 {
                     var f = new System.Text.Json.Nodes.JsonArray();
+                    if ((string?)s.Attribute("name") == "MSH")
+                    {   // MSH-1 is the field separator itself and MSH-2 the encoding characters: neither may be split
+                        var mp = s.Value.Split('|');   // "", "", "^~\\&", MSH-3 ...
+                        f.Add("|"); f.Add(mp.Length > 2 ? mp[2] : "");
+                        foreach (var v in SegFields(string.Join("|", mp.Skip(3)))) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
+                    }
+                    else
                     foreach (var v in SegFields(s.Value)) f.Add(System.Text.Json.JsonSerializer.SerializeToNode(v));
                     arr.Add(new System.Text.Json.Nodes.JsonObject { ["segment"] = (string?)s.Attribute("name") ?? "", ["fields"] = f });
                 }
