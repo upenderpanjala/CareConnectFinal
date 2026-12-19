@@ -1781,8 +1781,8 @@ namespace CareConnect.Services
                 var in1CoName  = FieldComp(in1, 4, 1).Length > 0 ? FieldComp(in1, 4, 1) : Field(in1, 4);
                 var in1GrpName = Field(in1, 9);
                 var in1PlanTyp = Field(in1, 15);
-                var in1InsLn   = FieldComp(in1, 16, 1); var in1InsFn = FieldComp(in1, 16, 2);
-                var in1Rel     = Field(in1, 17);
+                var in1InsLn   = FieldComp(in1, 16, 1).Length > 0 ? FieldComp(in1, 16, 1) : FieldComp(in1, 18, 1); var in1InsFn = FieldComp(in1, 16, 2).Length > 0 ? FieldComp(in1, 16, 2) : FieldComp(in1, 18, 2);
+                var in1Rel     = Field(in1, 17).Length > 0 ? Field(in1, 17) : Field(in1, 19);
                 var in1Policy  = Field(in1, 36);
                 var in1GroupNum  = Field(in1, 8);
                 var in1PlanName  = Field(in1, 4);
@@ -1900,7 +1900,35 @@ namespace CareConnect.Services
                     xml.AppendLine($"      <PolicyNumber>{Esc(string.IsNullOrEmpty(in1Policy) ? FieldComp(in1, 2, 1) : in1Policy)}</PolicyNumber>");
                     xml.AppendLine($"      <RelationshiptoPatient>{Esc(in1Rel)}</RelationshiptoPatient>");
                     xml.AppendLine($"      <Person><PersonName><LastName>{Esc(in1InsLn)}</LastName><FirstName>{Esc(in1InsFn)}</FirstName></PersonName></Person>");
+                    xml.AppendLine($"      <CompanyAddress>{Esc(string.Join("^", new[]{FieldComp(in1,5,1),FieldComp(in1,5,2),FieldComp(in1,5,3),FieldComp(in1,5,4),FieldComp(in1,5,5)}).TrimEnd('^'))}</CompanyAddress>");
+                    xml.AppendLine($"      <CompanyPhone>{Esc(Field(in1, 7))}</CompanyPhone>");
+                    xml.AppendLine($"      <EffectiveDate>{Esc(Field(in1, 13))}</EffectiveDate>");
+                    xml.AppendLine($"      <ExpirationDate>{Esc(Field(in1, 14))}</ExpirationDate>");
+                    xml.AppendLine($"      <InsuredFullName>{Esc(string.Join("^", new[]{FieldComp(in1,18,1),FieldComp(in1,18,2),FieldComp(in1,18,3)}).TrimEnd('^'))}</InsuredFullName>");
+                    xml.AppendLine($"      <InsuredRelationshipCode>{Esc(Field(in1, 19))}</InsuredRelationshipCode>");
+                    xml.AppendLine($"      <MemberId>{Esc(Field(in1, 39))}</MemberId>");
+                    xml.AppendLine($"      <PrimaryFlag>{Esc(Field(in1, 50))}</PrimaryFlag>");
+                    xml.AppendLine($"      <RawFields>{Esc(RawSeg(in1))}</RawFields>");
                     xml.AppendLine("    </Insurance>");
+                    foreach (var inx in root.Elements("IN1").Skip(1))   // second, third… insurance: nothing dropped
+                    {
+                        xml.AppendLine("    <Insurance>");
+                        xml.AppendLine($"      <InsuranceCompanyCode>{Esc(FieldComp(inx, 3, 1))}</InsuranceCompanyCode>");
+                        xml.AppendLine($"      <InsuranceCompanyName>{Esc(FieldComp(inx, 4, 1))}</InsuranceCompanyName>");
+                        xml.AppendLine($"      <GroupNumber>{Esc(Field(inx, 8))}</GroupNumber>");
+                        xml.AppendLine($"      <GroupName>{Esc(Field(inx, 9))}</GroupName>");
+                        xml.AppendLine($"      <PolicyNumber>{Esc(Field(inx, 36).Length > 0 ? Field(inx, 36) : FieldComp(inx, 2, 1))}</PolicyNumber>");
+                        xml.AppendLine($"      <CompanyAddress>{Esc(string.Join("^", new[]{FieldComp(inx,5,1),FieldComp(inx,5,2),FieldComp(inx,5,3),FieldComp(inx,5,4),FieldComp(inx,5,5)}).TrimEnd('^'))}</CompanyAddress>");
+                        xml.AppendLine($"      <CompanyPhone>{Esc(Field(inx, 7))}</CompanyPhone>");
+                        xml.AppendLine($"      <EffectiveDate>{Esc(Field(inx, 13))}</EffectiveDate>");
+                        xml.AppendLine($"      <ExpirationDate>{Esc(Field(inx, 14))}</ExpirationDate>");
+                        xml.AppendLine($"      <InsuredFullName>{Esc(string.Join("^", new[]{FieldComp(inx,18,1),FieldComp(inx,18,2),FieldComp(inx,18,3)}).TrimEnd('^'))}</InsuredFullName>");
+                        xml.AppendLine($"      <InsuredRelationshipCode>{Esc(Field(inx, 19))}</InsuredRelationshipCode>");
+                        xml.AppendLine($"      <MemberId>{Esc(Field(inx, 39))}</MemberId>");
+                        xml.AppendLine($"      <PrimaryFlag>{Esc(Field(inx, 50))}</PrimaryFlag>");
+                        xml.AppendLine($"      <RawFields>{Esc(RawSeg(inx))}</RawFields>");
+                        xml.AppendLine("    </Insurance>");
+                    }
                     xml.AppendLine("  </IN>");
                 }
                 if (gt1 != null)
@@ -3151,6 +3179,9 @@ namespace CareConnect.Services
                 companyCode = X(i, "InsuranceCompanyCode"), companyName = X(i, "InsuranceCompanyName"),
                 groupNumber = X(i, "GroupNumber"), groupName = X(i, "GroupName"), planType = X(i, "PlanType"),
                 policyNumber = X(i, "PolicyNumber"), relationshipToPatient = X(i, "RelationshiptoPatient"),
+                companyAddress = X(i, "CompanyAddress"), companyPhone = X(i, "CompanyPhone"), effectiveDate = X(i, "EffectiveDate"), expirationDate = X(i, "ExpirationDate"),
+                insuredFullName = X(i, "InsuredFullName"), insuredRelationshipCode = X(i, "InsuredRelationshipCode"), memberId = X(i, "MemberId"), primary = X(i, "PrimaryFlag"),
+                fields = SegFields(X(i, "RawFields")),
                 insured = new { lastName = i.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value.Trim() ?? "",
                                 firstName = i.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value.Trim() ?? "" }
             }).ToList();
@@ -3588,8 +3619,8 @@ WHEN NOT MATCHED THEN
                 var ins = XmlTemplateParser.GetAll(doc, "IN", "Insurance");
                 if (ins.Count > 0)
                 {
-                    Create("PatientInsurance", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), CompanyCode NVARCHAR(64), CompanyName NVARCHAR(200), GroupNumber NVARCHAR(64), GroupName NVARCHAR(200), PlanType NVARCHAR(32), PolicyNumber NVARCHAR(64), RelationshipToPatient NVARCHAR(32), InsuredName NVARCHAR(200)");
-                    foreach (var i in ins) sb.AppendLine($"INSERT INTO PatientInsurance VALUES ({Q(acct)},{Q(ctrl)},{Q(X(i,"InsuranceCompanyCode"))},{Q(X(i,"InsuranceCompanyName"))},{Q(X(i,"GroupNumber"))},{Q(X(i,"GroupName"))},{Q(X(i,"PlanType"))},{Q(X(i,"PolicyNumber"))},{Q(X(i,"RelationshiptoPatient"))},{Q((i.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value ?? "") + ", " + (i.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value ?? ""))});");
+                    Create("PatientInsurance", "AccountNumber NVARCHAR(64), MessageControlId NVARCHAR(64), CompanyCode NVARCHAR(64), CompanyName NVARCHAR(200), GroupNumber NVARCHAR(64), GroupName NVARCHAR(200), PlanType NVARCHAR(32), PolicyNumber NVARCHAR(64), RelationshipToPatient NVARCHAR(32), InsuredName NVARCHAR(200), CompanyAddress NVARCHAR(400), CompanyPhone NVARCHAR(64), EffectiveDate NVARCHAR(16), ExpirationDate NVARCHAR(16), MemberId NVARCHAR(64), PrimaryFlag NVARCHAR(8), AllIn1Fields NVARCHAR(MAX)");
+                    foreach (var i in ins) sb.AppendLine($"INSERT INTO PatientInsurance VALUES ({Q(acct)},{Q(ctrl)},{Q(X(i,"InsuranceCompanyCode"))},{Q(X(i,"InsuranceCompanyName"))},{Q(X(i,"GroupNumber"))},{Q(X(i,"GroupName"))},{Q(X(i,"PlanType"))},{Q(X(i,"PolicyNumber"))},{Q(X(i,"RelationshiptoPatient"))},{Q((i.Element("Person")?.Element("PersonName")?.Element("LastName")?.Value ?? "") + ", " + (i.Element("Person")?.Element("PersonName")?.Element("FirstName")?.Value ?? ""))},{Q(X(i,"CompanyAddress"))},{Q(X(i,"CompanyPhone"))},{Q(X(i,"EffectiveDate"))},{Q(X(i,"ExpirationDate"))},{Q(X(i,"MemberId"))},{Q(X(i,"PrimaryFlag"))},{Q(X(i,"RawFields"))});");
                 }
                 var gt = root.Element("Gurantor");
                 if (gt != null)
