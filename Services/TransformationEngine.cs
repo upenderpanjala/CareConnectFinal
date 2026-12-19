@@ -1697,7 +1697,7 @@ namespace CareConnect.Services
                 var patClass    = Field(pv1, 2);
                 var assignedLoc = FieldComp(pv1, 3, 1);
                 var admitType   = Field(pv1, 4);
-                var admitDt     = Field(pv1, 44);
+                var admitDt     = Field(pv1, 44).Length > 0 ? Field(pv1, 44) : new[]{42,43,45}.Select(n => Field(pv1, n)).FirstOrDefault(v => v.Length >= 12 && v.All(char.IsDigit)) ?? "";
                 var dischDt     = Field(pv1, 45);
                 var visitNum    = FieldComp(pv1, 19, 1).Length > 0 ? FieldComp(pv1, 19, 1) : Field(pv1, 19);
                 var attendingDr = FieldComp(pv1, 7, 1);
@@ -2001,6 +2001,9 @@ namespace CareConnect.Services
                     xml.AppendLine($"    <AttendingDoctor><Code>{Esc(FieldComp(pv1,7,1))}</Code><LastName>{Esc(FieldComp(pv1,7,2))}</LastName><FirstName>{Esc(FieldComp(pv1,7,3))}</FirstName></AttendingDoctor>");
                     xml.AppendLine($"    <ReferringDoctor><Code>{Esc(FieldComp(pv1,8,1))}</Code><LastName>{Esc(FieldComp(pv1,8,2))}</LastName><FirstName>{Esc(FieldComp(pv1,8,3))}</FirstName></ReferringDoctor>");
                     xml.AppendLine($"    <HospitalService>{Esc(Field(pv1, 10))}</HospitalService>");
+                    xml.AppendLine($"    <AdmittingDoctor><Code>{Esc(FieldComp(pv1,17,1))}</Code><LastName>{Esc(FieldComp(pv1,17,2))}</LastName><FirstName>{Esc(FieldComp(pv1,17,3))}</FirstName></AdmittingDoctor>");
+                    xml.AppendLine($"    <FinancialClass>{Esc(Field(pv1, 20))}</FinancialClass>");
+                    xml.AppendLine($"    <RawFields>{Esc(RawSeg(pv1))}</RawFields>");
                     xml.AppendLine($"    <AdmitSource>{Esc(Field(pv1, 14))}</AdmitSource>");
                     xml.AppendLine($"    <VisitNumber>{Esc(visitNum)}</VisitNumber>");
                     xml.AppendLine($"    <DischargeDisposition>{Esc(Field(pv1, 36))}</DischargeDisposition>");
@@ -3330,7 +3333,9 @@ WHEN NOT MATCHED THEN
                 referringDoctor = new { code = X(r, "Code"), lastName = X(r, "LastName"), firstName = X(r, "FirstName") },
                 hospitalService = X(v, "HospitalService"), admitSource = X(v, "AdmitSource"), visitNumber = X(v, "VisitNumber"),
                 dischargeDisposition = X(v, "DischargeDisposition"), admitDateTime = X(v, "AdmitDateTime"), dischargeDateTime = X(v, "DischargeDateTime"),
-                admitReasonCode = X(v, "AdmitReasonCode"), admitReasonText = X(v, "AdmitReasonText"), visitDescription = X(v, "VisitDescription")
+                admitReasonCode = X(v, "AdmitReasonCode"), admitReasonText = X(v, "AdmitReasonText"), visitDescription = X(v, "VisitDescription"),
+                admittingDoctor = new { code = X(v?.Element("AdmittingDoctor"), "Code"), lastName = X(v?.Element("AdmittingDoctor"), "LastName"), firstName = X(v?.Element("AdmittingDoctor"), "FirstName") },
+                financialClass = X(v, "FinancialClass"), fields = SegFields(X(v, "RawFields"))
             };
         }
 
@@ -3569,7 +3574,7 @@ WHEN NOT MATCHED THEN
                 }
                 // nothing skipped: one Basic resource holding every source segment and field, in order
                 var segExt = (root.Element("SourceMessage")?.Elements() ?? Enumerable.Empty<XElement>()).Select(s => new { url = "urn:careconnect:hl7-segment", valueString = s.ToString(SaveOptions.DisableFormatting) }).ToArray();
-                if (segExt.Length > 0 && msgType != "MFN")
+                if (segExt.Length > 0)
                     Add(new { resourceType = "Basic", code = new { text = "HL7 v2 source segments" }, subject = patRef.Length > 0 ? new { reference = patRef } : null, extension = segExt });
                 return bundle.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
             }
@@ -3588,6 +3593,75 @@ WHEN NOT MATCHED THEN
             value = e.HasElements ? null : e.Value.Trim(),
             children = e.HasElements ? e.Elements().Select(SourceTree).ToArray() : null
         };
+
+        // SSN privacy: when a channel does not send SSN, PID-19 is blanked in every raw copy of the message (and, for XML output, the typed SSN too).
+        public static void MaskSsn(XDocument doc, bool includeTyped)
+        {
+            if (doc.Root == null) return;
+            foreach (var e in doc.Root.Descendants().Where(x => x.Name.LocalName == "PID.19").ToList()) e.Value = "";
+            foreach (var s in doc.Root.Elements("SourceSegment").Where(x => (string?)x.Attribute("name") == "PID"))
+            {
+                var f = s.Value.Split('|');
+                if (f.Length > 18) { f[18] = ""; s.Value = string.Join("|", f); }
+            }
+            if (includeTyped) foreach (var e in doc.Root.Descendants().Where(x => x.Name.LocalName == "SSN").ToList()) e.Value = "";
+        }
+
+        // JSON input: a JSON message in CareConnect's own JSON layout (it carries the "source" tree) is turned back into pipe HL7 v2 and then follows the normal path.
+        public static bool TryJsonToEr7(string json, out string er7)
+        {
+            er7 = "";
+            try
+            {
+                using var d = JsonDocument.Parse(json);
+                if (d.RootElement.ValueKind != JsonValueKind.Object || !d.RootElement.TryGetProperty("source", out var src) || src.ValueKind != JsonValueKind.Array) return false;
+                int Idx(string n) { var i = n.LastIndexOf('.'); return i >= 0 && int.TryParse(n[(i + 1)..], out var k) ? k : 0; }
+                string Node(JsonElement n)
+                {   // component or sub-component level
+                    if (!n.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
+                        return n.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    var parts = new SortedDictionary<int, string>(); int auto = 0;
+                    foreach (var c in ch.EnumerateArray()) { var k = Idx(c.GetProperty("name").GetString() ?? ""); if (k == 0) k = ++auto; parts[k] = Node(c); }
+                    return parts.Count == 0 ? "" : string.Join("&", Enumerable.Range(1, parts.Keys.Max()).Select(k => parts.TryGetValue(k, out var s) ? s : ""));
+                }
+                string Comp(JsonElement n)
+                {
+                    if (!n.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
+                        return n.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    var comps = new SortedDictionary<int, string>(); int auto = 0;
+                    foreach (var c in ch.EnumerateArray())
+                    {
+                        var k = Idx(c.GetProperty("name").GetString() ?? ""); if (k == 0) k = ++auto;
+                        comps[k] = c.TryGetProperty("children", out var cc) && cc.ValueKind == JsonValueKind.Array && cc.EnumerateArray().Any(x => x.GetProperty("name").GetString()!.Contains("rep") == false && x.TryGetProperty("children", out _))
+                                   ? Node(c) : Node(c);
+                    }
+                    return comps.Count == 0 ? "" : string.Join("^", Enumerable.Range(1, comps.Keys.Max()).Select(k => comps.TryGetValue(k, out var s) ? s : ""));
+                }
+                string Field(JsonElement f)
+                {
+                    if (!f.TryGetProperty("children", out var ch) || ch.ValueKind != JsonValueKind.Array)
+                        return f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    var reps = ch.EnumerateArray().Where(c => (c.GetProperty("name").GetString() ?? "").Contains("rep")).ToList();
+                    return reps.Count > 0 ? string.Join("~", reps.Select(Comp)) : Comp(f);
+                }
+                var lines = new List<string>();
+                foreach (var seg in src.EnumerateArray())
+                {
+                    var name = seg.GetProperty("name").GetString() ?? "";
+                    var fields = new SortedDictionary<int, string>();
+                    if (seg.TryGetProperty("children", out var fc) && fc.ValueKind == JsonValueKind.Array)
+                        foreach (var f in fc.EnumerateArray()) { var k = Idx(f.GetProperty("name").GetString() ?? ""); if (k > 0) fields[k] = Field(f); }
+                    var max = fields.Count == 0 ? 0 : fields.Keys.Max();
+                    var start = name == "MSH" ? 2 : 1;
+                    var vals = Enumerable.Range(start, Math.Max(0, max - start + 1)).Select(k => fields.TryGetValue(k, out var s) ? s : "");
+                    lines.Add(name == "MSH" ? "MSH|^~\\&|" + string.Join("|", Enumerable.Range(3, Math.Max(0, max - 2)).Select(k => fields.TryGetValue(k, out var s) ? s : ""))
+                                            : name + "|" + string.Join("|", vals));
+                }
+                er7 = string.Join("\r", lines);
+                return er7.StartsWith("MSH");
+            }
+            catch { return false; }
+        }
 
         public static string EnrichJson(string json, XDocument doc)
         {
@@ -4350,6 +4424,13 @@ WHEN NOT MATCHED THEN
                     trimmedRaw = er7FromXml;
                 }
 
+                // JSON in CareConnect's own layout (has the "source" tree) -> pipe HL7 v2, same path as MLLP / .hl7 / XML input
+                if (trimmedRaw.StartsWith("{") && Hl7Processor.TryJsonToEr7(trimmedRaw, out var er7FromJson))
+                {
+                    rawXml     = er7FromJson;
+                    trimmedRaw = er7FromJson;
+                }
+
                 bool isHl7v2 = trimmedRaw.Length >= 3 && trimmedRaw[..3] == "MSH";
                 string? originalHl7 = isHl7v2 ? trimmedRaw : null;   // kept so the channel's field mappings can read PID.5.1 etc.
                 if (isHl7v2)
@@ -4555,6 +4636,7 @@ WHEN NOT MATCHED THEN
                 // Previously these returned AR; they now process and return AA.
 
                 // Dispatch to correct processor (XML output = the complete normalized message: every segment captured above)
+                if (!channel.SendSsn) Hl7Processor.MaskSsn(doc, outputFormat == "XML");
                 result.Output = outputFormat == "XML" ? doc.ToString() : (msgType, subType) switch
                 {
                     ("ADT", _) => Hl7Processor.ProcessADT(doc, subType, outputFormat, hl7VerStr, channel.SendSsn),  // TRF-09

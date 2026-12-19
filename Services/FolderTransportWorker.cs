@@ -31,7 +31,7 @@ namespace CareConnect.Services
         private readonly ILogger<FolderTransportWorker> _log;
 
         // Extension patterns the worker will pick up from inbound folders.
-        private static readonly string[] _extensions = { "*.hl7", "*.xml", "*.txt" };
+        private static readonly string[] _extensions = { "*.hl7", "*.xml", "*.txt", "*.json" };
 
         public FolderTransportWorker(
             IServiceScopeFactory scopeFactory,
